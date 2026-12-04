@@ -10,9 +10,12 @@ import { getServerSession } from 'next-auth';
 import { authOptions } from '@/lib/auth';
 import { getRoleDisplayLabel } from '@/lib/roleLabels';
 import {
-  getProcessingAssignmentGroupForSeniorName,
+  getSeniorProcessorAssignmentGroup,
   normalizeProcessingAssignmentGroups,
+  PROCESSING_ASSIGNMENT_OPTIONS,
+  usesGroupsForSeniorOwnership,
 } from '@/lib/processingRouting';
+import { listProcessingAssignmentOptions } from '@/lib/processingAssignmentDirectory';
 import {
   assignableRolesFor,
   canAccessUserManagement,
@@ -114,6 +117,48 @@ async function loadTargetUserRoles(
   const combined = new Set<UserRole>([target.role, ...(target.roles ?? [])]);
   return Array.from(combined);
 }
+// A Sr-only Processor owns their own routing group so LOs can select them and
+// Jr Processors can be routed to them. Users who are also Jr Processors keep
+// their groups as Jr queue routing instead.
+async function syncSeniorProcessorOwnGroup(userId: string, previousRoles: UserRole[] = []) {
+  const user = await prisma.user.findUnique({
+    where: { id: userId },
+    select: { id: true, name: true, role: true, roles: true, processingAssignmentGroups: true },
+  });
+  if (!user || !usesGroupsForSeniorOwnership(user)) return;
+
+  const ownGroup = getSeniorProcessorAssignmentGroup(user);
+  const wasJrProcessor = previousRoles.includes(UserRole.PROCESSOR_JR);
+  if (!wasJrProcessor && user.processingAssignmentGroups.includes(ownGroup)) return;
+
+  const existingOwner = await prisma.user.findFirst({
+    where: {
+      id: { not: user.id },
+      active: true,
+      processingAssignmentGroups: { has: ownGroup },
+      OR: [
+        { role: UserRole.PROCESSOR_SR },
+        { roles: { has: UserRole.PROCESSOR_SR } },
+      ],
+      NOT: [
+        { role: UserRole.PROCESSOR_JR },
+        { roles: { has: UserRole.PROCESSOR_JR } },
+      ],
+    },
+    select: { id: true },
+  });
+
+  // Former Jr routing groups would otherwise turn into Sr ownership claims.
+  const keptGroups = wasJrProcessor ? [] : user.processingAssignmentGroups;
+  const nextGroups = existingOwner
+    ? keptGroups
+    : Array.from(new Set([...keptGroups, ownGroup]));
+  await prisma.user.update({
+    where: { id: user.id },
+    data: { processingAssignmentGroups: nextGroups },
+  });
+}
+
 const formatRoleLabel = (role: UserRole) => getRoleDisplayLabel(role);
 const escapeHtml = (value: string) =>
   value
@@ -452,9 +497,6 @@ export async function createUser({
   }
 
   const passwordHash = await hash(trimmedPassword, 10);
-  const seniorAssignmentGroup = normalizedRoles.includes(UserRole.PROCESSOR_SR)
-    ? getProcessingAssignmentGroupForSeniorName(trimmedName)
-    : null;
 
   const user = await prisma.user.create({
     data: {
@@ -464,12 +506,13 @@ export async function createUser({
       roles: normalizedRoles,
       loDisclosureSubmissionEnabled: false,
       loQcSubmissionEnabled: true,
-      processingAssignmentGroups: seniorAssignmentGroup ? [seniorAssignmentGroup] : [],
+      processingAssignmentGroups: [],
       passwordHash,
       active: true,
     },
     select: { id: true, name: true },
   });
+  await syncSeniorProcessorOwnGroup(user.id);
   await syncWebsiteProfileForRoles(user.id, user.name, normalizedRoles);
 
   revalidatePath('/admin/users');
@@ -782,6 +825,7 @@ export async function acceptInvite({
       }
       return acceptedUser;
     });
+    await syncSeniorProcessorOwnGroup(user.id);
     await syncWebsiteProfileForRoles(user.id, user.name, [invite.role]);
     return {
       success: true,
@@ -946,6 +990,7 @@ export async function updateUserRoles(userId: string, roles: UserRole[]) {
 
   try {
     const updated = await applyRoleUpdate();
+    await syncSeniorProcessorOwnGroup(updated.id, targetRoles);
     await syncWebsiteProfileForRoles(updated.id, updated.name, normalizedRoles);
 
     revalidatePath('/admin/users');
@@ -966,6 +1011,7 @@ export async function updateUserRoles(userId: string, roles: UserRole[]) {
       try {
         await prisma.$executeRawUnsafe(`ALTER TYPE "UserRole" ADD VALUE IF NOT EXISTS 'LOA'`);
         const updated = await applyRoleUpdate();
+        await syncSeniorProcessorOwnGroup(updated.id, targetRoles);
         await syncWebsiteProfileForRoles(updated.id, updated.name, normalizedRoles);
         revalidatePath('/admin/users');
         return { success: true };
@@ -1090,10 +1136,23 @@ export async function updateUserProcessingAssignments(input: {
       error: 'Processing routing groups can only be assigned to Jr or Sr Processors.',
     };
   }
+  const ownsSeniorGroups = isSrProcessor && !isJrProcessor;
 
+  const target = await prisma.user.findUnique({
+    where: { id: input.userId },
+    select: { processingAssignmentGroups: true },
+  });
+  const selectableGroups = new Set<string>([
+    ...PROCESSING_ASSIGNMENT_OPTIONS.map((option) => option.value),
+    ...(await listProcessingAssignmentOptions()).map((option) => option.value),
+    ...(target?.processingAssignmentGroups ?? []),
+  ]);
   const groups = normalizeProcessingAssignmentGroups(input.processingAssignmentGroups);
+  if (groups.some((group) => !selectableGroups.has(group))) {
+    return { success: false, error: 'One of the selected Processing groups is no longer available.' };
+  }
   await prisma.$transaction(async (tx) => {
-    if (isSrProcessor && groups.length > 0) {
+    if (ownsSeniorGroups && groups.length > 0) {
       const otherSeniorProcessors = await tx.user.findMany({
         where: {
           id: { not: input.userId },
@@ -1101,6 +1160,10 @@ export async function updateUserProcessingAssignments(input: {
           OR: [
             { role: UserRole.PROCESSOR_SR },
             { roles: { has: UserRole.PROCESSOR_SR } },
+          ],
+          NOT: [
+            { role: UserRole.PROCESSOR_JR },
+            { roles: { has: UserRole.PROCESSOR_JR } },
           ],
           processingAssignmentGroups: { hasSome: groups },
         },
@@ -1123,7 +1186,7 @@ export async function updateUserProcessingAssignments(input: {
       data: { processingAssignmentGroups: groups },
     });
 
-    if (isSrProcessor) {
+    if (ownsSeniorGroups) {
       await tx.processingPipelineLoan.updateMany({
         where: {
           sheet: {

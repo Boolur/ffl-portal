@@ -43,10 +43,10 @@ import {
   PROCESSING_METHOD_THIRD_PARTY,
   getProcessingAssignmentLabel,
   getProcessingMethodLabel,
-  isInHouseProcessingAssignmentGroup,
   isProcessingAssignmentGroup,
   isProcessingMethod,
 } from '@/lib/processingRouting';
+import { findSelectableInHouseAssignment } from '@/lib/processingAssignmentDirectory';
 import {
   TASK_BUCKET_PAGE_SIZE,
   canUsePagedTaskBuckets,
@@ -3576,15 +3576,18 @@ async function createPortalSubmission(payload: SubmissionPayload, leadershipTest
         };
       }
 
+      let inHouseAssignmentLabel = '';
       if (processingMethod === PROCESSING_METHOD_IN_HOUSE) {
         const assignmentGroup = String(submissionObject?.processingAssignmentGroup ?? '').trim();
-        if (!isInHouseProcessingAssignmentGroup(assignmentGroup)) {
+        const inHouseAssignment = await findSelectableInHouseAssignment(assignmentGroup);
+        if (!inHouseAssignment) {
           return {
             success: false,
-            error: 'Please select an in-house Processor for in-house Processing.',
+            error: 'Please select an active in-house Processor for in-house Processing.',
           };
         }
-        processingAssignmentGroup = assignmentGroup;
+        processingAssignmentGroup = inHouseAssignment.value;
+        inHouseAssignmentLabel = inHouseAssignment.label;
       } else if (processingMethod === PROCESSING_METHOD_THIRD_PARTY) {
         processingAssignmentGroup = PROCESSING_ASSIGNMENT_THIRD_PARTY;
       } else if (processingMethod === PROCESSING_METHOD_SELF_PROCESSED) {
@@ -3600,7 +3603,8 @@ async function createPortalSubmission(payload: SubmissionPayload, leadershipTest
           error: 'Please select a valid Processing routing group.',
         };
       }
-      processingAssignmentLabel = getProcessingAssignmentLabel(processingAssignmentGroup);
+      processingAssignmentLabel =
+        inHouseAssignmentLabel || getProcessingAssignmentLabel(processingAssignmentGroup);
     }
 
     if (!loanOfficerId) {
@@ -5680,15 +5684,18 @@ export async function updateProcessingRoute(
     }
 
     let processingAssignmentGroup: string | null = null;
+    let inHouseAssignmentLabel = '';
     if (processingMethod === PROCESSING_METHOD_IN_HOUSE) {
       const assignmentGroup = String(input.processingAssignmentGroup ?? '').trim();
-      if (!isInHouseProcessingAssignmentGroup(assignmentGroup)) {
+      const inHouseAssignment = await findSelectableInHouseAssignment(assignmentGroup);
+      if (!inHouseAssignment) {
         return {
           success: false,
-          error: 'Please select an in-house Processor for in-house Processing.',
+          error: 'Please select an active in-house Processor for in-house Processing.',
         };
       }
-      processingAssignmentGroup = assignmentGroup;
+      processingAssignmentGroup = inHouseAssignment.value;
+      inHouseAssignmentLabel = inHouseAssignment.label;
     } else if (processingMethod === PROCESSING_METHOD_THIRD_PARTY) {
       processingAssignmentGroup = PROCESSING_ASSIGNMENT_THIRD_PARTY;
     } else if (processingMethod === PROCESSING_METHOD_SELF_PROCESSED) {
@@ -5719,7 +5726,8 @@ export async function updateProcessingRoute(
       };
     }
     const methodLabel = getProcessingMethodLabel(processingMethod);
-    const assignmentLabel = getProcessingAssignmentLabel(processingAssignmentGroup);
+    const assignmentLabel =
+      inHouseAssignmentLabel || getProcessingAssignmentLabel(processingAssignmentGroup);
     const actorName = session?.user?.name || 'Team Member';
     const routeText = assignmentLabel ? `${methodLabel} - ${assignmentLabel}` : methodLabel;
     const dataObj =

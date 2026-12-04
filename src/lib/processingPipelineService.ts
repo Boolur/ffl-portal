@@ -13,6 +13,7 @@ import {
 } from './processingPipeline';
 import {
   getProcessingAssignmentSeniorNames,
+  getSeniorProcessorUserIdFromAssignmentGroup,
   isInHouseProcessingAssignmentGroup,
 } from './processingRouting';
 import { syncLeadStatusForLoan } from './leadPipelineSync';
@@ -107,6 +108,11 @@ export async function resolveSeniorProcessorForGroup(
         { role: UserRole.PROCESSOR_SR },
         { roles: { has: UserRole.PROCESSOR_SR } },
       ],
+      // Dual Jr/Sr users store Jr queue routing in this field, not Sr ownership.
+      NOT: [
+        { role: UserRole.PROCESSOR_JR },
+        { roles: { has: UserRole.PROCESSOR_JR } },
+      ],
     },
     select: { id: true },
     orderBy: [{ name: 'asc' }, { id: 'asc' }],
@@ -118,6 +124,24 @@ export async function resolveSeniorProcessorForGroup(
   }
   if (matches.length > 1) {
     return { seniorProcessorId: null, resolution: 'AMBIGUOUS' as const };
+  }
+
+  const seniorUserId = getSeniorProcessorUserIdFromAssignmentGroup(group);
+  if (seniorUserId) {
+    const senior = await tx.user.findFirst({
+      where: {
+        id: seniorUserId,
+        active: true,
+        OR: [
+          { role: UserRole.PROCESSOR_SR },
+          { roles: { has: UserRole.PROCESSOR_SR } },
+        ],
+      },
+      select: { id: true },
+    });
+    return senior
+      ? { seniorProcessorId: senior.id, resolution: 'MATCHED_BY_USER' as const }
+      : { seniorProcessorId: null, resolution: 'MISSING' as const };
   }
 
   const selectedProcessorNames = getProcessingAssignmentSeniorNames(group);

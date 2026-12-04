@@ -62,7 +62,7 @@ describe('processing report permissions and scope', () => {
     expect(serialized).toContain('"juniorProcessorId":"jr-1"');
     expect(serialized).toContain('"assignmentGroup":{"in":["Jack Team"]}');
     expect(serialized).toContain(
-      '"seniorProcessor":{"is":{"processingAssignmentGroups":{"hasSome":["Jack Team"]}}}',
+      '"seniorProcessor":{"is":{"processingAssignmentGroups":{"hasSome":["Jack Team"]},"NOT":[{"role":"PROCESSOR_JR"},{"roles":{"has":"PROCESSOR_JR"}}]}}',
     );
     expect(serialized).not.toContain('"juniorProcessorId":null');
   });

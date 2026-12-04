@@ -20,6 +20,7 @@ import {
   getProcessingMethodLabel,
   type ProcessingMethod,
 } from '@/lib/processingRouting';
+import { useProcessingAssignmentOptions } from '@/hooks/useProcessingAssignmentOptions';
 import { TaskAttachmentPurpose } from '@prisma/client';
 import { initialPilotPackage, pilotSubmissionError, type PilotPackage } from '@/lib/submissionPilot';
 import { createLeadershipTestSubmission, resolveLeadershipMismoOfficer } from '@/app/actions/taskActions';
@@ -2188,11 +2189,11 @@ function QcForm({
     });
   };
 
-  const selectInHouseProcessor = (assignmentGroup: string) => {
+  const selectInHouseProcessor = (assignmentGroup: string, assignmentLabel: string) => {
     setForm((prev) => ({
       ...prev,
       processingAssignmentGroup: assignmentGroup,
-      processingAssignmentLabel: getProcessingAssignmentLabel(assignmentGroup),
+      processingAssignmentLabel: assignmentLabel,
     }));
   };
 
@@ -2701,7 +2702,7 @@ function ProcessingMethodStep({
   selectedMethod: ProcessingMethod | '';
   selectedAssignmentGroup: string;
   onSelectMethod: (method: ProcessingMethod) => void;
-  onSelectInHouseProcessor: (assignmentGroup: string) => void;
+  onSelectInHouseProcessor: (assignmentGroup: string, assignmentLabel: string) => void;
   onBack: () => void;
   onContinue: () => void;
   canContinue: boolean;
@@ -2713,7 +2714,11 @@ function ProcessingMethodStep({
     [PROCESSING_METHOD_THIRD_PARTY]: Handshake,
     [PROCESSING_METHOD_SELF_PROCESSED]: UserCheck,
   };
-  const inHouseOptions = getProcessingAssignmentOptionsForMethod(PROCESSING_METHOD_IN_HOUSE);
+  const assignmentOptions = useProcessingAssignmentOptions();
+  const inHouseOptions = getProcessingAssignmentOptionsForMethod(
+    PROCESSING_METHOD_IN_HOUSE,
+    assignmentOptions ?? []
+  );
 
   return (
     <div className="space-y-5">
@@ -2780,6 +2785,16 @@ function ProcessingMethodStep({
           <p className="mt-1 text-sm text-slate-600">
             This selection determines which JR processors are allowed to receive the file.
           </p>
+          {assignmentOptions === null ? (
+            <p className="mt-3 inline-flex items-center gap-2 text-sm text-slate-500">
+              <Loader2 className="h-4 w-4 animate-spin" />
+              Loading processors...
+            </p>
+          ) : inHouseOptions.length === 0 ? (
+            <p className="mt-3 text-sm text-slate-500">
+              No active Sr Processors are available right now.
+            </p>
+          ) : null}
           <div className="mt-3 grid grid-cols-1 gap-3 md:grid-cols-2">
             {inHouseOptions.map((option) => {
               const selected = selectedAssignmentGroup === option.value;
@@ -2787,7 +2802,7 @@ function ProcessingMethodStep({
                 <button
                   key={option.value}
                   type="button"
-                  onClick={() => onSelectInHouseProcessor(option.value)}
+                  onClick={() => onSelectInHouseProcessor(option.value, option.label)}
                   className={`rounded-xl border p-4 text-left transition-colors ${
                     selected
                       ? 'border-violet-400 bg-white ring-2 ring-violet-200'
@@ -2810,7 +2825,7 @@ function ProcessingMethodStep({
           <span className="font-semibold">Selected:</span>{' '}
           {getProcessingMethodLabel(selectedMethod)}
           {selectedAssignmentGroup
-            ? ` - ${getProcessingAssignmentLabel(selectedAssignmentGroup)}`
+            ? ` - ${getProcessingAssignmentLabel(selectedAssignmentGroup, assignmentOptions ?? undefined)}`
             : ''}
         </div>
       )}

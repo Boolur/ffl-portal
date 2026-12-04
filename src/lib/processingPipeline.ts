@@ -74,6 +74,10 @@ export function buildProcessingPipelineScopeWhere(
                       processingAssignmentGroups: {
                         hasSome: actor.processingAssignmentGroups,
                       },
+                      NOT: [
+                        { role: UserRole.PROCESSOR_JR },
+                        { roles: { has: UserRole.PROCESSOR_JR } },
+                      ],
                     },
                   },
                 },

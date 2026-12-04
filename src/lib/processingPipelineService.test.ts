@@ -78,6 +78,33 @@ describe('resolveSeniorProcessorForGroup', () => {
     }));
   });
 
+  it('ignores dual Jr/Sr users whose groups are Jr queue routing', async () => {
+    const findMany = vi.fn().mockResolvedValue([{ id: 'senior-jack' }]);
+    const tx = asTx({ user: { findMany } });
+
+    await resolveSeniorProcessorForGroup(tx, 'JACK_NGO');
+    expect(findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({
+        NOT: [{ role: 'PROCESSOR_JR' }, { roles: { has: 'PROCESSOR_JR' } }],
+      }),
+    }));
+  });
+
+  it('resolves a user-based Sr Processor group to that active Sr Processor', async () => {
+    const findFirst = vi.fn().mockResolvedValue({ id: 'serah' });
+    const tx = asTx({
+      user: { findMany: vi.fn().mockResolvedValue([]), findFirst },
+    });
+
+    await expect(resolveSeniorProcessorForGroup(tx, 'SR_serah-user-id')).resolves.toEqual({
+      seniorProcessorId: 'serah',
+      resolution: 'MATCHED_BY_USER',
+    });
+    expect(findFirst).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ id: 'serah-user-id', active: true }),
+    }));
+  });
+
   it('fails closed for ambiguous assignments', async () => {
     const tx = asTx({
       user: {

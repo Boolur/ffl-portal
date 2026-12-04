@@ -26,7 +26,12 @@ import { Globe2, PlusCircle, RefreshCw, Loader2, UserPlus, Send, Mail, MessageCi
 import { getRoleDisplayLabel } from '@/lib/roleLabels';
 import { FormatDate } from '@/components/ui/FormatDate';
 import { canAssignRole, canManageUser, getAdminTier } from '@/lib/adminTiers';
-import { PROCESSING_ASSIGNMENT_OPTIONS, type ProcessingAssignmentGroup } from '@/lib/processingRouting';
+import {
+  buildProcessingAssignmentOptions,
+  getProcessingAssignmentLabel,
+  type ProcessingAssignmentGroup,
+  type ProcessingAssignmentOption,
+} from '@/lib/processingRouting';
 
 type UserRow = {
   id: string;
@@ -88,6 +93,24 @@ const SUPPORT_DESK_OPTIONS = [
   { desk: SupportDesk.PRICING, label: 'Pricing Desk' },
   { desk: SupportDesk.HELP, label: 'Help Desk' },
 ];
+
+function ownsSeniorProcessingGroups(roleList: UserRole[]) {
+  return roleList.includes(UserRole.PROCESSOR_SR) && !roleList.includes(UserRole.PROCESSOR_JR);
+}
+
+function getProcessingPanelTitle(roleList: UserRole[]) {
+  return ownsSeniorProcessingGroups(roleList) ? 'Sr Processor Assignment' : 'Jr Processing Routing';
+}
+
+function getProcessingPanelHint(roleList: UserRole[]) {
+  if (ownsSeniorProcessingGroups(roleList)) {
+    return 'Each in-house group maps to one active Sr Processor.';
+  }
+  if (roleList.includes(UserRole.PROCESSOR_SR)) {
+    return 'Controls which Processing requests this user sees as a Jr Processor. As a Sr Processor, they are selectable by LOs automatically.';
+  }
+  return 'Controls which Processing requests this Jr Processor sees.';
+}
 
 function csvToList(value: string) {
   return Array.from(
@@ -437,6 +460,22 @@ export function UserManagement({
     }
     setDirectoryStatus({ type: 'success', message: 'LO desk permissions updated.' });
     router.refresh();
+  };
+
+  const processingAssignmentOptions = useMemo(
+    () => buildProcessingAssignmentOptions(users),
+    [users]
+  );
+  const getAssignmentCheckboxOptions = (user: UserRow): ProcessingAssignmentOption[] => {
+    const knownGroups = new Set(processingAssignmentOptions.map((option) => option.value));
+    const retiredGroups = user.processingAssignmentGroups
+      .filter((group) => !knownGroups.has(group))
+      .map((group) => ({
+        value: group,
+        label: `${getProcessingAssignmentLabel(group) || 'Inactive Sr Processor'} (inactive)`,
+        method: 'IN_HOUSE' as const,
+      }));
+    return [...processingAssignmentOptions, ...retiredGroups];
   };
 
   const handleProcessingAssignmentsChange = async (
@@ -1003,11 +1042,9 @@ export function UserManagement({
                               roleList.includes(UserRole.PROCESSOR_SR)) && (
                               <div className="mt-2 space-y-2 rounded-lg border border-violet-200 bg-violet-50/60 p-2.5">
                                 <p className="text-[10px] font-bold uppercase tracking-wide text-violet-700">
-                                  {roleList.includes(UserRole.PROCESSOR_SR)
-                                    ? 'Sr Processor Assignment'
-                                    : 'Jr Processing Routing'}
+                                  {getProcessingPanelTitle(roleList)}
                                 </p>
-                                {PROCESSING_ASSIGNMENT_OPTIONS.map((option) => {
+                                {getAssignmentCheckboxOptions(user).map((option) => {
                                   const checked = user.processingAssignmentGroups.includes(
                                     option.value
                                   );
@@ -1037,9 +1074,7 @@ export function UserManagement({
                                   );
                                 })}
                                 <p className="text-[10px] text-slate-500">
-                                  {roleList.includes(UserRole.PROCESSOR_SR)
-                                    ? 'Each in-house group maps to one active Sr Processor.'
-                                    : 'Controls which Processing requests this Jr Processor sees.'}
+                                  {getProcessingPanelHint(roleList)}
                                 </p>
                               </div>
                             )}
@@ -1290,12 +1325,10 @@ export function UserManagement({
                         roleList.includes(UserRole.PROCESSOR_SR)) && (
                         <div className="mt-2.5 rounded-lg border border-violet-200 bg-violet-50/60 p-2.5">
                           <p className="mb-2 text-[10px] font-semibold uppercase tracking-wide text-violet-700">
-                            {roleList.includes(UserRole.PROCESSOR_SR)
-                              ? 'Sr Processor Assignment'
-                              : 'Jr Processing Routing'}
+                            {getProcessingPanelTitle(roleList)}
                           </p>
                           <div className="grid grid-cols-1 gap-1.5">
-                            {PROCESSING_ASSIGNMENT_OPTIONS.map((option) => {
+                            {getAssignmentCheckboxOptions(user).map((option) => {
                               const checked = user.processingAssignmentGroups.includes(option.value);
                               return (
                                 <label
@@ -1324,9 +1357,7 @@ export function UserManagement({
                             })}
                           </div>
                           <p className="mt-1.5 text-[10px] text-slate-500">
-                            {roleList.includes(UserRole.PROCESSOR_SR)
-                              ? 'Each in-house group maps to one active Sr Processor.'
-                              : 'Controls which Processing requests this Jr Processor sees.'}
+                            {getProcessingPanelHint(roleList)}
                           </p>
                         </div>
                       )}

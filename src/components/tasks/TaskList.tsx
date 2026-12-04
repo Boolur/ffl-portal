@@ -86,6 +86,7 @@ import {
   isInHouseProcessingAssignmentGroup,
   type ProcessingMethod,
 } from '@/lib/processingRouting';
+import { useProcessingAssignmentOptions } from '@/hooks/useProcessingAssignmentOptions';
 
 const disclosureReasonOptions: Array<{
   value: DisclosureDecisionReason;
@@ -2202,6 +2203,9 @@ export function TaskList({
   const [processingRouteStatusByTask, setProcessingRouteStatusByTask] = React.useState<
     Record<string, { type: 'success' | 'error'; message: string }>
   >({});
+  const processingAssignmentOptions = useProcessingAssignmentOptions(
+    editingProcessingRouteId !== null
+  );
 
   const isInteracting = Boolean(
     hasVisibleTaskEditor(tasks, [focusedTaskId, editingProcessingRouteId, ...expandedTaskIds, ...expandedJrCompletedRowDetails]) ||
@@ -4919,8 +4923,15 @@ export function TaskList({
                                 disabled={isProcessingRouteSaving}
                                 className="h-9 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm font-medium text-slate-700 focus:border-violet-500 focus:ring-1 focus:ring-violet-500 disabled:cursor-not-allowed disabled:opacity-60"
                               >
-                                <option value="">Select processor...</option>
-                                {getProcessingAssignmentOptionsForMethod(PROCESSING_METHOD_IN_HOUSE).map((option) => (
+                                <option value="">
+                                  {processingAssignmentOptions === null
+                                    ? 'Loading processors...'
+                                    : 'Select processor...'}
+                                </option>
+                                {getProcessingAssignmentOptionsForMethod(
+                                  PROCESSING_METHOD_IN_HOUSE,
+                                  processingAssignmentOptions ?? []
+                                ).map((option) => (
                                   <option key={option.value} value={option.value}>
                                     {option.label}
                                   </option>
