@@ -3966,7 +3966,10 @@ export function ProcessingPipelineGrid({
                 View change history
               </button>
 
-              {(isLoanOfficer || isProcessor) &&
+              {(isLoanOfficer ||
+                isProcessor ||
+                role === UserRole.MANAGER ||
+                role === UserRole.PROCESSING_MANAGER) &&
                 canEditRow(actionsMenuRow) &&
                 actionsMenuRow.sheet !== ProcessingPipelineSheet.FUNDING &&
                 !isLockedField(actionsMenuRow, 'rateLock') &&

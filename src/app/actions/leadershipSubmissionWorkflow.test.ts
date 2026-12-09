@@ -29,6 +29,15 @@ vi.mock('@/lib/pilotLeadership', async () => import('../../lib/pilotLeadership')
 vi.mock('@/lib/pilotReviewChecklist', async () => import('../../lib/pilotReviewChecklist'));
 vi.mock('@/lib/processingBorrowerDetails', async () => import('../../lib/processingBorrowerDetails'));
 vi.mock('@/lib/processingRouting', async () => import('../../lib/processingRouting'));
+vi.mock('@/lib/processingAssignmentDirectory', async () => {
+  const routing = await import('../../lib/processingRouting');
+  return {
+    findSelectableInHouseAssignment: async (group: unknown) =>
+      routing.isInHouseProcessingAssignmentGroup(group)
+        ? { value: group, label: routing.getProcessingAssignmentLabel(group), method: 'IN_HOUSE' }
+        : null,
+  };
+});
 vi.mock('@/lib/adminTiers', async () => import('../../lib/adminTiers'));
 vi.mock('@/lib/taskLifecycleTimeline', async () => import('../../lib/taskLifecycleTimeline'));
 vi.mock('@/lib/roleLabels', async () => import('../../lib/roleLabels'));

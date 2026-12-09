@@ -143,6 +143,20 @@ describe('Arive authority in pipeline mutation actions', () => {
     expect(await updateProcessingPipelineCell({ id: 'pipeline', version: 1, field: 'payoffStatus', value: 'RECEIVED' })).toMatchObject({ success: true, version: 1 });
     expect(await updateProcessingPipelineCell({ id: 'pipeline', version: 1, field: 'payoffStatus', value: 'RECEIVED', payoffExpiresAt: null })).toMatchObject({ success: false, ariveConflict: true, blockedFields: ['payoffExpiresAt'] });
   });
+  it.each([UserRole.MANAGER, UserRole.PROCESSING_MANAGER])('lets %s request a Rate Lock', async role => {
+    mocks.session.mockResolvedValue({ user: { id: 'manager', role } });
+    mocks.db.user.findUnique.mockResolvedValue({ active: true, role, roles: [], processingAssignmentGroups: [] });
+    configureRow(current({ rateLockRequestedAt: null, rateLockRequestedById: null }));
+    expect(await requestProcessingRateLock({ id: 'pipeline', version: 1 })).toMatchObject({ success: true, patch: { rateLockRequestedById: 'manager' } });
+    expect(mocks.notify).toHaveBeenCalledWith(expect.objectContaining({ event: 'RATE_LOCK_REQUESTED' }));
+  });
+  it('still blocks VA roles from requesting a Rate Lock', async () => {
+    mocks.session.mockResolvedValue({ user: { id: 'va', role: UserRole.VA } });
+    mocks.db.user.findUnique.mockResolvedValue({ active: true, role: UserRole.VA, roles: [], processingAssignmentGroups: [] });
+    configureRow(current({ rateLockRequestedAt: null, rateLockRequestedById: null }));
+    expect(await requestProcessingRateLock({ id: 'pipeline', version: 1 })).toMatchObject({ success: false });
+    expect(mocks.db.processingPipelineLoan.updateMany).not.toHaveBeenCalled();
+  });
   it('records a rate-lock conflict before requiring a made-up expiration date', async () => {
     expect(await updateProcessingPipelineRateLock({ id: 'pipeline', version: 1, rateLock: true })).toMatchObject({ success: false, ariveConflict: true, blockedFields: ['rateLock'] });
     expect(mocks.db.processingPipelineLoan.updateMany).not.toHaveBeenCalled();

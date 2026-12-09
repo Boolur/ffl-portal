@@ -1687,9 +1687,11 @@ export async function requestProcessingRateLock(input: {
   const canRequest =
     actor.role === UserRole.LOAN_OFFICER ||
     actor.role === UserRole.PROCESSOR_JR ||
-    actor.role === UserRole.PROCESSOR_SR;
+    actor.role === UserRole.PROCESSOR_SR ||
+    actor.role === UserRole.MANAGER ||
+    actor.role === UserRole.PROCESSING_MANAGER;
   if (!canRequest) {
-    return { success: false as const, error: 'Only Loan Officers and Processors can request a Rate Lock.' };
+    return { success: false as const, error: 'Only Loan Officers, Processors, and Managers can request a Rate Lock.' };
   }
 
   const result = await prisma.$transaction(async (tx) => {
