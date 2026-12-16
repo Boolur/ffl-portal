@@ -7,8 +7,8 @@ import { normalizeProcessingProperty } from './processingBorrowerDetails';
 
 type Read = (path: string) => Promise<unknown>;
 type Row = Record<string, unknown>;
-type SearchField = 'DISPLAY_ID' | 'BORROWER_NAME' | 'BORROWER_PHONE_NUMBER' | 'BORROWER_EMAIL';
-type Hold = 'NO_MATCH' | 'AMBIGUOUS' | 'INCOMPLETE' | 'IDENTITY' | 'CORROBORATION' | 'INVALID_NUMBER';
+type SearchField = 'DISPLAY_ID' | 'LENDER_LOAN_ID' | 'BORROWER_NAME' | 'BORROWER_PHONE_NUMBER' | 'BORROWER_EMAIL';
+type Hold = 'NO_MATCH' | 'NO_APPLICANT' | 'AMBIGUOUS' | 'INCOMPLETE' | 'IDENTITY' | 'CORROBORATION' | 'INVALID_NUMBER';
 export type PilotAriveCandidate =
   | { matched: true; ariveLoanId: string; ariveGuid: string; verifiedOriginatorEmail: string }
   | { matched: false; reason: Hold };
@@ -163,6 +163,10 @@ export async function findPilotAriveCandidate(loan: AriveOneTimeLoan, read: Read
   const queries: [SearchField, string][] = [
     ['BORROWER_EMAIL', email], ['BORROWER_PHONE_NUMBER', phone], ['BORROWER_NAME', first + ' ' + last],
   ];
+  // A portal user may have supplied the lender's reference instead of
+  // Arive's display number. This is discovery only, never a substitute for
+  // the exact number and full borrower verification below.
+  if (/^[a-zA-Z0-9-]{5,30}$/.test(number) && /\d/.test(number)) queries.push(['LENDER_LOAN_ID', number]);
   const byNumber = new Map<string, Row[]>();
   const byGuid = new Map<string, string>();
   for (const [field, value] of queries) {
@@ -180,7 +184,7 @@ export async function findPilotAriveCandidate(loan: AriveOneTimeLoan, read: Read
     }
   }
   const candidates = [...byNumber].filter(([, rows]) => rows.some(row => applicants(loan, row).length > 0));
-  if (!candidates.length) return hold('NO_MATCH');
+  if (!candidates.length) return hold(byNumber.size ? 'NO_APPLICANT' : 'NO_MATCH');
   if (candidates.length !== 1) return hold('AMBIGUOUS');
   const [id, summaries] = candidates[0];
   if (id === number || summaries[0].sysGUID === otherGuid) return hold('IDENTITY');

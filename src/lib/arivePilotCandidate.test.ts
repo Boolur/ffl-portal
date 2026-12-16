@@ -41,10 +41,19 @@ describe('Pilot-only candidate discovery', () => {
       '/loans?searchField=BORROWER_EMAIL&searchValue=sample%2Bpilot%40example.test&limit=100&offset=0',
       '/loans?searchField=BORROWER_PHONE_NUMBER&searchValue=2025550102&limit=100&offset=0',
       '/loans?searchField=BORROWER_NAME&searchValue=Sample%20Example&limit=100&offset=0',
+      '/loans?searchField=LENDER_LOAN_ID&searchValue=831002&limit=100&offset=0',
       '/loans?searchField=DISPLAY_ID&searchValue=831001&limit=100&offset=0',
       '/loans/synthetic-guid',
     ]);
     expect(loan.loanNumber).toBe('831002');
+  });
+
+  it('can discover a lender reference but still requires exact Arive confirmation and applicant evidence', async () => {
+    const empty = { BORROWER_EMAIL: page(), BORROWER_PHONE_NUMBER: page(), BORROWER_NAME: page() };
+    expect(await findPilotAriveCandidate(loan, reader({ ...empty, LENDER_LOAN_ID: page(details) }))).toEqual(accepted);
+    expect(await findPilotAriveCandidate(loan, reader({ ...empty, LENDER_LOAN_ID: page() }))).toEqual({ matched: false, reason: 'NO_MATCH' });
+    expect(await findPilotAriveCandidate(loan, reader({ ...empty, LENDER_LOAN_ID: page({ ...details,
+      loanBorrowers: [{ ...applicant, lastName: 'Different' }] }) }))).toEqual({ matched: false, reason: 'NO_APPLICANT' });
   });
 
   it('can find a loan missing a number and ignore unrelated applicants in a name search', async () => {

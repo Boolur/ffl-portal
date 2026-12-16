@@ -197,6 +197,20 @@ describe('private Arive number backfill', () => {
     expect((await h.run()).succeeded).toBe(0);
     expect(h.row).toMatchObject({ enrollmentStatus: 'REVIEW', ariveLoanId: '801', ariveGuid: 'test-guid' });
   });
+  it.each(['RESTRUCTURE', 'FUNDING'])('can follow an earlier review into %s without editing the source', async sheet => {
+    const h = queued();
+    Object.assign(h.pipeline, { sheet, fundedAt: sheet === 'FUNDING' ? new Date('2026-04-06') : null });
+    const source = structuredClone(h.pipeline);
+    await h.run();
+    expect(h.api.mock.calls.some(([path]) => path.includes('BORROWER_EMAIL'))).toBe(true);
+    expect(h.pipeline).toEqual(source);
+  });
+  it('does not discover a new link on a long-ago funding', async () => {
+    const h = queued();
+    Object.assign(h.pipeline, { sheet: 'FUNDING', fundedAt: new Date('2025-04-06') });
+    await h.run();
+    expect(h.api.mock.calls.some(([path]) => path.includes('BORROWER_EMAIL'))).toBe(false);
+  });
   it.each(['standard', 'practice', 'pilot', 'sync', 'paused', 'source'] as const)('refuses a conflicting or invalidated %s result', async reason => {
     const h = queued();
     if (reason === 'standard') h.db.loan.count.mockResolvedValue(1);

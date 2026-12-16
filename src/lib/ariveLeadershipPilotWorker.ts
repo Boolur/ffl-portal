@@ -447,11 +447,11 @@ async function collect(db: typeof prisma, job: Claim, options: Options) {
       excluded = true;
       throw new PilotMatchReview('Registered practice file.');
     }
-    // Only a queued review of an unlinked active loan can search by contact.
+    // Only a queued review of an unlinked eligible loan can search by contact.
     // Ordinary refreshes and previously pinned records never change targets.
     const canonicalLink = row.pipeline.ariveSync;
     const backfill = !corrected && !!row.manualRefreshRequestedAt && row.enrollmentStatus === 'REVIEW' &&
-      row.pipeline.sheet === 'PIPELINE' && !row.pipeline.archivedAt && !practice.guid && !row.collectedAt &&
+      isEligible(row.pipeline, started) && !practice.guid && !row.collectedAt &&
       !row.ariveGuid && !row.borrowerAttestation && !canonicalLink?.ariveGuid && canonicalLink?.enrollmentStatus !== 'VERIFIED';
     if (corrected && (!pilotLinkMatches(loan, row) || !row.ariveGuid || practice.guid || row.borrowerAttestation ||
         row.connectionRevision?.getTime() !== job.revision.getTime()))

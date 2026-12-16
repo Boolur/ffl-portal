@@ -8,6 +8,7 @@ export function pilotLinkIssue(reason: Extract<PilotAriveCandidate, {matched: fa
   switch (reason) {
     case 'AMBIGUOUS': return 'More than one Arive file could match. Verify the exact Arive number.';
     case 'INCOMPLETE': return 'Arive returned incomplete search results. Verify the exact Arive number.';
+    case 'NO_APPLICANT': return 'Arive returned possible files, but none had the exact applicant name. Verify the legal name and loan number.';
     case 'NO_MATCH': return 'No matching file was found through the branch connection. Check the number and branch access.';
     case 'INVALID_NUMBER': return 'Enter a valid numeric Arive loan number.';
     case 'IDENTITY': return 'The permanent file ID, borrower, or assigned originator did not match.';
