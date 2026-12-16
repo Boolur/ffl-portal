@@ -9,6 +9,7 @@ import {
   parseRevenue,
   payrollLeadProvidedByFor,
   payrollLeadSourceFor,
+  reconcileAssignedYear,
   resolveFundedOfficerName,
 } from './fundedDataImport.mjs';
 
@@ -64,6 +65,19 @@ describe('funded data normalization', () => {
       parseFundedDate('Funded 10/29', new Date('2025-10-03T12:00:00.000Z'))?.toISOString(),
     ).toBe('2025-10-29T12:00:00.000Z');
     expect(parseRevenue('$4,500.25')).toBe(4500.25);
+  });
+
+  it('rolls an assigned date typed with the wrong year back before funding', () => {
+    const funded = new Date('2026-02-23T12:00:00.000Z');
+    expect(
+      reconcileAssignedYear(new Date('2026-12-10T12:00:00.000Z'), funded)?.toISOString(),
+    ).toBe('2025-12-10T12:00:00.000Z');
+    expect(
+      reconcileAssignedYear(new Date('2026-01-10T12:00:00.000Z'), funded)?.toISOString(),
+    ).toBe('2026-01-10T12:00:00.000Z');
+    expect(
+      reconcileAssignedYear(new Date('2027-06-10T12:00:00.000Z'), funded)?.toISOString(),
+    ).toBe('2027-06-10T12:00:00.000Z');
   });
 
   it('uses the mortgage first-payment calendar rule', () => {

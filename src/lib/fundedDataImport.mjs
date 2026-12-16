@@ -162,6 +162,16 @@ export function parseFundedDate(value, anchorDate = null) {
   return utcDate(year, parts.month, parts.day);
 }
 
+export function reconcileAssignedYear(assignedAt, fundedAt) {
+  if (!assignedAt || !fundedAt || assignedAt <= fundedAt) return assignedAt;
+  const previousYear = utcDate(
+    assignedAt.getUTCFullYear() - 1,
+    assignedAt.getUTCMonth() + 1,
+    assignedAt.getUTCDate(),
+  );
+  return previousYear && previousYear <= fundedAt ? previousYear : assignedAt;
+}
+
 export function parseRevenue(value) {
   if (value === null || value === undefined || cleanText(value) === '') return null;
   const parsed = typeof value === 'number'
@@ -258,7 +268,9 @@ export async function parseFundedWorkbook(path) {
       sourceOrder += 1;
       const rowNumber = rowIndex + 2;
       const get = (header) => excelRow[headers.get(header)];
-      const assignedAt = parseFundedDate(get('assigned'));
+      const parsedAssignedAt = parseFundedDate(get('assigned'));
+      const fundedAt = parseFundedDate(get('fundeddate'), parsedAssignedAt);
+      const assignedAt = reconcileAssignedYear(parsedAssignedAt, fundedAt);
       const rawAriveNumber = cleanText(get('arrive'));
       const rawLeadSource = cleanText(get('leadsource'));
       parsedRows.push({
@@ -276,7 +288,7 @@ export async function parseFundedWorkbook(path) {
         loanType: cleanText(get('loantype')),
         lender: canonicalLender(get('lender')),
         senior: cleanText(get('senior')) || null,
-        fundedAt: parseFundedDate(get('fundeddate'), assignedAt),
+        fundedAt,
         finalRevenue: parseRevenue(get('finalrevenue')),
       });
     });
