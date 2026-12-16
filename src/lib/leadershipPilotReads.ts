@@ -1,7 +1,7 @@
 import { Prisma, ProcessingPipelineStatus } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import type { AriveLoanIdentity } from './ariveIdentity';
-import { pilotIdentityMatches } from './ariveLeadershipPilotIdentity';
+import { pilotLinkMatches } from './ariveLeadershipPilotIdentity';
 import { ariveSyncView, jsonRecord } from './ariveSyncState';
 import { parseArivePipelineDate } from './arivePipelineMapping';
 import { isPilotAccessDenied, type AriveSyncView } from './ariveSyncTypes';
@@ -48,14 +48,12 @@ export function usablePilotProjection(loan: AriveLoanIdentity, projection: Proje
     projection.enrollmentStatus === 'VERIFIED' &&
     !!projection.ariveGuid &&
     !!projection.collectedAt &&
-    projection.ariveLoanId === loan.loanNumber &&
-    pilotIdentityMatches(loan, projection.identityHash)
+    pilotLinkMatches(loan, projection)
   );
 }
 
 function currentReviewEvidence(loan: AriveLoanIdentity, projection: Projection) {
-  return projection.reviewConnectionCurrent === true && projection.ariveLoanId === loan.loanNumber &&
-    pilotIdentityMatches(loan, projection.identityHash);
+  return projection.reviewConnectionCurrent === true && pilotLinkMatches(loan, projection);
 }
 
 const managedPipelineFields = [
@@ -133,7 +131,7 @@ export function effectivePilotRow<T extends { loan: AriveLoanIdentity }>(
   const record = overlay(row, snapshot.managed, managedPipelineFields);
   const stageDate = parseArivePipelineDate(jsonRecord(snapshot.source).stageDate);
   if (stageDate && 'statusChangedAt' in record) Reflect.set(record, 'statusChangedAt', stageDate);
-  return { ...record, loan: overlay(row.loan, snapshot.canonicalLoan, managedLoanFields) };
+  return { ...record, loan: { ...overlay(row.loan, snapshot.canonicalLoan, managedLoanFields), loanNumber: projection!.ariveLoanId } };
 }
 
 export function pilotSyncView(loan: AriveLoanIdentity, projection: Projection | undefined): AriveSyncView {
@@ -196,7 +194,11 @@ export async function readPilotProjections(ids: string[], detail: boolean | 'not
         AND ("leaseToken" IS NULL OR "leaseUntil" IS NULL OR "leaseUntil"<=CURRENT_TIMESTAMP)
       THEN 'COHORT_FULL' END AS "pilotRefreshHold",
     COALESCE("connectionRevision"=connection."updatedAt", FALSE) AS "reviewConnectionCurrent",
-    CASE WHEN "enrollmentStatus" = 'VERIFIED' AND ("connectionRevision" IS NULL OR "connectionRevision" IS DISTINCT FROM connection."updatedAt")
+    CASE WHEN "enrollmentStatus" = 'VERIFIED' AND ("connectionRevision" IS NULL OR "connectionRevision" IS DISTINCT FROM connection."updatedAt"
+      OR ("identityHash" LIKE 'corrected:v1:%' AND EXISTS (
+        SELECT 1 FROM "Loan" other WHERE other."loanNumber"="PilotAriveProjection"."ariveLoanId"
+          AND NOT EXISTS (SELECT 1 FROM "ProcessingPipelineLoan" own WHERE own.id=requested.id AND own."loanId"=other.id)
+      )))
       THEN 'REVIEW' ELSE COALESCE("enrollmentStatus",'PENDING') END AS "enrollmentStatus","enrollmentIssue","sourceStage","sheet","archivedAt",
     "lastError","collectedAt","lastAttemptAt","nextAttemptAt","manualRefreshRequestedAt","projectionVersion", ${snapshot} AS "snapshot" ${full ? Prisma.sql`, "notes"` : Prisma.empty}
     FROM unnest(ARRAY[${Prisma.join(ids)}]::text[]) AS requested(id)

@@ -2825,6 +2825,25 @@ export async function getLeadershipPilotRevision() {
   return {success:true as const, revision:String(control?.revision ?? 0), collecting:Boolean(control?.enabled)};
 }
 
+export async function correctPilotAriveNumber(input: { pipelineId: string; number: string }) {
+  noStore();
+  const actor = await getActor();
+  if (!actor?.canViewGeneralizedArive || !isAdmin(actor.role) || !getProcessingPipelineAccess(actor.role).canView)
+    return { success: false as const, error: 'An active Pilot administrator is required.' };
+  if (!input || typeof input.number !== 'string') return { success: false as const, error: 'Enter an Arive number.' };
+  try {
+    const { verifyPilotCorrection } = await import('@/lib/arivePilotCorrection');
+    const result = await verifyPilotCorrection(actor, input.pipelineId, input.number.trim(), getActor);
+    if (result.success) after(async () => {
+      const { runLeadershipPilotCollection } = await import('@/lib/ariveLeadershipPilotWorker');
+      await runLeadershipPilotCollection({ pipelineId: input.pipelineId });
+    });
+    return result;
+  } catch {
+    return { success: false as const, error: 'BISU could not verify this file with Arive. Retry after checking the connection.' };
+  }
+}
+
 export async function queueLeadershipPilotRefresh(input: {pipelineId:string; watch?:boolean}) {
   const actor = await getActor();
   if (!actor?.canViewGeneralizedArive || !getProcessingPipelineAccess(actor.role).canView) return {success:false as const,error:'Open Pilot mode in a leadership role.'};
@@ -2956,6 +2975,12 @@ export async function getProcessingBorrowerDetails(id: string) {
   const projection = actor.canViewGeneralizedArive ? (await readPilotProjections([id],true)).get(id) : undefined;
   const row = effectivePilotRow(sourceRow,projection);
   const syncView = actor.canViewGeneralizedArive ? pilotSyncView(sourceRow.loan,projection) : null;
+  if (syncView?.enrollmentStatus === 'REVIEW' && isAdmin(actor.role) && projection) {
+    syncView.pilotNumberReview = {
+      currentNumber: projection.ariveGuid ? projection.ariveLoanId : sourceRow.loan.loanNumber,
+      pinned: Boolean(projection.ariveGuid || projection.collectedAt),
+    };
+  }
   if (syncView?.enrollmentStatus === 'REVIEW' && syncView.error === pilotMiddleNameReview && actor.role === UserRole.ADMIN_III)
     syncView.borrowerAttestationLoanNumber = sourceRow.loan.loanNumber;
 

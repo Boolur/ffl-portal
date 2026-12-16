@@ -10,7 +10,7 @@ import { missingAriveMiddleName, type PilotReportedBorrower } from './arivePilot
 const addressWords: Record<string, string> = { north: 'n', south: 's', east: 'e', west: 'w', street: 'st', avenue: 'ave',
   drive: 'dr', lane: 'ln', road: 'rd', boulevard: 'blvd', court: 'ct', place: 'pl', circle: 'cir', apartment: 'unit', apt: 'unit' };
 
-function addressKey(value: string) {
+export function pilotAddressKey(value: string) {
   return value.toLowerCase().replace(/\b(\d{5})-\d{4}\b/g, '$1').replace(/#/g, ' unit ')
     .replace(/\b[a-z]+\b/g, word => addressWords[word] ?? word).replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 }
@@ -20,16 +20,24 @@ function phoneNumber(value: unknown) {
   return /^[2-9]\d{2}[2-9]\d{6}$/.test(digits) && !/^(\d)\1{9}$/.test(digits) ? digits : '';
 }
 
-function contactIssues(loan: AriveOneTimeLoan, borrower: Record<string, unknown>) {
+export function pilotContactEvidence(loan: AriveOneTimeLoan, borrower: Record<string, unknown>) {
   const email = normalizeAriveIdentity(loan.borrowerEmail);
   const sourceEmail = normalizeAriveIdentity(borrower.emailAddressText);
   const phone = phoneNumber(loan.borrowerPhone);
   const phones = [borrower.mobilePhone10digit, borrower.homePhone, borrower.homePhone10digit, borrower.workPhone].map(phoneNumber).filter(Boolean);
-  const emailAvailable = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) && !/^(no[-_.]?email|no[-_.]?reply|unknown|none|n\.?a)@/.test(email) && !!sourceEmail;
-  const phoneAvailable = !!phone && phones.length > 0;
-  if (!emailAvailable && !phoneAvailable) return ['no comparable primary email or phone'];
-  return [...(emailAvailable && email !== sourceEmail ? ['primary email differs'] : []),
-    ...(phoneAvailable && !phones.includes(phone) ? ['primary phone differs'] : [])];
+  const validEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) && !/^(no[-_.]?email|no[-_.]?reply|unknown|none|n\.?a)@/.test(email);
+  return {
+    email: validEmail ? email : '', phone,
+    emailMatches: validEmail && sourceEmail ? email === sourceEmail : null,
+    phoneMatches: phone && phones.length ? phones.includes(phone) : null,
+  };
+}
+
+function contactIssues(loan: AriveOneTimeLoan, borrower: Record<string, unknown>) {
+  const { emailMatches, phoneMatches } = pilotContactEvidence(loan, borrower);
+  if (emailMatches === null && phoneMatches === null) return ['no comparable primary email or phone'];
+  return [...(emailMatches === false ? ['primary email differs'] : []),
+    ...(phoneMatches === false ? ['primary phone differs'] : [])];
 }
 
 /** Strict exception for a BISU surname imported from ARIVE's middle-name field.
@@ -67,7 +75,7 @@ function inspectSource(details: unknown, loan: AriveOneTimeLoan, saved: AriveSav
   const parsed = normalizeProcessingProperty({ street: property.addressLineText, unit: property.addressUnitIdentifier,
     city: property.city, state: property.state, zip: property.postalCode });
   if (!parsed.success) evidenceIssues.push('Arive API returned an incomplete subject address');
-  else if (!loan.propertyAddress || addressKey(parsed.address) !== addressKey(loan.propertyAddress)) evidenceIssues.push('full subject address differs');
+  else if (!loan.propertyAddress || pilotAddressKey(parsed.address) !== pilotAddressKey(loan.propertyAddress)) evidenceIssues.push('full subject address differs');
   return evidenceIssues.length ? exact : { identity: { ...identity, issues: [] }, expected: first + ' ' + legalLast, middleName: true, evidenceIssues };
 }
 

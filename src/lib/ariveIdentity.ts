@@ -10,7 +10,7 @@ export const normalizeAriveIdentity = (value: unknown) => typeof value === 'stri
 export const isAriveBorrowerApplicant = (value: unknown) => value === 'Borrower' || value === 'CoBorrower';
 
 /** An expected LO must be the named originator or explicitly hold Originator on this exact file. */
-export function inspectAriveLoanIdentity(details: unknown, loan: AriveLoanIdentity, saved?: AriveSavedIdentity) {
+export function inspectAriveFileIdentity(details: unknown, loan: Pick<AriveLoanIdentity, 'loanNumber' | 'loanOfficer' | 'secondaryLoanOfficer'>, saved?: AriveSavedIdentity) {
   const data = record(details); const issues: AriveIdentityIssue[] = [];
   if (!/^\d{1,15}$/.test(loan.loanNumber) || String(data.ariveLoanId) !== loan.loanNumber) issues.push('LOAN_NUMBER');
   const guid = typeof data.sysGUID === 'string' && /^[a-zA-Z0-9-]{1,100}$/.test(data.sysGUID) ? data.sysGUID : null;
@@ -25,12 +25,17 @@ export function inspectAriveLoanIdentity(details: unknown, loan: AriveLoanIdenti
   if (!matched.length) issues.push('ORIGINATOR');
   const pinnedOriginator = normalizeAriveIdentity(saved?.verifiedOriginatorEmail);
   if (pinnedOriginator && (!expected.includes(pinnedOriginator) || !originators.has(pinnedOriginator))) issues.push('SAVED_ORIGINATOR');
+  return { guid, originatorEmail: pinnedOriginator && matched.includes(pinnedOriginator) ? pinnedOriginator : matched[0] || null, issues };
+}
 
+export function inspectAriveLoanIdentity(details: unknown, loan: AriveLoanIdentity, saved?: AriveSavedIdentity) {
+  const identity = inspectAriveFileIdentity(details, loan, saved);
+  const data = record(details);
   const first = normalizeAriveIdentity(loan.borrowerFirstName); const last = normalizeAriveIdentity(loan.borrowerLastName);
   const borrower = first && last ? `${first} ${last}` : normalizeAriveIdentity(loan.borrowerName);
   const applicants = Array.isArray(data.loanBorrowers) ? data.loanBorrowers.map(record).filter(row => isAriveBorrowerApplicant(row.applicantType)) : [];
-  if (!borrower || !applicants.some(row => `${normalizeAriveIdentity(row.firstName)} ${normalizeAriveIdentity(row.lastName)}` === borrower)) issues.push('BORROWER_NAME');
-  return { guid, originatorEmail: pinnedOriginator && matched.includes(pinnedOriginator) ? pinnedOriginator : matched[0] || null, issues };
+  if (!borrower || !applicants.some(row => `${normalizeAriveIdentity(row.firstName)} ${normalizeAriveIdentity(row.lastName)}` === borrower)) identity.issues.push('BORROWER_NAME');
+  return identity;
 }
 
 /** A summary can omit the team, but cannot borrow evidence from a different or contradictory file. */

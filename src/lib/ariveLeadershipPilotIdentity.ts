@@ -27,6 +27,25 @@ export function corroboratedPilotIdentityHash(loan: AriveLoanIdentity & Corrobor
   return middleNamePrefix + createHash('sha256').update(JSON.stringify(fields.map(normalizeAriveIdentity))).digest('hex');
 }
 
+type PilotSource = AriveLoanIdentity & CorroboratingFields;
+const correctionPrefix = 'corrected:v1:';
+export const isCorrectedPilotLink = (hash?: string | null) => !!hash?.startsWith(correctionPrefix);
+
+// Bind a Pilot-only correction to BOTH numbers and the provider's permanent ID.
+// A Standard edit, another borrower, or a substituted GUID invalidates it.
+export function correctedPilotIdentityHash(loan: PilotSource, number: string, guid: string) {
+  return correctionPrefix + createHash('sha256')
+    .update(JSON.stringify([corroboratedPilotIdentityHash(loan), number, guid])).digest('hex');
+}
+
+export function pilotLinkMatches(loan: PilotSource, link: { ariveLoanId: string; ariveGuid: string | null; identityHash: string | null }) {
+  if (isCorrectedPilotLink(link.identityHash)) {
+    return !!link.ariveGuid && /^\d{1,15}$/.test(link.ariveLoanId) &&
+      link.identityHash === correctedPilotIdentityHash(loan, link.ariveLoanId, link.ariveGuid);
+  }
+  return link.ariveLoanId === loan.loanNumber && pilotIdentityMatches(loan, link.identityHash);
+}
+
 export function pilotIdentityMatches(loan: AriveLoanIdentity & CorroboratingFields, hash: string | null) {
   return hash === (isMiddleNamePilotLink(hash) ? corroboratedPilotIdentityHash(loan) : pilotIdentityHash(loan));
 }

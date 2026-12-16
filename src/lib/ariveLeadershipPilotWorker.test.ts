@@ -17,6 +17,7 @@ import { createHash } from 'node:crypto';
 import type { DiagnosticSource } from './ariveDiagnosticSource';
 import { parsePilotChangeHints } from './ariveLeadershipPilotHints';
 import { newNoteEvidence } from './ariveLeadershipPilotProjection';
+import { effectivePilotRow, usablePilotProjection } from './leadershipPilotReads';
 import { makePilotBorrowerAttestation } from './arivePilotBorrowerMatch';
 
 // No live-work mutation methods are supplied. The worker can only update the
@@ -98,7 +99,8 @@ function harness() {
     pilotAriveControl: { findUnique: vi.fn(async () => control), update: vi.fn() },
     ariveIntegrationConfig: { findUnique: vi.fn(async () => ({ updatedAt: revision })) },
     loan: { count: vi.fn(async () => 1) },
-    arivePracticeLoan: { findFirst: vi.fn().mockResolvedValue(null) },
+    arivePracticeLoan: { findFirst: vi.fn().mockResolvedValue(null), count: vi.fn(async () => 0) },
+    arivePipelineSync: { count: vi.fn(async () => 0) },
     task: { findUnique: vi.fn() },
     $executeRaw: vi.fn(),
     $queryRaw: vi.fn(async (parts: TemplateStringsArray): Promise<Record<string, unknown>[]> => {
@@ -159,6 +161,70 @@ function harness() {
     advanceMs: (milliseconds: number) => { clock = new Date(+clock + milliseconds); },
   };
 }
+describe('private Arive number backfill', () => {
+  function queued() {
+    const h = harness();
+    Object.assign(h.row, { ariveLoanId: '800', enrollmentStatus: 'REVIEW', manualRefreshRequestedAt: new Date() });
+    Object.assign(h.pipeline.loan, { loanNumber: '800', borrowerPhone: '2025550102', borrowerEmail: 'test@example.test' });
+    Object.assign(h.details.loanBorrowers[0], { mobilePhone10digit: '2025550102', emailAddressText: 'test@example.test' });
+    Object.assign(h.details, { baseLoanAmount: 150000 });
+    h.db.loan.count.mockResolvedValue(0);
+    const defaultRead = h.api.getMockImplementation()!;
+    h.api.mockImplementation(async path => {
+      if (!path.startsWith('/loans?')) return defaultRead(path);
+      const rows = path.includes('searchValue=800&') ? [] : [h.details];
+      return { count: rows.length, rows };
+    });
+    return h;
+  }
+  it('links a unique alternate file, keeps the private override on later checks and never renumbers Standard', async () => {
+    const h = queued();
+    const original = structuredClone(h.pipeline);
+    expect((await h.run()).succeeded).toBe(1);
+    expect(h.row).toMatchObject({ enrollmentStatus: 'VERIFIED', ariveLoanId: '801', ariveGuid: 'test-guid',
+      identityHash: expect.stringMatching(/^corrected:/) });
+    expect(h.pipeline).toEqual(original);
+    expect(effectivePilotRow(h.pipeline, h.row as never).loan.loanNumber).toBe('801');
+    expect(effectivePilotRow(h.pipeline, null)).toEqual(original);
+    expect(usablePilotProjection(h.pipeline.loan, { ...h.row, ariveGuid: 'changed' } as never)).toBe(false);
+    expect(usablePilotProjection(h.pipeline.loan, { ...h.row, ariveLoanId: '802' } as never)).toBe(false);
+    h.api.mockClear();
+    h.advance();
+    expect((await h.run()).succeeded).toBe(1);
+    expect(h.api.mock.calls.some(([path]) => path.includes('searchValue'))).toBe(false);
+    Object.assign(h.pipeline.loan, { borrowerPhone: '2025550103' });
+    expect(effectivePilotRow(h.pipeline, h.row as never)).toBe(h.pipeline);
+    expect((await h.run()).succeeded).toBe(0);
+    expect(h.row).toMatchObject({ enrollmentStatus: 'REVIEW', ariveLoanId: '801', ariveGuid: 'test-guid' });
+  });
+  it.each(['standard', 'practice', 'pilot', 'sync', 'paused', 'source'] as const)('refuses a conflicting or invalidated %s result', async reason => {
+    const h = queued();
+    if (reason === 'standard') h.db.loan.count.mockResolvedValue(1);
+    if (reason === 'practice') h.db.arivePracticeLoan.count.mockResolvedValue(1);
+    if (reason === 'pilot') h.db.pilotAriveProjection.count.mockResolvedValue(1);
+    if (reason === 'sync') h.db.arivePipelineSync.count.mockResolvedValue(1);
+    if (reason === 'paused') h.db.pilotAriveProjection.findFirst.mockImplementationOnce(async () => {
+      h.control.enabled = false;
+      return structuredClone(h.row);
+    });
+    if (reason === 'source') h.db.pilotAriveProjection.findUnique.mockImplementationOnce(async () => {
+      Object.assign(h.pipeline.loan, { amount: 999999 });
+      return structuredClone(h.row);
+    });
+    expect((await h.run()).succeeded).toBe(0);
+    expect(h.row).toMatchObject({ ariveLoanId: '800', ariveGuid: null, collectedAt: null, snapshot: {} });
+  });
+  it('requires explicit review, not a routine sync or a pinned loan, to search by contact', async () => {
+    for (const change of [{manualRefreshRequestedAt: null}, {ariveGuid: 'old-pin'}, {enrollmentStatus: 'PENDING'}]) {
+      const h = queued();
+      Object.assign(h.row, change);
+      h.db.loan.count.mockResolvedValue(1);
+      await h.run();
+      expect(h.api.mock.calls.some(([path]) => path.includes('BORROWER_'))).toBe(false);
+      expect(h.row.ariveLoanId).toBe('800');
+    }
+  });
+});
 describe('leadership-only collection', () => {
   it('holds current review evidence, distinguishes 403 from an empty search, and never treats past verification as Pilot enrollment', () => {
     const source = { id: 'p1', loanId: 'loan1', version: 2, loan: { loanNumber: '801' } } as DiagnosticSource;
@@ -587,6 +653,98 @@ describe('leadership-only collection', () => {
     expect(await h.run()).toMatchObject({ succeeded: 0 });
     expect(h.row).toMatchObject({ snapshot: saved, projectionVersion: 1, nextAttemptAt: retry, leaseToken: null });
   });
+  it('keeps a verified Funding visible after a renewed 401 and resumes normal hourly checks after a complete recovery', async () => {
+    const h = harness();
+    Object.assign(h.pipeline, { sheet: 'FUNDING', fundedAt: new Date('2026-04-10') });
+    h.details.currentLoanStatus = { status: 'FUNDED', date: '2026-04-10' };
+    await h.run();
+    const original = structuredClone(h.pipeline);
+    const { snapshot, notes, collectedAt } = structuredClone(h.row);
+    h.advanceMs(3_600_000);
+    h.api.mockClear().mockRejectedValueOnce(new AriveError('Arive API request returned HTTP 401. private detail'));
+    expect(await h.run()).toMatchObject({ succeeded: 0 });
+    const search = '/loans?searchField=DISPLAY_ID&searchValue=801&limit=100&offset=0';
+    expect(h.api.mock.calls).toEqual([['/loans/test-guid'], [search]]);
+    expect(h.row).toMatchObject({
+      enrollmentStatus: 'VERIFIED', ariveGuid: 'test-guid', projectionVersion: 1, sheet: 'FUNDING',
+      snapshot, notes, collectedAt, failureCount: 1, leaseToken: null,
+      lastError: expect.stringMatching(/HTTP 401.*confirmed the file ID.*details/),
+      nextAttemptAt: new Date('2026-04-16T13:00:00Z'),
+    });
+    expect(h.row.lastError).not.toContain('private detail');
+    h.advanceMs(86_400_000);
+    h.api.mockClear();
+    expect(await h.run()).toMatchObject({ succeeded: 1 });
+    expect(h.api.mock.calls[0]).toEqual([search]);
+    expect(h.row).toMatchObject({ enrollmentStatus: 'VERIFIED', lastError: null, failureCount: 0,
+      collectedAt: new Date('2026-04-16T13:00:00Z'), nextAttemptAt: new Date('2026-04-16T14:00:00Z') });
+    expect(h.pipeline).toEqual(original);
+  });
+  it.each(['trackers', 'notes'])('discards partial data when %s are denied after renewal', async resource => {
+    const h = harness();
+    await h.run();
+    const saved = structuredClone(h.row.snapshot);
+    h.advance();
+    h.details.totalLoanAmount += 100;
+    const provider = h.api.getMockImplementation()!;
+    h.api.mockImplementation(async path => {
+      if (path.includes('/' + resource)) throw new AriveError('Arive API request returned HTTP 401.');
+      return provider(path);
+    });
+    await h.run();
+    expect(h.row).toMatchObject({ snapshot: saved, projectionVersion: 1, enrollmentStatus: 'VERIFIED',
+      lastError: expect.stringContaining('loan ' + resource) });
+  });
+  it('stops repeatedly refreshing the token for a missing file and quarantines a different GUID without following it', async () => {
+    const h = harness();
+    await h.run();
+    h.advance();
+    h.api.mockRejectedValueOnce(new AriveError('Arive API request returned HTTP 401.'))
+      .mockResolvedValueOnce({ count: 0, rows: [] });
+    await h.run();
+    expect(h.row).toMatchObject({ enrollmentStatus: 'VERIFIED', lastError: expect.stringContaining('no longer returns') });
+    h.advanceMs(86_400_000);
+    h.api.mockClear().mockResolvedValueOnce({ count: 0, rows: [] });
+    await h.run();
+    expect(h.api.mock.calls).toEqual([[expect.stringMatching(/^\/loans\?searchField=DISPLAY_ID/)]]);
+    expect(h.row).toMatchObject({ enrollmentStatus: 'VERIFIED', projectionVersion: 1 });
+    for (let pass = 0; pass < 2; pass++) {
+      h.advanceMs(86_400_000);
+      h.api.mockClear().mockResolvedValueOnce({ count: 1, rows: [{ ariveLoanId: '801', sysGUID: 'other-guid' }] });
+      await h.run();
+      expect(h.row).toMatchObject({ enrollmentStatus: 'REVIEW', ariveGuid: 'test-guid', projectionVersion: 1,
+        enrollmentIssue: expect.stringContaining('different permanent ID') });
+      expect(h.api.mock.calls).toEqual([[expect.stringMatching(/^\/loans\?searchField=DISPLAY_ID/)]]);
+    }
+  });
+  it('propagates provider cooldowns and never treats a failed branch search as proof of a file authorization problem', async () => {
+    const h = harness();
+    await h.run();
+    h.advance();
+    const retry = new Date('2026-04-15T13:00:00Z');
+    h.api.mockRejectedValueOnce(new AriveError('Arive API request returned HTTP 401.'))
+      .mockRejectedValueOnce(new AriveTransportError('COOLDOWN', 'Retry later.', retry));
+    await h.run();
+    expect(h.row).toMatchObject({ enrollmentStatus: 'VERIFIED', projectionVersion: 1, nextAttemptAt: retry,
+      lastError: expect.stringContaining('COOLDOWN') });
+    h.advanceMs(3_600_000);
+    h.api.mockClear().mockRejectedValue(new AriveError('Arive API request returned HTTP 401.'));
+    await h.run();
+    expect(h.api).toHaveBeenCalledTimes(2);
+    expect(h.row).toMatchObject({ enrollmentStatus: 'VERIFIED', projectionVersion: 1,
+      lastError: 'Could not complete this Arive read.' });
+  });
+  it('does not attach an access failure to a changed identity', async () => {
+    const h = harness();
+    await h.run();
+    h.advance();
+    h.api.mockImplementationOnce(async () => {
+      h.pipeline.loan.loanNumber = '802';
+      throw new AriveError('Arive API request returned HTTP 401.');
+    });
+    await h.run();
+    expect(h.row).toMatchObject({ failureCount: 0, lastError: null, projectionVersion: 1, leaseToken: null });
+  });
   it('does not publish after pause during a multi-request read', async () => {
     const h = harness();
     const original = h.api.getMockImplementation()!;
@@ -617,6 +775,7 @@ describe('leadership-only collection', () => {
     expect(h.row).toMatchObject({
       snapshot: previous, projectionVersion: 1,
       lastError: expect.stringContaining('changed during this read'),
+      hintRequestedAt: expect.any(Date),
       nextAttemptAt: new Date('2026-04-15T12:00:14Z'),
     });
   });

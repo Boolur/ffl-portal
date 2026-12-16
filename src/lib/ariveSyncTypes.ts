@@ -19,6 +19,7 @@ export type AriveSyncServiceTracker = {
 };
 export type AriveSyncView = {
   borrowerAttestationLoanNumber?: string;
+  pilotNumberReview?: { currentNumber: string; pinned: boolean };
   pilotPreview?: boolean;
   pilotRefreshHold?: 'COHORT_FULL' | 'PAUSED';
   enrollmentStatus?: string;
@@ -44,6 +45,13 @@ export type AriveSyncView = {
 
 export function isPilotAccessDenied(issue: string | null | undefined) {
   return /\b403\b|access denied|denied access|forbidden/i.test(issue ?? '');
+}
+
+// Only the Pilot worker emits this after a retained file failed its renewed
+// read. Authentication errors on an entire connection use the usual backoff.
+export const PILOT_FILE_ACCESS_ERROR = 'Arive returned HTTP 401 after renewing access.';
+export function isPilotFileAccessError(issue: string | null | undefined) {
+  return issue?.startsWith(PILOT_FILE_ACCESS_ERROR) === true;
 }
 
 export function ariveSyncFieldLabel(field: string) {

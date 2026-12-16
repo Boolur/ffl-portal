@@ -2,17 +2,19 @@
 
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { BadgeCheck, CircleAlert, Loader2, RefreshCw } from 'lucide-react';
-import { checkLeadershipSubmissionStage } from '@/app/actions/taskActions';
+import { checkLeadershipSubmissionNumber, checkLeadershipSubmissionStage } from '@/app/actions/taskActions';
 
 type StageInput = Parameters<typeof checkLeadershipSubmissionStage>[0];
 type StageResult = Awaited<ReturnType<typeof checkLeadershipSubmissionStage>>;
-type StageState = { input: StageInput; result?: StageResult };
+type NumberInput = Parameters<typeof checkLeadershipSubmissionNumber>[0];
+type NumberResult = Awaited<ReturnType<typeof checkLeadershipSubmissionNumber>>;
 
-export function useLeadershipSubmissionStage(input: StageInput | null) {
-  const [state, setState] = useState<StageState | null>(null);
-  const pending = useRef<Promise<StageResult | null> | null>(null);
+function useSubmissionCheck<Input, Result>(input: Input | null, verify: (input: Input) => Promise<Result>) {
+  type ReadResult = Result | { success: false; error: string };
+  const [state, setState] = useState<{ input: Input; result?: ReadResult } | null>(null);
+  const pending = useRef<Promise<ReadResult | null> | null>(null);
   const debounce = useRef<number | undefined>(undefined);
-  const currentInput = useRef<StageInput | null>(null);
+  const currentInput = useRef<Input | null>(null);
 
   // Navigating back, changing the loan, or closing the form abandons this read.
   useLayoutEffect(() => {
@@ -24,12 +26,12 @@ export function useLeadershipSubmissionStage(input: StageInput | null) {
     };
   }, [input]);
 
-  const check = useCallback((): Promise<StageResult | null> => {
+  const check = useCallback((): Promise<ReadResult | null> => {
     if (!input || currentInput.current !== input) return Promise.resolve(null);
     window.clearTimeout(debounce.current);
     if (pending.current) return pending.current;
     setState({ input });
-    const request: Promise<StageResult | null> = checkLeadershipSubmissionStage(input)
+    const request: Promise<ReadResult | null> = verify(input)
       .catch(() => ({ success: false as const, error: 'BISU could not reach Arive. Check again before continuing.' }))
       .then(result => {
         if (pending.current !== request) return null;
@@ -39,7 +41,7 @@ export function useLeadershipSubmissionStage(input: StageInput | null) {
       });
     pending.current = request;
     return request;
-  }, [input]);
+  }, [input, verify]);
 
   useEffect(() => {
     if (!input) return;
@@ -50,6 +52,40 @@ export function useLeadershipSubmissionStage(input: StageInput | null) {
 
   const current = input && state?.input === input ? state : null;
   return { check, result: current?.result, checking: !!current && !current.result };
+}
+
+export function useLeadershipSubmissionStage(input: StageInput | null) {
+  return useSubmissionCheck(input, checkLeadershipSubmissionStage);
+}
+
+export function useLeadershipSubmissionNumber(input: NumberInput | null) {
+  return useSubmissionCheck(input, checkLeadershipSubmissionNumber);
+}
+
+export function SubmissionNumberFeedback({ number, officerSelected, result, onRetry }: {
+  number: string;
+  officerSelected: boolean;
+  result?: NumberResult | StageResult;
+  onRetry: () => void;
+}) {
+  const valid = /^\d{1,15}$/.test(number.trim());
+  const failed = (!valid && !!number.trim()) || result?.success === false;
+  const pending = valid && officerSelected && !result;
+  const matched = result?.success && 'eligible' in result;
+  const Icon = pending ? Loader2 : matched ? BadgeCheck : CircleAlert;
+  return (
+    <div id="submission-number-check" role="status"
+      className={`mt-1.5 flex items-start gap-1.5 text-xs font-medium ${failed ? 'text-red-700' : matched ? 'text-emerald-700' : 'text-slate-600'}`}>
+      <Icon aria-hidden="true" size={14} className={`shrink-0 ${pending ? 'animate-spin' : ''}`} />
+      <span>{!valid ? 'Enter the numeric Arive loan number.'
+        : !officerSelected ? 'Select the primary loan officer to check this number.'
+        : !result ? 'Checking Arive…'
+        : !result.success ? result.error
+        : matched ? 'Arive file, borrower and property verified.'
+        : 'Number found for this officer. Complete the borrower and property to verify the match.'}</span>
+      {result?.success === false && <button type="button" className="shrink-0 underline" onClick={onRetry}>Retry</button>}
+    </div>
+  );
 }
 
 export function LeadershipSubmissionStage({ ready, checking, result, onCheck, panelRef }: {

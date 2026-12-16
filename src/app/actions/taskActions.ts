@@ -1,6 +1,6 @@
 'use server';
 import { readPilotPackage, reconcileReturnedPilotReview, activeProcessingDocumentTaskId as processingDocumentTaskId, SUBMISSION_PILOT_LO_ID, type PilotPackage } from '@/lib/submissionPilot';
-import { getSubmissionPilotActor, leadershipTestViewer, isLeadershipTestRequest, sameLeadershipTestProperty, submissionVerificationMessage, verifyLeadershipSubmissionLoan } from '@/lib/leadershipTestSubmission';
+import { getSubmissionPilotActor, leadershipTestViewer, isLeadershipTestRequest, sameLeadershipTestProperty, submissionVerificationMessage, verifyLeadershipSubmissionLoan, verifyLeadershipSubmissionNumber } from '@/lib/leadershipTestSubmission';
 import { canAccessLeadershipRequest, canUseOfficerSubmissionPilot, isPilotLeadershipRole, leadershipLoanScope, leadershipOfficerScope, leadershipRequestScope } from '@/lib/pilotLeadership';
 import { officerDocumentAccess, ownsOfficerSubmissionTarget, ownsOfficerTestRequest } from '../../lib/officerPilotSubmission';
 import { pilotReviewChecklist, pilotDecisionError } from '@/lib/pilotReviewChecklist';
@@ -3160,13 +3160,64 @@ export async function createLeadershipTestSubmission(payload: SubmissionPayload)
   return createPortalSubmission(payload, true);
 }
 
-type SubmissionStageIdentity = {
+type SubmissionNumberIdentity = {
   arriveLoanNumber: string;
   loanOfficerId: string;
-  borrowerFirstName: string;
-  borrowerLastName: string;
   leadershipExportGuid?: string;
 };
+type SubmissionStageIdentity = SubmissionNumberIdentity & {
+  borrowerFirstName: string;
+  borrowerLastName: string;
+};
+
+async function resolveSubmissionOfficer(
+  actor: Awaited<ReturnType<typeof getSubmissionPilotActor>>,
+  input: SubmissionNumberIdentity,
+  secondaryOfficerId?: string | null,
+) {
+  const number = typeof input?.arriveLoanNumber === 'string' ? input.arriveLoanNumber.trim() : '';
+  if (!/^\d{1,15}$/.test(number) || typeof input.loanOfficerId !== 'string' || !input.loanOfficerId.trim()) {
+    return { success: false as const, error: 'Enter a numeric Arive loan number and select the primary loan officer.' };
+  }
+  const submittingAsOfficer = actor.role === UserRole.LOAN_OFFICER;
+  if (submittingAsOfficer && !await ownsOfficerSubmissionTarget(prisma, actor.id, input)) {
+    return { success: false as const, error: 'Choose a file for which you are the primary loan officer.' };
+  }
+  const officerScope: Prisma.UserWhereInput = submittingAsOfficer
+    ? { active: true, OR: [{ role: UserRole.LOAN_OFFICER }, { roles: { has: UserRole.LOAN_OFFICER } }] }
+    : leadershipOfficerScope(actor);
+  const ids = [input.loanOfficerId, ...(secondaryOfficerId ? [secondaryOfficerId] : [])];
+  const officers = await prisma.user.findMany({
+    where: { AND: [officerScope, { id: { in: ids } }] },
+    select: { id: true, email: true },
+  });
+  const primary = officers.find(officer => officer.id === input.loanOfficerId);
+  if (!primary || officers.length !== ids.length) return { success: false as const, error: 'Choose an active loan officer within your Pilot access.' };
+  if (actor.role === UserRole.PROCESSING_MANAGER) {
+    const hiddenLoan = await prisma.loan.findFirst({
+      where: { loanNumber: number, NOT: leadershipLoanScope(actor) }, select: { id: true },
+    });
+    if (hiddenLoan) return { success: false as const, error: 'This file is unavailable in your Pilot workspace.' };
+  }
+  return { success: true as const, primary, submittingAsOfficer, number };
+}
+
+// A partial form may only confirm a number for an authorized officer. No file
+// details or status are disclosed until the borrower and property also match.
+export async function checkLeadershipSubmissionNumber(input: SubmissionNumberIdentity) {
+  try {
+    const actor = await getSubmissionPilotActor();
+    const access = await resolveSubmissionOfficer(actor, input);
+    if (!access.success) return access;
+    await verifyLeadershipSubmissionNumber({ loanNumber: access.number, loanOfficer: access.primary },
+      input.leadershipExportGuid, access.submittingAsOfficer);
+    const viewer = await getSubmissionPilotActor();
+    if (actor.id !== viewer.id || actor.role !== viewer.role) return { success: false as const, error: 'Your Pilot session changed. Reopen the submission.' };
+    return { success: true as const };
+  } catch {
+    return { success: false as const, error: 'Could not confirm an accessible Arive file. Check the number, primary officer and MISMO, then try again.' };
+  }
+}
 
 async function readSubmissionStage(
   actor: Awaited<ReturnType<typeof getSubmissionPilotActor>>,
@@ -3175,30 +3226,12 @@ async function readSubmissionStage(
   secondaryOfficerId?: string | null,
 ) {
   try {
-    const number = input.arriveLoanNumber.trim();
-    if (!/^\d{1,15}$/.test(number) || !input.borrowerFirstName.trim() || !input.borrowerLastName.trim() || !input.loanOfficerId) {
-      return { success: false as const, error: 'Enter the Arive loan number, primary borrower, and primary loan officer to check the status.' };
+    if (!input.borrowerFirstName.trim() || !input.borrowerLastName.trim()) {
+      return { success: false as const, error: 'Enter the primary borrower’s first and last name to check the status.' };
     }
-    const submittingAsOfficer = actor.role === UserRole.LOAN_OFFICER;
-    if (submittingAsOfficer && !await ownsOfficerSubmissionTarget(prisma, actor.id, input)) {
-      return { success: false as const, error: 'Choose a file for which you are the primary loan officer.' };
-    }
-    const officerScope: Prisma.UserWhereInput = submittingAsOfficer
-      ? { active: true, OR: [{ role: UserRole.LOAN_OFFICER }, { roles: { has: UserRole.LOAN_OFFICER } }] }
-      : leadershipOfficerScope(actor);
-    const ids = [input.loanOfficerId, ...(secondaryOfficerId ? [secondaryOfficerId] : [])];
-    const officers = await prisma.user.findMany({
-      where: { AND: [officerScope, { id: { in: ids } }] },
-      select: { id: true, email: true },
-    });
-    const primary = officers.find(officer => officer.id === input.loanOfficerId);
-    if (!primary || officers.length !== ids.length) return { success: false as const, error: 'Choose an active loan officer within your Pilot access.' };
-    if (actor.role === UserRole.PROCESSING_MANAGER) {
-      const hiddenLoan = await prisma.loan.findFirst({
-        where: { loanNumber: number, NOT: leadershipLoanScope(actor) }, select: { id: true },
-      });
-      if (hiddenLoan) return { success: false as const, error: 'This file is unavailable in your Pilot workspace.' };
-    }
+    const access = await resolveSubmissionOfficer(actor, input, secondaryOfficerId);
+    if (!access.success) return access;
+    const { primary, submittingAsOfficer, number } = access;
     const result = await verifyLeadershipSubmissionLoan({
       id: '', loanNumber: number, borrowerName: [input.borrowerFirstName, input.borrowerLastName].join(' ').trim(),
       borrowerFirstName: input.borrowerFirstName, borrowerLastName: input.borrowerLastName,
@@ -3428,6 +3461,10 @@ async function createPortalSubmission(payload: SubmissionPayload, leadershipTest
           where: { id: sessionUserId },
           select: {
             id: true,
+            active: true,
+            role: true,
+            roles: true,
+            loanOfficerPilotEnabled: true,
             loDisclosureSubmissionEnabled: true,
             loQcSubmissionEnabled: true,
           },
@@ -3470,6 +3507,9 @@ async function createPortalSubmission(payload: SubmissionPayload, leadershipTest
       }
       if (!sessionUserId) {
         return { success: false, error: 'Not authenticated.' };
+      }
+      if (!leadershipTest && role === UserRole.LOAN_OFFICER && sessionUser && officerDocumentAccess(sessionUser, role)) {
+        return { success: false, error: 'Pilot is on. Reopen Submit to Processing from your dashboard to verify this Arive file before submitting.' };
       }
 
       const submissionObject =
@@ -3899,6 +3939,14 @@ async function createPortalSubmission(payload: SubmissionPayload, leadershipTest
     const { loan, createdTask } = await prisma.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${'submission-number:' + normalizedArriveLoanNumber}))`;
       if (leadershipTest) {
+        // Standard still holds its original number. A corrected Pilot file may
+        // therefore exist even when no Standard loan has this display number.
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('arive-leadership-pilot'))`;
+        if (await tx.pilotAriveProjection.findFirst({
+          where: { identityHash: { startsWith: 'corrected:v1:' },
+            OR: [{ ariveLoanId: normalizedArriveLoanNumber }, { ariveGuid: documentPackage!.ariveLink!.id }] },
+          select: { pipelineId: true },
+        })) throw new Error('This file is already linked in Pilot. Choose a separate test file.');
         const actor = await tx.user.findUnique({ where: { id: sessionUserId }, select: { id: true, active: true, role: true, roles: true, pilotViewEnabled: true, loanOfficerPilotEnabled: true, loQcSubmissionEnabled: true } });
         if (!actor?.active || !role || ![actor.role, ...actor.roles].includes(role)) throw new Error('Pilot access changed.');
         if (role === UserRole.LOAN_OFFICER) {

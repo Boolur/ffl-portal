@@ -2,9 +2,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const m = vi.hoisted(() => ({ actor: vi.fn(), submissionActor: vi.fn(), read: vi.fn(), available: vi.fn(), verify: vi.fn() }));
 vi.mock('server-only', () => ({}));
 vi.mock('./pilotPracticeAccess', () => ({ getPilotActor: m.actor, getSubmissionPilotActor: m.submissionActor, pilotViewAvailable: m.available }));
-vi.mock('./ariveClient', () => ({ ariveReadOnlySession: async () => m.read, AriveError: class extends Error {} }));
+vi.mock('./ariveClient', () => ({ ariveLeadershipPilotReadSession: async () => m.read, AriveError: class extends Error {} }));
 vi.mock('./ariveRollout', () => ({ verifyAriveRolloutIdentity: m.verify }));
-import { projectSharedTestTasks, sameLeadershipTestProperty, submissionVerificationMessage, verifyLeadershipSubmissionLoan } from './leadershipTestSubmission';
+import { projectSharedTestTasks, sameLeadershipTestProperty, submissionVerificationMessage, verifyLeadershipSubmissionLoan, verifyLeadershipSubmissionNumber } from './leadershipTestSubmission';
 import { canAccessLeadershipRequest, leadershipOfficerScope, leadershipRequestScope } from './pilotLeadership';
 
 const loan = { id: 'local', loanNumber: '90001', borrowerName: 'Avery Example', borrowerFirstName: 'Avery', borrowerLastName: 'Example', loanOfficer: { email: 'officer@example.test' }, secondaryLoanOfficer: null };
@@ -12,6 +12,41 @@ const address = '1 Demo Road, Unit 42, Example, CA 90210';
 const details = { sysGUID: 'guid', ariveLoanId: loan.loanNumber, loanBorrowers: [{ firstName: 'Avery', lastName: 'Example', applicantType: 'Borrower' }], subjectProperty: { addressLineText: '1 Demo Rd', addressUnitIdentifier: 'Unit 42', city: 'Example', state: 'CA', postalCode: '90210-1234' } };
 const data = { leadershipPilotTest: true, leadershipTestSubmitterId: 'other', processingDocumentTaskId: 'private-doc-task', notes: 'ordinary conversation' };
 beforeEach(() => { vi.resetAllMocks(); m.available.mockReturnValue(true); m.verify.mockReturnValue({ guid: 'guid' }); });
+describe('Pilot loan number lookup before borrower details are complete', () => {
+  const row = { ariveLoanId: loan.loanNumber, sysGUID: 'guid' };
+  const search = { count: 1, rows: [row] };
+  const source = { ...row, loanOriginatorEmail: loan.loanOfficer.email };
+  it('rejects a missing, partial, ambiguous or unsafe search without fetching details', async () => {
+    for (const response of [
+      { count: 0, rows: [] }, { count: 1, rows: [{ ...row, ariveLoanId: '900012' }] },
+      { count: 2, rows: [row] }, { count: 2, rows: [row, { ...row, sysGUID: 'other' }] },
+      { count: 1, rows: [{ ...row, sysGUID: '../invalid' }] },
+    ]) {
+      m.read.mockResolvedValueOnce(response);
+      await expect(verifyLeadershipSubmissionNumber(loan, undefined, true)).rejects.toThrow('No unique');
+    }
+    expect(m.read).toHaveBeenCalledTimes(5);
+  });
+  it('checks the actual detail number, permanent file ID and primary officer even when search returned one result', async () => {
+    for (const wrong of [{ ariveLoanId: '90002' }, { sysGUID: 'other' }, { loanOriginatorEmail: 'another@example.test' }]) {
+      m.read.mockResolvedValueOnce(search).mockResolvedValueOnce({ ...source, ...wrong });
+      await expect(verifyLeadershipSubmissionNumber(loan, undefined, true)).rejects.toThrow();
+    }
+    m.read.mockResolvedValueOnce(search).mockResolvedValueOnce(source);
+    await expect(verifyLeadershipSubmissionNumber(loan, undefined, true)).resolves.toBeUndefined();
+    expect(m.verify).not.toHaveBeenCalled();
+  });
+  it('requires an exact Originator for Act as LO and the primary originator when signed in as LO', async () => {
+    const team = { ...row, loanTeam: [{ loanRole: 'Originator', emailAddressText: loan.loanOfficer.email }] };
+    m.read.mockResolvedValueOnce(search).mockResolvedValueOnce(team);
+    await expect(verifyLeadershipSubmissionNumber(loan, undefined, false)).resolves.toBeUndefined();
+    m.read.mockResolvedValueOnce(search).mockResolvedValueOnce(team);
+    await expect(verifyLeadershipSubmissionNumber(loan, undefined, true)).rejects.toThrow('primary originator');
+    m.read.mockResolvedValueOnce(search).mockResolvedValueOnce(row);
+    await expect(verifyLeadershipSubmissionNumber(loan, undefined, false)).rejects.toThrow('selected officer');
+  });
+});
+
 describe('shared test identification and visibility', () => {
   it('requires the actual LO to be the primary originator in the verified Arive response', async () => {
     const search = { count: 1, rows: [{ ariveLoanId: loan.loanNumber, sysGUID: 'guid' }] };

@@ -6,7 +6,7 @@ vi.mock('@/lib/ariveCrypto', () => ({ decryptAriveCredentials: vi.fn() }));
 import { requestPilotFileRefresh } from './ariveLeadershipPilotWorker';
 import { corroboratedPilotIdentityHash, pilotIdentityHash } from './ariveLeadershipPilotIdentity';
 import { effectivePilotRow, matchesPilotWhere, pilotReviewMessage, pilotSyncView, summarizePilotCoverage } from './leadershipPilotReads';
-import { isPilotAccessDenied } from './ariveSyncTypes';
+import { isPilotAccessDenied, PILOT_FILE_ACCESS_ERROR } from './ariveSyncTypes';
 
 const now = new Date();
 const loan = { id: 'fixture', loanNumber: '901', borrowerName: 'Fixture Borrower', borrowerFirstName: 'Fixture',
@@ -78,6 +78,35 @@ describe('leadership file admission', () => {
       if (expected) expect(patch.nextAttemptAt).toEqual(patch.manualRefreshRequestedAt);
       else expect(patch).not.toHaveProperty('nextAttemptAt');
     }
+  });
+
+  it('allows a rate-limited explicit access recheck while watching, duplicate requests and provider cooldowns cannot expedite it', async () => {
+    const lastAttemptAt = new Date(+now - 60_000);
+    const connectionRevision = new Date(+now - 3_600_000);
+    const due = new Date(+lastAttemptAt + 300_000);
+    const prior = { ...verified, lastError: PILOT_FILE_ACCESS_ERROR, failureCount: 2,
+      connectionRevision, lastAttemptAt, nextAttemptAt: new Date(+lastAttemptAt + 86_400_000) };
+    const tx = {
+      $executeRaw: vi.fn(),
+      pilotAriveControl: { findUnique: vi.fn().mockResolvedValue({ enabled: true, cohortLimit: null }) },
+      ariveIntegrationConfig: { findUnique: vi.fn().mockResolvedValue({ updatedAt: connectionRevision }) },
+      processingPipelineLoan: { findUnique: vi.fn().mockResolvedValue({ loan, pilotArive: prior }) },
+      pilotAriveProjection: { upsert: vi.fn() },
+    };
+    const request = async (watch: boolean) => {
+      await requestPilotFileRefresh('fixture', { watch }, { $transaction: (work: (db: typeof tx) => unknown) => work(tx) } as never);
+      return tx.pilotAriveProjection.upsert.mock.lastCall?.[0].update;
+    };
+    expect(await request(true)).not.toHaveProperty('nextAttemptAt');
+    const first = await request(false);
+    expect(first).toMatchObject({ manualRefreshRequestedAt: expect.any(Date), nextAttemptAt: due });
+    Object.assign(prior, first);
+    expect(await request(false)).toEqual({ manualRefreshRequestedAt: first.manualRefreshRequestedAt });
+    Object.assign(prior, { lastAttemptAt: new Date(+now - 600_000), manualRefreshRequestedAt: null });
+    const immediate = await request(false);
+    expect(immediate.nextAttemptAt).toEqual(immediate.manualRefreshRequestedAt);
+    prior.lastError = 'Arive collection deferred (COOLDOWN).';
+    expect(await request(false)).not.toHaveProperty('nextAttemptAt');
   });
 
   it('counts each eligible file once, including undiscovered files and failed identities', () => {

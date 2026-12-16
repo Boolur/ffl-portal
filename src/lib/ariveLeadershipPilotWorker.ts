@@ -7,7 +7,10 @@ import { AriveError, ariveLeadershipPilotReadSession, readAriveNotes } from './a
 import { AriveTransportError } from './ariveTransport';
 import { ariveRolloutCohortWhere, ariveRolloutJson, rolloutLoanSelect, stableAriveValue } from './ariveRollout';
 import { jsonRecord } from './ariveSyncState';
-import { corroboratedPilotIdentityHash, isMiddleNamePilotLink, pilotIdentityHash, pilotIdentityMatches } from './ariveLeadershipPilotIdentity';
+import { isPilotFileAccessError, PILOT_FILE_ACCESS_ERROR } from './ariveSyncTypes';
+import { corroboratedPilotIdentityHash, correctedPilotIdentityHash, isCorrectedPilotLink, isMiddleNamePilotLink, pilotIdentityHash, pilotLinkMatches } from './ariveLeadershipPilotIdentity';
+import { findPilotAriveCandidate, verifyPilotAriveCandidate } from './arivePilotCandidate';
+import { availablePilotLink, pilotLinkIssue } from './arivePilotLink';
 import { inspectPilotBorrower } from './arivePilotBorrowerMatch';
 import { normalizeAriveIdentity } from './ariveIdentity';
 import { leadershipPilotProjection, pilotProjectionChanged, PilotMatchReview } from './ariveLeadershipPilotProjection';
@@ -20,6 +23,7 @@ import { previousPilotReview, priorPilotDiagnostics } from './ariveLeadershipPil
 const CONNECTION = 'company';
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
+const MANUAL_ACCESS_RETRY_MS = 5 * MINUTE;
 const COHORT_FILE_SLOTS = 2;
 const FULL_PIPELINE_FILE_SLOTS = 4;
 const selectLoan = {
@@ -59,6 +63,26 @@ const lock = (tx: Tx) => tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('a
 const transactionOptions = { maxWait: 10_000, timeout: 20_000 };
 const allowedEnvironment = () => !process.env.VERCEL_ENV || process.env.VERCEL_ENV === 'production';
 class PilotSourceChanged extends Error {}
+class PilotFileAccessError extends Error {
+  constructor(detail: string) {
+    super(`${PILOT_FILE_ACCESS_ERROR} ${detail} Ask an Arive admin to confirm branch access to this file.`);
+  }
+}
+
+async function exactMatch(number: string, read: Awaited<ReturnType<typeof ariveLeadershipPilotReadSession>>) {
+  const found = await read(`/loans?searchField=DISPLAY_ID&searchValue=${encodeURIComponent(number)}&limit=100&offset=0`);
+  if (!Array.isArray(found.rows) || found.rows.length >= 100 ||
+      (found.count !== undefined && found.count !== found.rows.length))
+    throw new PilotMatchReview('Arive search was incomplete.');
+  const matches = found.rows.map(jsonRecord)
+    .filter((entry: Record<string, unknown>) => String(entry.ariveLoanId) === number);
+  if (!matches.length) return null;
+  if (matches.length > 1) throw new PilotMatchReview('Arive returned multiple files with the exact loan number.');
+  const guid: unknown = matches[0].sysGUID;
+  if (typeof guid !== 'string' || !/^[a-zA-Z0-9-]{1,100}$/.test(guid))
+    throw new PilotMatchReview('Missing a valid permanent Arive loan ID.');
+  return guid;
+}
 
 async function practiceEligibility(
   db: Pick<Tx, 'arivePracticeLoan' | 'task'>,
@@ -203,7 +227,7 @@ export async function requestPilotFileRefresh(
       select: {
         loan: { select: { ...selectLoan, updatedAt: true } },
         pilotArive: { select: { enrollmentStatus: true, manualRefreshRequestedAt: true, leaseToken: true, leaseUntil: true,
-          ariveLoanId: true, identityHash: true, connectionRevision: true, lastAttemptAt: true, nextAttemptAt: true, failureCount: true,
+          ariveLoanId: true, ariveGuid: true, identityHash: true, connectionRevision: true, lastAttemptAt: true, nextAttemptAt: true, failureCount: true,
           enrollmentIssue: true, lastError: true } },
       },
     });
@@ -226,8 +250,8 @@ export async function requestPilotFileRefresh(
       // A prior failure applies to the identity and connection that were checked.
       // An explicit Sync can retry a correction. Ordinary retries, passive
       // watching and all provider-wide limits continue to use their normal gates.
-      const identityChanged = previous.ariveLoanId !== row.loan.loanNumber ||
-        (previous.identityHash !== null && !pilotIdentityMatches(row.loan, previous.identityHash));
+      const identityChanged = previous.identityHash === null
+        ? previous.ariveLoanId !== row.loan.loanNumber : !pilotLinkMatches(row.loan, previous);
       recheckCorrectedFile = identityChanged && (!previous.lastAttemptAt || row.loan.updatedAt > previous.lastAttemptAt);
       if (!recheckCorrectedFile) {
         const config = await tx.ariveIntegrationConfig.findUnique({ where: { id: CONNECTION }, select: { updatedAt: true } });
@@ -243,9 +267,18 @@ export async function requestPilotFileRefresh(
         }
       }
     }
+    // A branch permission fix need not change the connection credentials.
+    // Only an explicit request advances this file's daily retry. Keep a
+    // minimum interval even when several leaders press Sync now together.
+    const accessRetry = previous?.enrollmentStatus === 'VERIFIED' && previous.lastAttemptAt &&
+      previous.nextAttemptAt && isPilotFileAccessError(previous.lastError)
+      ? new Date(Math.max(+now, +previous.lastAttemptAt + MANUAL_ACCESS_RETRY_MS))
+      : null;
+    const nextAttemptAt = recheckCorrectedFile ? now
+      : accessRetry && previous?.nextAttemptAt && accessRetry < previous.nextAttemptAt ? accessRetry : null;
     const data = options.watch
       ? { watchedUntil: new Date(+now + 2 * MINUTE) }
-      : { manualRefreshRequestedAt: previous?.manualRefreshRequestedAt ?? now, ...(recheckCorrectedFile && { nextAttemptAt: now }) };
+      : { manualRefreshRequestedAt: previous?.manualRefreshRequestedAt ?? now, ...(nextAttemptAt && { nextAttemptAt }) };
     await tx.pilotAriveProjection.upsert({
       where: { pipelineId },
       create: { pipelineId, ariveLoanId: row.loan.loanNumber, ...data },
@@ -398,28 +431,48 @@ async function collect(db: typeof prisma, job: Claim, options: Options) {
   const { row, started, token } = job;
   const clock = options.now ?? (() => new Date());
   const loan = row.pipeline.loan;
-  const number = loan.loanNumber;
+  const corrected = isCorrectedPilotLink(row.identityHash);
+  let number = corrected ? row.ariveLoanId : loan.loanNumber;
   const matchHash = pilotIdentityHash(loan);
   const owner = { pipelineId: row.pipelineId, leaseToken: token };
   const validOld =
     row.collectedAt &&
-    row.ariveLoanId === number &&
-    pilotIdentityMatches(loan, row.identityHash) &&
+    pilotLinkMatches(loan, row) &&
     row.connectionRevision?.getTime() === job.revision.getTime();
   let excluded = false;
   let checkedBorrowerEvidence = false;
   try {
-    const practice = await practiceEligibility(db, row.pipeline, number);
+    const practice = await practiceEligibility(db, row.pipeline, loan.loanNumber);
     if (!practice.allowed) {
       excluded = true;
       throw new PilotMatchReview('Registered practice file.');
     }
-    if (!/^\d{1,15}$/.test(number)) throw new PilotMatchReview('Missing a confirmed numeric Arive loan number.');
+    // Only a queued review of an unlinked active loan can search by contact.
+    // Ordinary refreshes and previously pinned records never change targets.
+    const canonicalLink = row.pipeline.ariveSync;
+    const backfill = !corrected && !!row.manualRefreshRequestedAt && row.enrollmentStatus === 'REVIEW' &&
+      row.pipeline.sheet === 'PIPELINE' && !row.pipeline.archivedAt && !practice.guid && !row.collectedAt &&
+      !row.ariveGuid && !row.borrowerAttestation && !canonicalLink?.ariveGuid && canonicalLink?.enrollmentStatus !== 'VERIFIED';
+    if (corrected && (!pilotLinkMatches(loan, row) || !row.ariveGuid || practice.guid || row.borrowerAttestation ||
+        row.connectionRevision?.getTime() !== job.revision.getTime()))
+      throw new PilotMatchReview('The evidence for the Pilot correction changed. Reverify this file.');
+    if (!backfill && !/^\d{1,15}$/.test(number)) throw new PilotMatchReview('Missing a confirmed numeric Arive loan number.');
     if (row.pipeline.sheet === 'FUNDING' && !row.pipeline.fundedAt)
       throw new PilotMatchReview('A funding date is required to verify eligibility.');
-    if ((await db.loan.count({ where: { loanNumber: number } })) !== 1)
+    if (!backfill && (await db.loan.count({ where: { loanNumber: number } })) !== (number === loan.loanNumber ? 1 : 0))
       throw new PilotMatchReview('Multiple portal records use this Arive number.');
     const session = await (options.session ?? ariveLeadershipPilotReadSession)();
+    const retainedGuid = validOld && row.enrollmentStatus === 'VERIFIED' ? row.ariveGuid : null;
+    let checkedPin = false;
+    function checkRetainedGuid(found: string | null, accessFailed: boolean) {
+      if (!found && accessFailed) throw new PilotFileAccessError('The branch search no longer returns this loan number.');
+      if (!found) throw new PilotMatchReview('No exact loan number was found on the branch connection.');
+      if ((validOld || corrected || (row.enrollmentStatus === 'REVIEW' && row.ariveLoanId === number)) &&
+          row.ariveGuid && found !== row.ariveGuid)
+        throw new PilotMatchReview('The branch search returned a different permanent ID for the previously verified Arive loan.');
+      checkedPin = true;
+      return found;
+    }
     const api: typeof session = async (path, body, method) => {
       if (body || method || !path.startsWith('/loans')) throw new Error('READ_ONLY');
       if (Date.now() >= (options.deadlineMs ?? Infinity) - 20_000)
@@ -427,6 +480,15 @@ async function collect(db: typeof prisma, job: Claim, options: Options) {
       try {
         return await session(path);
       } catch (error) {
+        // Transport has already renewed the token and retried this GET. Check
+        // the pinned number once through that same guarded branch session.
+        // An unsuccessful branch search request is not proof of a file issue.
+        if (retainedGuid && path.startsWith('/loans/') && error instanceof AriveError &&
+            /^Arive API request returned HTTP 401\b/.test(error.message)) {
+          if (!checkedPin) checkRetainedGuid(await exactMatch(number, api), true);
+          const resource = path.endsWith('/trackers') ? 'trackers' : path.includes('/notes?') ? 'notes' : 'details';
+          throw new PilotFileAccessError(`The branch search confirmed the file ID, but Arive did not return the loan ${resource}.`);
+        }
         if (error instanceof AriveError && /^Arive API request returned HTTP 403\b/.test(error.message))
           throw new PilotMatchReview('Arive returned HTTP 403. The branch connection was denied access to this loan.');
         if (error instanceof AriveError && /^Arive API request returned HTTP 404\b/.test(error.message))
@@ -434,12 +496,15 @@ async function collect(db: typeof prisma, job: Claim, options: Options) {
         throw error;
       }
     };
-    const canonicalLink = row.pipeline.ariveSync;
-    const pinned = validOld
+    const candidate = backfill ? await findPilotAriveCandidate(loan, api) : null;
+    if (candidate && !candidate.matched) throw new PilotMatchReview(pilotLinkIssue(candidate.reason));
+    if (candidate) number = candidate.ariveLoanId;
+    const linkedLoan = { ...loan, loanNumber: number };
+    const pinned = candidate ?? (validOld || corrected
       ? row
       : canonicalLink?.enrollmentStatus === 'VERIFIED' && canonicalLink.ariveLoanId === number
         ? canonicalLink
-        : null;
+        : null);
     let guid = practice.guid ?? pinned?.ariveGuid;
     const conflictsWithAttestation = (projection: typeof row) => {
       const receipt = jsonRecord(projection.borrowerAttestation).ariveGuid;
@@ -451,24 +516,14 @@ async function collect(db: typeof prisma, job: Claim, options: Options) {
     if (conflictsWithAttestation(row)) throw new PilotMatchReview('A previously verified permanent loan ID differs from the Pilot approval.');
     if (practice.guid && pinned?.ariveGuid && practice.guid !== pinned.ariveGuid)
       throw new PilotMatchReview('The test package and existing verified loan reference disagree.');
-    if (!guid || row.borrowerAttestation != null) {
-      const found = await api(
-        `/loans?searchField=DISPLAY_ID&searchValue=${encodeURIComponent(number)}&limit=100&offset=0`,
-      );
-      if (
-        !Array.isArray(found.rows) ||
-        found.rows.length >= 100 ||
-        (found.count !== undefined && found.count !== found.rows.length)
-      )
-        throw new PilotMatchReview('Arive search was incomplete.');
-      const matches = found.rows
-        .map(jsonRecord)
-        .filter((entry: Record<string, unknown>) => String(entry.ariveLoanId) === number);
-      if (!matches.length) throw new PilotMatchReview('No exact loan number was found on the branch connection.');
-      if (matches.length > 1) throw new PilotMatchReview('Arive returned multiple files with the exact loan number.');
-      if (row.borrowerAttestation != null && matches[0].sysGUID !== jsonRecord(row.borrowerAttestation).ariveGuid)
+    // Recheck a prior access failure before attempting another protected read.
+    // Once quarantined, a mismatched GUID cannot be adopted on the next pass.
+    const retryAccess = !!retainedGuid && isPilotFileAccessError(row.lastError);
+    if (!guid || row.borrowerAttestation != null || retryAccess || (validOld && row.enrollmentStatus === 'REVIEW')) {
+      const found = checkRetainedGuid(await exactMatch(number, api), retryAccess);
+      if (row.borrowerAttestation != null && found !== jsonRecord(row.borrowerAttestation).ariveGuid)
         throw new PilotMatchReview('The approved Pilot identity has a different permanent file ID.');
-      guid = matches[0].sysGUID;
+      guid = found;
     }
     if (typeof guid !== 'string' || !/^[a-zA-Z0-9-]{1,100}$/.test(guid))
       throw new PilotMatchReview('Missing a valid permanent Arive loan ID.');
@@ -483,7 +538,9 @@ async function collect(db: typeof prisma, job: Claim, options: Options) {
       throw new Error('REGRESSED');
     if (row.collectedAt && isMiddleNamePilotLink(row.identityHash) && number === row.ariveLoanId && guid !== row.ariveGuid)
       throw new PilotMatchReview('The permanent Arive file ID for the previously corroborated loan changed.');
-    const { identity, middleName, expected, evidenceIssues } = inspectPilotBorrower(details, loan, {
+    const proof = corrected || candidate ? verifyPilotAriveCandidate(linkedLoan, details, guid, { previouslyVerified: !!validOld }) : null;
+    if (proof && !proof.matched) throw new PilotMatchReview(pilotLinkIssue(proof.reason));
+    const { identity, middleName, expected, evidenceIssues } = inspectPilotBorrower(details, linkedLoan, {
       ariveGuid: guid,
       verifiedOriginatorEmail: pinned?.verifiedOriginatorEmail,
     }, { record: row.borrowerAttestation, scope: { pipelineId: row.pipelineId, revision: job.revision } });
@@ -514,13 +571,17 @@ async function collect(db: typeof prisma, job: Claim, options: Options) {
       if (conflictsWithAttestation(current) || stableAriveValue(current.borrowerAttestation) !== stableAriveValue(row.borrowerAttestation) ||
           (current.borrowerAttestation != null && await tx.loan.count({where: { loanNumber: number }}) !== 1))
         throw new PilotMatchReview('The approved Pilot identity or loan number uniqueness changed before publication.');
-      if (middleName && corroboratedPilotIdentityHash(loan) !== corroboratedPilotIdentityHash(current.pipeline.loan)) {
+      if ((middleName || proof) && corroboratedPilotIdentityHash(loan) !== corroboratedPilotIdentityHash(current.pipeline.loan)) {
         await tx.pilotAriveProjection.updateMany({ where: owner, data: { leaseUntil: null, leaseToken: null } });
         return 'held' as const;
       }
+      if (proof && (current.identityHash !== row.identityHash || current.ariveGuid !== row.ariveGuid ||
+          current.ariveLoanId !== row.ariveLoanId ||
+          !(await availablePilotLink(tx, row.pipelineId, current.pipeline.loan.id, proof, current, current.pipeline.ariveSync))))
+        throw new PilotMatchReview('This Arive file is reserved or already linked. Check both loan numbers.');
       const projected = leadershipPilotProjection({
         current: current.pipeline,
-        loan: current.pipeline.loan,
+        loan: { ...current.pipeline.loan, loanNumber: number },
         prior: validOld || (middleName && current.collectedAt && isMiddleNamePilotLink(current.identityHash) && current.ariveGuid === permanentGuid &&
           current.connectionRevision?.getTime() === job.revision.getTime()) ? current : null,
         previousVersion: current.projectionVersion,
@@ -549,7 +610,8 @@ async function collect(db: typeof prisma, job: Claim, options: Options) {
               }
             : {}),
           ariveLoanId: number,
-          identityHash: middleName ? corroboratedPilotIdentityHash(current.pipeline.loan) : matchHash,
+          identityHash: proof ? correctedPilotIdentityHash(current.pipeline.loan, number, permanentGuid)
+            : middleName ? corroboratedPilotIdentityHash(current.pipeline.loan) : matchHash,
           connectionRevision: job.revision,
           enrollmentStatus: 'VERIFIED',
           enrollmentIssue: null,
@@ -571,10 +633,11 @@ async function collect(db: typeof prisma, job: Claim, options: Options) {
     }, transactionOptions);
   } catch (error) {
     const review = error instanceof PilotMatchReview;
+    const accessFailure = error instanceof PilotFileAccessError;
     const deferred = error instanceof AriveTransportError;
     const now = clock();
     const changedDuringRead = error instanceof PilotSourceChanged;
-    const message = review || changedDuringRead
+    const message = review || changedDuringRead || accessFailure
       ? error.message
       : deferred
         ? `Arive collection deferred (${error.code}).`
@@ -582,7 +645,7 @@ async function collect(db: typeof prisma, job: Claim, options: Options) {
     const retry =
       deferred && error.retryAt && error.retryAt > now
         ? error.retryAt
-        : new Date(+now + (review ? 24 * HOUR : Math.min(HOUR, (changedDuringRead ? 2_000 : 30_000) * 2 ** Math.min(row.failureCount, 6))));
+        : new Date(+now + (review || accessFailure ? 24 * HOUR : Math.min(HOUR, (changedDuringRead ? 2_000 : 30_000) * 2 ** Math.min(row.failureCount, 6))));
     await db.$transaction(async (tx) => {
       await lock(tx);
       const control = await tx.pilotAriveControl.findUnique({ where: { id: CONNECTION } });
@@ -590,8 +653,8 @@ async function collect(db: typeof prisma, job: Claim, options: Options) {
         await tx.pilotAriveProjection.updateMany({ where: owner, data: { leaseUntil: null, leaseToken: null } });
         return;
       }
-      const source = review ? await currentPilotSource(tx, job, matchHash, clock) : null;
-      if (review && (!source || (checkedBorrowerEvidence && corroboratedPilotIdentityHash(source.current.pipeline.loan) !== corroboratedPilotIdentityHash(loan)))) {
+      const source = review || accessFailure ? await currentPilotSource(tx, job, matchHash, clock) : null;
+      if ((review || accessFailure) && (!source || (checkedBorrowerEvidence && corroboratedPilotIdentityHash(source.current.pipeline.loan) !== corroboratedPilotIdentityHash(loan)))) {
         await tx.pilotAriveProjection.updateMany({ where: owner, data: { leaseUntil: null, leaseToken: null } });
         return;
       }
@@ -599,9 +662,12 @@ async function collect(db: typeof prisma, job: Claim, options: Options) {
         where: owner,
         data: {
           ...(review ? { enrollmentStatus: excluded ? 'EXCLUDED' : 'REVIEW', enrollmentIssue: message } : {}),
-          ...(source && !source.current.collectedAt
-            ? { ariveLoanId: number, identityHash: checkedBorrowerEvidence ? corroboratedPilotIdentityHash(loan) : matchHash, connectionRevision: job.revision } : {}),
+          ...(source && !source.current.collectedAt && !corrected
+            ? { ariveLoanId: loan.loanNumber, identityHash: checkedBorrowerEvidence ? corroboratedPilotIdentityHash(loan) : matchHash, connectionRevision: job.revision } : {}),
           lastError: message,
+          // One prompt reread when Arive changes mid-collection. Without a hint,
+          // even a two-second retry waits behind a complete pipeline scan.
+          ...(changedDuringRead && row.failureCount === 0 ? { hintRequestedAt: now } : {}),
           failureCount: { increment: 1 },
           leaseUntil: null,
           leaseToken: null,

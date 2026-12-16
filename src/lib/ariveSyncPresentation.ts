@@ -1,4 +1,4 @@
-import { isPilotAccessDenied, type AriveSyncView } from './ariveSyncTypes';
+import { isPilotAccessDenied, isPilotFileAccessError, type AriveSyncView } from './ariveSyncTypes';
 import type { ProcessingItemStatus } from '@prisma/client';
 import { getProcessingPipelineLockedDefaults, getPayoffExpirationWarning, isAppraisalBackOverdue, isCdSentOverdue, isConditionItemOverdue, isOrderedItemOverdue, isRateLockExpiring, isRateLockOverdueAfterAppraisal, type LockedProcessingPipelineField } from './processingPipeline';
 
@@ -43,6 +43,8 @@ export function ariveSyncHealth(view: AriveSyncView | null | undefined, now = Da
   }
   if (view.pilotPreview && view.pilotRefreshHold === 'PAUSED') return {tone:'muted',label:'Pilot collection paused'} as const;
   if (!view.enabled) return { tone: 'muted', label: 'Arive sync paused' } as const;
+  if (view.pilotPreview && view.lastSuccessAt && isPilotFileAccessError(view.error))
+    return { tone: 'error', label: 'Stale · Check Arive access' } as const;
   if (view.pilotPreview && view.lastSuccessAt && view.nextAttemptAt) {
     const last = Date.parse(view.lastSuccessAt);
     const next = Date.parse(view.nextAttemptAt);

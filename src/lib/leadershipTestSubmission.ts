@@ -1,11 +1,11 @@
 import 'server-only';
 import { getPilotActor, getSubmissionPilotActor, pilotViewAvailable } from './pilotPracticeAccess';
 import { ownsOfficerTestRequest } from './officerPilotSubmission';
-import { AriveError, ariveReadOnlySession } from './ariveClient';
+import { AriveError, ariveLeadershipPilotReadSession } from './ariveClient';
 import { verifyAriveRolloutIdentity, type AriveRolloutLoanIdentity } from './ariveRollout';
 import { Prisma } from '@prisma/client';
 import { canAccessLeadershipRequest, isPilotLeadershipRole, standardSharedTestData } from './pilotLeadership';
-import { normalizeAriveIdentity } from './ariveIdentity';
+import { inspectAriveFileIdentity, normalizeAriveIdentity } from './ariveIdentity';
 import { projectAriveApplicationSnapshot } from './ariveApplicationSnapshot';
 import { normalizeProcessingProperty } from './processingBorrowerDetails';
 import { isAriveExportGuid } from './leadershipMismoExport';
@@ -60,27 +60,46 @@ export function submissionVerificationMessage(error: unknown) {
     : 'BISU could not verify the current Arive status. Check again before continuing.';
 }
 
-export async function verifyLeadershipSubmissionLoan(
-  loan: AriveRolloutLoanIdentity, expectedAddress: string, exportGuid?: string, requirePrimaryOriginator = false,
+type SubmissionFile = Pick<AriveRolloutLoanIdentity, 'loanNumber' | 'loanOfficer'>;
+
+async function readLeadershipSubmissionFile(
+  loan: SubmissionFile, exportGuid: string | undefined, requirePrimaryOriginator: boolean,
 ) {
-  if (!/^\d{1,15}$/.test(loan.loanNumber)) throw new SubmissionVerificationError('Import the numeric Arive loan number from the MISMO.');
+  if (!/^\d{1,15}$/.test(loan.loanNumber)) throw new SubmissionVerificationError('Enter a numeric Arive loan number.');
   if (exportGuid !== undefined && !isAriveExportGuid(exportGuid)) throw new SubmissionVerificationError('The MISMO file ID is invalid. Import the original ARIVE export again.');
-  const read = await ariveReadOnlySession();
+  const read = await ariveLeadershipPilotReadSession();
   const search = await read('/loans?searchField=DISPLAY_ID&searchValue=' + encodeURIComponent(loan.loanNumber) + '&limit=100&offset=0');
   const matches = Array.isArray(search.rows) ? search.rows.filter((row: { ariveLoanId?: unknown }) => String(row?.ariveLoanId) === loan.loanNumber) : [];
   if (search.count !== search.rows?.length || matches.length !== 1 || typeof matches[0]?.sysGUID !== 'string' || !/^[a-zA-Z0-9-]{1,100}$/.test(matches[0].sysGUID)) {
-    throw new SubmissionVerificationError('The MISMO number does not identify one accessible Arive file.');
+    throw new SubmissionVerificationError('No unique, accessible Arive file matches this number. Check the number or import the correct MISMO.');
   }
   const exportMismatch = 'The MISMO file ID differs from the ARIVE API file ID for this loan number. Check the loan and re-export the original file before submitting.';
   if (exportGuid && matches[0].sysGUID.toLowerCase() !== exportGuid.toLowerCase()) throw new SubmissionVerificationError(exportMismatch);
   const details = await read('/loans/' + encodeURIComponent(matches[0].sysGUID));
   if (exportGuid && (typeof details?.sysGUID !== 'string' || details.sysGUID.toLowerCase() !== exportGuid.toLowerCase())) throw new SubmissionVerificationError(exportMismatch);
+  if (String(details?.ariveLoanId) !== loan.loanNumber || details?.sysGUID !== matches[0].sysGUID) {
+    throw new SubmissionVerificationError('The Arive file changed during verification. Check the number and try again.');
+  }
   if (requirePrimaryOriginator && (!normalizeAriveIdentity(loan.loanOfficer.email) ||
     normalizeAriveIdentity(details?.loanOriginatorEmail) !== normalizeAriveIdentity(loan.loanOfficer.email))) {
     throw new SubmissionVerificationError('The signed-in loan officer must be the primary originator on the Arive file.');
   }
+  return { details, ariveGuid: matches[0].sysGUID as string };
+}
+
+/** Preliminary only. The complete submission still requires a fresh borrower, property and stage check. */
+export async function verifyLeadershipSubmissionNumber(loan: SubmissionFile, exportGuid: string | undefined, requirePrimaryOriginator: boolean) {
+  const { details, ariveGuid } = await readLeadershipSubmissionFile(loan, exportGuid, requirePrimaryOriginator);
+  const identity = inspectAriveFileIdentity(details, { ...loan, secondaryLoanOfficer: null }, { ariveGuid });
+  if (identity.issues.length) throw new SubmissionVerificationError('This number does not match the selected officer’s Arive file.');
+}
+
+export async function verifyLeadershipSubmissionLoan(
+  loan: AriveRolloutLoanIdentity, expectedAddress: string, exportGuid?: string, requirePrimaryOriginator = false,
+) {
+  const { details, ariveGuid } = await readLeadershipSubmissionFile(loan, exportGuid, requirePrimaryOriginator);
   // A secondary officer alone cannot establish the selected primary LO on a shared submission.
-  const match = verifyAriveRolloutIdentity(details, { ...loan, secondaryLoanOfficer: null }, { ariveGuid: matches[0].sysGUID });
+  const match = verifyAriveRolloutIdentity(details, { ...loan, secondaryLoanOfficer: null }, { ariveGuid });
   const application = projectAriveApplicationSnapshot(details);
   const primary = application.applicants.some(person => person.role === 'Borrower' && normalizeAriveIdentity(person.firstName) === normalizeAriveIdentity(loan.borrowerFirstName) && normalizeAriveIdentity(person.lastName) === normalizeAriveIdentity(loan.borrowerLastName));
   if (!application.property) throw new SubmissionVerificationError('Arive did not return the subject property for this submission.');

@@ -8,17 +8,18 @@ const m = vi.hoisted(() => {
     $executeRaw: vi.fn(), $queryRaw: vi.fn(), user: { findUnique: vi.fn() },
     loan: { findFirst: vi.fn(), findUnique: vi.fn(), create: vi.fn() }, payrollCompRequest: { count: vi.fn() },
     task: { findFirst: vi.fn(), create: vi.fn(), findUnique: vi.fn(), updateMany: vi.fn(), update: vi.fn() },
+    pilotAriveProjection: { findFirst: vi.fn() },
     arivePracticeLoan: { findMany: vi.fn(), upsert: vi.fn() }, auditLog: { create: vi.fn() },
   };
   const db = { $transaction: vi.fn(), $queryRaw: vi.fn(), user: { findUnique: vi.fn(), findMany: vi.fn(), count: vi.fn() }, loan: { findFirst: vi.fn() }, task: { findUnique: vi.fn(), findFirst: vi.fn(), updateMany: vi.fn() }, taskAttachment: { findMany: vi.fn() }, notificationOutbox: { create: vi.fn(), findMany: vi.fn(), updateMany: vi.fn() } };
-  return { db, tx, session: vi.fn(), requirePilot: vi.fn(), viewer: vi.fn(), docs: vi.fn(), verify: vi.fn() };
+  return { db, tx, session: vi.fn(), requirePilot: vi.fn(), viewer: vi.fn(), docs: vi.fn(), verify: vi.fn(), number: vi.fn() };
 });
 vi.mock('next-auth', () => ({ getServerSession: m.session }));
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
 vi.mock('@/lib/auth', () => ({ authOptions: {} }));
 vi.mock('@/lib/prisma', () => ({ prisma: m.db }));
 vi.mock('@/lib/leadershipTestSubmission', () => ({
-  getSubmissionPilotActor: m.requirePilot, verifyLeadershipSubmissionLoan: m.verify, leadershipTestViewer: m.viewer,
+  getSubmissionPilotActor: m.requirePilot, verifyLeadershipSubmissionLoan: m.verify, verifyLeadershipSubmissionNumber: m.number, leadershipTestViewer: m.viewer,
   submissionVerificationMessage: (error: Error) => error.message,
   isLeadershipTestRequest: (data: { leadershipPilotTest?: boolean } | null) => data?.leadershipPilotTest === true,
   sameLeadershipTestProperty: (a: string, b: string) => !!a && a === b,
@@ -54,7 +55,7 @@ vi.mock('@/lib/leadPipelineSync', () => ({ leadStatusForTaskKind: () => null }))
 vi.mock('@/lib/pipelineSubmissionShortcuts', () => ({}));
 vi.mock('@/lib/processingManagerNotifications', () => ({}));
 
-import { checkLeadershipSubmissionStage, createLeadershipTestSubmission, createSubmissionTask, requestInfoFromLoanOfficer, resolveLeadershipMismoOfficer, respondToDisclosureRequest, startQcRequest } from './taskActions';
+import { checkLeadershipSubmissionNumber, checkLeadershipSubmissionStage, createLeadershipTestSubmission, createSubmissionTask, requestInfoFromLoanOfficer, resolveLeadershipMismoOfficer, respondToDisclosureRequest, startQcRequest } from './taskActions';
 
 const leader = { id: 'manager', name: 'Example Leader', role: 'MANAGER', roles: ['MANAGER'], active: true, pilotViewEnabled: true };
 const officer = { id: 'lo', name: 'Example Originator', email: 'lo@example.test', role: 'LOAN_OFFICER', roles: ['LOAN_OFFICER'] };
@@ -89,6 +90,49 @@ beforeEach(() => {
 });
 
 describe('shared leadership submission workflow', () => {
+  it('returns no file details for an early match and checks the whole loan again before saving', async () => {
+    const input = { loanOfficerId: officer.id, arriveLoanNumber: ' 90001 ', leadershipExportGuid: '193f5f19-26a9-4b35-b27b-e2ee339e15d5' };
+    m.number.mockResolvedValueOnce({ private: true });
+    expect(await checkLeadershipSubmissionNumber(input)).toEqual({ success: true });
+    expect(m.number).toHaveBeenCalledWith({ loanNumber: loan.loanNumber, loanOfficer: officer }, input.leadershipExportGuid, false);
+    expect(m.verify).not.toHaveBeenCalled();
+    m.verify.mockRejectedValueOnce(new Error('File no longer available'));
+    expect(await createLeadershipTestSubmission({ ...payload, ...input })).toMatchObject({ success: false, stageCheckFailed: true });
+    expect(m.docs).not.toHaveBeenCalled();
+    expect(m.db.$transaction).not.toHaveBeenCalled();
+  });
+  it('blocks unauthorized, stale and incomplete number checks without leaking remote errors', async () => {
+    m.requirePilot.mockRejectedValueOnce(new Error('Pilot disabled'));
+    expect(await checkLeadershipSubmissionNumber(stageInput)).toMatchObject({ success: false });
+    m.requirePilot.mockResolvedValue(officer);
+    expect(await checkLeadershipSubmissionNumber({ ...stageInput, arriveLoanNumber: 'bad-id' })).toMatchObject({ success: false });
+    expect(await checkLeadershipSubmissionNumber({ ...stageInput, loanOfficerId: 'other' })).toMatchObject({ success: false });
+    m.db.loan.findFirst.mockResolvedValueOnce({ id: 'other' });
+    expect(await checkLeadershipSubmissionNumber(stageInput)).toMatchObject({ success: false });
+    expect(m.number).not.toHaveBeenCalled();
+    m.requirePilot.mockResolvedValueOnce(officer).mockResolvedValueOnce(leader);
+    expect(await checkLeadershipSubmissionNumber(stageInput)).toMatchObject({ success: false });
+    expect(m.number).toHaveBeenCalledWith(expect.objectContaining({ loanOfficer: officer }), undefined, true);
+    m.number.mockRejectedValueOnce(new Error('private provider response'));
+    const failure = await checkLeadershipSubmissionNumber(stageInput);
+    expect(failure).toEqual({ success: false, error: expect.not.stringContaining('private provider response') });
+    expect(m.db.$transaction).not.toHaveBeenCalled();
+  });
+  it('prevents an opted-in LO from using a stale Standard form while leaving Standard submissions manual', async () => {
+    vi.stubEnv('PILOT_VIEW_ENABLED', 'true');
+    try {
+      const actor = { ...officer, active: true, roles: ['LOAN_OFFICER', 'MANAGER'], loanOfficerPilotEnabled: true, loQcSubmissionEnabled: true };
+      m.session.mockResolvedValue({ user: actor });
+      m.db.user.findUnique.mockResolvedValue(actor);
+      const standard = { ...payload, processingDocuments: undefined };
+      expect(await createSubmissionTask(standard)).toMatchObject({ success: false, error: expect.stringContaining('Pilot is on') });
+      expect(m.db.$transaction).not.toHaveBeenCalled();
+      m.db.user.findUnique.mockResolvedValue({ ...actor, loanOfficerPilotEnabled: false });
+      expect(await createSubmissionTask(standard)).toMatchObject({ success: true });
+      expect(m.number).not.toHaveBeenCalled();
+      expect(m.verify).not.toHaveBeenCalled();
+    } finally { vi.unstubAllEnvs(); }
+  });
   it('keeps the opted-in officer’s own corrections in the document form when a stale standard response is sent', async () => {
     vi.stubEnv('PILOT_VIEW_ENABLED', 'true');
     try {
@@ -238,6 +282,13 @@ describe('shared leadership submission workflow', () => {
     m.tx.arivePracticeLoan.findMany.mockResolvedValue([registration]);
     expect(await createLeadershipTestSubmission(payload)).toMatchObject({ success: false });
     expect(m.tx.loan.create).not.toHaveBeenCalled(); expect(m.tx.task.create).not.toHaveBeenCalled(); expect(m.tx.arivePracticeLoan.upsert).not.toHaveBeenCalled();
+  });
+  it('reserves a corrected Pilot file before creating a new shared test loan', async () => {
+    m.tx.pilotAriveProjection.findFirst.mockResolvedValueOnce({ pipelineId: 'linked' });
+    expect(await createLeadershipTestSubmission(payload)).toMatchObject({ success: false });
+    expect(m.tx.loan.create).not.toHaveBeenCalled();
+    expect(m.tx.task.create).not.toHaveBeenCalled();
+    expect(m.tx.arivePracticeLoan.upsert).not.toHaveBeenCalled();
   });
   it('requires Start under the leadership test form and returns the request to a real LO correction task', async () => {
     const input = { reason: 'MISSING_ITEMS' as const, message: 'Please update the statement.', leadershipReview: true };

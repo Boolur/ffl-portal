@@ -2,7 +2,7 @@ vi.mock('@/app/actions/processingPipelineActions', () => ({ queueLeadershipPilot
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { AriveSyncView } from '../../lib/ariveSyncTypes';
+import { PILOT_FILE_ACCESS_ERROR, type AriveSyncView } from '../../lib/ariveSyncTypes';
 vi.mock('@/lib/ariveSyncPresentation', async () => import('../../lib/ariveSyncPresentation'));
 vi.mock('@/app/actions/arivePipelineSyncActions', () => ({
   setArivePipelineSyncEnabled: vi.fn(), syncArivePipelineNow: vi.fn(), acknowledgeArivePipelineConflicts: vi.fn(),
@@ -43,6 +43,18 @@ describe('Arive sync visibility', () => {
     const denied = render({ ...waiting, enrollmentStatus: 'REVIEW', error: 'Arive returned HTTP 403.' });
     expect(denied).toContain('Arive access denied');
     expect(denied).toContain('Cohort full');
+  });
+  it('distinguishes a stale Pilot snapshot with an access issue from a current sync', () => {
+    const stale = view({ workerOwner: 'GENERALIZED', pilotPreview: true, enrollmentStatus: 'VERIFIED',
+      lastSuccessAt: '2026-11-01T00:00:00Z', nextAttemptAt: '2026-11-03T00:00:00Z', error: PILOT_FILE_ACCESS_ERROR });
+    const html = render(stale);
+    expect(html).toContain('Stale · Check Arive access');
+    expect(html).toContain('HTTP 401');
+    expect(html).toContain('Previously synced information is still displayed.');
+    expect(html).toContain('Last successful sync');
+    expect(html).toContain('Sync now');
+    expect(render({ ...stale, pilotPreview: false })).not.toContain('Stale · Check Arive access');
+    expect(render({ ...stale, pilotRefreshHold: 'PAUSED' })).toContain('Pilot collection paused');
   });
   it('shows status but no sync management actions without management permission', () => {
     const html = render(view());

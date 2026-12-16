@@ -99,7 +99,7 @@ export function AriveSyncStatus({ view, pipelineLoanId, onChanged, editing = fal
     <div className="flex flex-wrap items-start justify-between gap-3">
       <div className="min-w-0"><h3 className="flex items-center gap-2 text-sm font-bold"><RefreshCw size={16} aria-hidden="true" />{health.label}</h3>
         {!compact && <p className="mt-1 text-xs leading-relaxed">{view.pilotPreview
-          ? view.enabled ? 'This Pilot file shows the latest verified Arive values. Your team continues working in the Standard pipeline.' : 'This file displays its BISU values until a verified Arive snapshot is available.'
+          ? view.enabled ? 'This Pilot file shows the last successful Arive sync. Your team continues working in the Standard pipeline.' : 'This file displays its BISU values until a verified Arive snapshot is available.'
           : view.enabled ? 'Arive supplies this file’s stage, service progress, milestone dates, and headed processor notes. A conflicting portal entry is flagged, and the Arive value is retained.' : 'Automatic updates from Arive are paused for this file.'}</p>}
         {!compact && view.stageLabel && <p className="mt-2 text-sm font-semibold">Arive stage: {view.stageLabel} <span className="font-normal">· {formatAriveCalendarDate(view.stageDate)}</span></p>}
         <p className="mt-1 text-xs">{view.lastSuccessAt ? `Last successful sync: ${formatAriveSyncDate(view.lastSuccessAt)}` : 'No successful sync recorded.'}{view.nextAttemptAt && view.enabled && !hold ? ` · Next check: ${formatAriveSyncDate(view.nextAttemptAt)}` : ''}</p>

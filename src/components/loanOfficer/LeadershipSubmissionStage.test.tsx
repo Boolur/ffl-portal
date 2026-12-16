@@ -1,9 +1,9 @@
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
-import { LeadershipSubmissionStage } from './LeadershipSubmissionStage';
+import { LeadershipSubmissionStage, SubmissionNumberFeedback } from './LeadershipSubmissionStage';
 
-vi.mock('@/app/actions/taskActions', () => ({ checkLeadershipSubmissionStage: vi.fn() }));
+vi.mock('@/app/actions/taskActions', () => ({ checkLeadershipSubmissionStage: vi.fn(), checkLeadershipSubmissionNumber: vi.fn() }));
 
 const checkedAt = '2026-11-19T20:00:00Z';
 function render(props: Partial<React.ComponentProps<typeof LeadershipSubmissionStage>>) {
@@ -12,6 +12,20 @@ function render(props: Partial<React.ComponentProps<typeof LeadershipSubmissionS
 }
 
 describe('Pilot Processing Details stage check', () => {
+  it('distinguishes a preliminary number check from full verification and stage approval', () => {
+    const feedback = (props: Partial<React.ComponentProps<typeof SubmissionNumberFeedback>>) =>
+      renderToStaticMarkup(<SubmissionNumberFeedback number="90001" officerSelected onRetry={() => {}} {...props} />);
+    expect(feedback({ number: 'abc' })).toContain('numeric Arive loan number');
+    expect(feedback({ officerSelected: false })).toContain('Select the primary loan officer');
+    expect(feedback({})).toContain('Checking Arive');
+    expect(feedback({ result: { success: true } })).toContain('Complete the borrower and property');
+    const matched = feedback({ result: { success: true, eligible: false, stageLabel: 'Application intake', checkedAt } });
+    expect(matched).toContain('Arive file, borrower and property verified');
+    expect(matched).not.toContain('continue to Documents');
+    const failure = feedback({ result: { success: false, error: 'Check the number.' } });
+    expect(failure).toContain('Check the number.');
+    expect(failure).toContain('Retry');
+  });
   it('asks for identifying fields before offering an Arive read', () => {
     const html = render({ ready: false });
     expect(html).toContain('Loan details needed');

@@ -25,7 +25,7 @@ import { TaskAttachmentPurpose } from '@prisma/client';
 import { initialPilotPackage, pilotSubmissionError, type PilotPackage } from '@/lib/submissionPilot';
 import { createLeadershipTestSubmission, resolveLeadershipMismoOfficer } from '@/app/actions/taskActions';
 import { ProcessingDocumentsStep } from './ProcessingDocumentsStep';
-import { LeadershipSubmissionStage, useLeadershipSubmissionStage } from './LeadershipSubmissionStage';
+import { LeadershipSubmissionStage, SubmissionNumberFeedback, useLeadershipSubmissionNumber, useLeadershipSubmissionStage } from './LeadershipSubmissionStage';
 
 type NewTaskModalProps = {
   leadershipTest?: boolean;
@@ -2080,14 +2080,20 @@ function QcForm({
   const stagePanel = useRef<HTMLElement>(null);
   const { loanOfficerId, arriveLoanNumber, borrowerFirstName, borrowerLastName,
     propertyStreet, propertyUnit, propertyCity, propertyState, propertyZip } = form;
+  const numberReady = documentPilot && qcStep === 3 && !!loanOfficerId && /^\d{1,15}$/.test(arriveLoanNumber.trim());
   const stageInput = useMemo(() => {
-    if (!documentPilot || qcStep !== 3 || !loanOfficerId || !/^\d{1,15}$/.test(arriveLoanNumber.trim()) ||
-      ![borrowerFirstName, borrowerLastName, propertyStreet, propertyCity, propertyState, propertyZip].every(value => value.trim())) return null;
+    if (!numberReady || ![borrowerFirstName, borrowerLastName, propertyStreet, propertyCity, propertyState, propertyZip].every(value => value.trim())) return null;
     return { loanOfficerId, arriveLoanNumber, leadershipExportGuid, borrowerFirstName, borrowerLastName,
       propertyStreet, propertyUnit, propertyCity, propertyState, propertyZip };
-  }, [documentPilot, qcStep, loanOfficerId, arriveLoanNumber, leadershipExportGuid, borrowerFirstName,
+  }, [numberReady, loanOfficerId, arriveLoanNumber, leadershipExportGuid, borrowerFirstName,
     borrowerLastName, propertyStreet, propertyUnit, propertyCity, propertyState, propertyZip]);
+  // Complete MISMO imports need only the full check. A partially filled form
+  // can check the number early without receiving any borrower or stage data.
+  const numberInput = useMemo(() => numberReady && !stageInput ? { loanOfficerId, arriveLoanNumber, leadershipExportGuid } : null,
+    [numberReady, stageInput, loanOfficerId, arriveLoanNumber, leadershipExportGuid]);
+  const numberCheck = useLeadershipSubmissionNumber(numberInput);
   const stage = useLeadershipSubmissionStage(stageInput);
+  const currentCheck = stageInput ? stage : numberCheck;
   const waitingForStage = documentPilot && !(stage.result?.success && stage.result.eligible);
 
   function updateDocuments(next: PilotPackage) {
@@ -2520,7 +2526,18 @@ function QcForm({
           </p>
           {documentPilot && leadershipExportGuid && <p className="mt-1 text-xs font-medium text-slate-600">BISU matches the exported loan number and permanent file ID to Arive.</p>}
         </div>
-        <Input label="Arrive Loan Number" value={form.arriveLoanNumber} onChange={(v) => update('arriveLoanNumber', v)} required invalid={highlightedMissingFields.has('arriveLoanNumber')} readOnly={Boolean(sourceLoanId)} />
+        {documentPilot ? (
+          <div>
+            <Input label="Arive Loan Number" value={arriveLoanNumber} onChange={(v) => update('arriveLoanNumber', v)}
+              required readOnly={Boolean(sourceLoanId)} describedBy="submission-number-check"
+              invalid={highlightedMissingFields.has('arriveLoanNumber') || (!!arriveLoanNumber.trim() && !/^\d{1,15}$/.test(arriveLoanNumber.trim()))}
+              onBlur={() => { if (!currentCheck.result) void currentCheck.check(); }} />
+            <SubmissionNumberFeedback number={arriveLoanNumber} officerSelected={!!loanOfficerId} result={currentCheck.result}
+              onRetry={() => { setSubmitError(''); void currentCheck.check(); }} />
+          </div>
+        ) : (
+          <Input label="Arrive Loan Number" value={form.arriveLoanNumber} onChange={(v) => update('arriveLoanNumber', v)} required invalid={highlightedMissingFields.has('arriveLoanNumber')} readOnly={Boolean(sourceLoanId)} />
+        )}
         <Select label="Loan Type" value={form.loanType} onChange={(v) => update('loanType', v)} options={loanTypeOptions} required invalid={highlightedMissingFields.has('loanType')} />
         <Select label="Loan Program" value={form.loanProgram} onChange={(v) => update('loanProgram', v)} options={['Cash out', 'Rate and Term', 'IRRRL', 'Streamline', 'Purchase']} required invalid={highlightedMissingFields.has('loanProgram')} />
         <Input label="Loan Amount" value={form.loanAmount} onChange={(v) => update('loanAmount', v)} required invalid={highlightedMissingFields.has('loanAmount')} />
@@ -3078,6 +3095,8 @@ function Input({
   label,
   value,
   onChange,
+  onBlur,
+  describedBy,
   required,
   invalid,
   placeholder,
@@ -3086,6 +3105,8 @@ function Input({
   label: string;
   value: string;
   onChange: (v: string) => void;
+  onBlur?: () => void;
+  describedBy?: string;
   required?: boolean;
   invalid?: boolean;
   placeholder?: string;
@@ -3105,6 +3126,8 @@ function Input({
         }`}
         value={value}
         onChange={(e) => onChange(e.target.value)}
+        onBlur={onBlur}
+        aria-describedby={describedBy}
         required={required}
         placeholder={placeholder}
         readOnly={readOnly}

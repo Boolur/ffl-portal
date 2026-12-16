@@ -10,6 +10,7 @@ import {
 import type { ReactNode } from 'react';
 
 import { AriveSyncStatus } from './AriveSyncStatus';
+import { PilotNumberReview } from './PilotNumberReview';
 import {usePilotPaintReceipt} from './usePilotPaintReceipt';
 import { AriveNoteHeaderGuide, ariveNoteHeaderGuide } from './AriveNoteHeaderGuide';
 
@@ -1111,6 +1112,13 @@ export function ProcessingBorrowerWorkspace({
           ) : (
             <>
               <AriveSyncStatus compact view={details.ariveSync} pipelineLoanId={pipelineLoanId} onChanged={refreshAriveDetails} editing={editing || saving} responsibilityLabel={getProcessingPipelineLockedDefaults(details.loan.lender, details.ownership.processingMethod)?.label} />
+              {details.ariveSync?.pilotNumberReview && !editing && !saving && (
+                <PilotNumberReview key={pipelineLoanId} pipelineId={pipelineLoanId} review={details.ariveSync.pilotNumberReview}
+                  onVerified={() => {
+                    setSaveMessage('Arive file verified. Pilot will show the corrected number after the full sync succeeds.');
+                    void refreshAriveDetails().catch(() => setSaveError('Reopen the borrower to see the latest Pilot details.'));
+                  }} />
+              )}
               {saveError && (
                 <div role="alert" className="mb-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-bold text-red-800">
                   {saveError}
