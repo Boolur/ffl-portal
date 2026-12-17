@@ -99,6 +99,21 @@ describe('event audience', () => {
     expect((await (await read()).json()).people[1].canEmail).toBe(true);
   });
 
+  it('only previews and resolves the staff ID when a matching legacy onboarding account exists', async () => {
+    const editor = { ...officer, id: 'editor', roles: [...officer.roles, 'MEDIA'] };
+    const legacy = {
+      ...officer, id: 'legacy', email: 'arivera@federalfirstlending.com', role: 'ONBOARDING', roles: ['ONBOARDING'],
+    };
+    db.user.findMany.mockResolvedValue([legacy, editor]);
+    const { people } = await (await read()).json();
+    expect(people).toEqual([expect.objectContaining({ id: 'editor', name: editor.name, canEmail: true })]);
+    expect(mocks.aliases).toHaveBeenCalledWith([editor]);
+    expect(await resolveMediaAudience({ ...empty, roles: ['LOAN_OFFICER'] })).toEqual(['editor']);
+    expect(await resolveMediaAudience({ ...empty, people: ['editor'] })).toEqual(['editor']);
+    await expect(resolveMediaAudience({ ...empty, people: ['legacy'] })).rejects.toThrow(MediaAudienceError);
+    expect((await save([{ userId: 'legacy', from: null, to: 'CA' }])).status).toBe(409);
+  });
+
   it('excludes inactive, non-staff, shared and ambiguous addresses', async () => {
     db.user.findMany.mockResolvedValue([
       officer, { ...officer, id: 'duplicate', email: 'arivera@federalfirstlending.com' },

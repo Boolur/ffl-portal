@@ -1,7 +1,7 @@
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Prisma } from '@prisma/client';
 import { drainMediaInvites, inviteSenderReady, queueMediaInvites } from './mediaInvites';
-import { mediaMailboxes } from './mediaMailboxes';
+import { eligibleMediaStaff, mediaMailboxes } from './mediaMailboxes';
 
 const db = vi.hoisted(() => {
   vi.stubEnv('MS_TENANT_ID', 'mock-tenant');
@@ -62,6 +62,61 @@ afterAll(() => {
 });
 
 describe('media delivery roster', () => {
+  const onboarding = {
+    ...user, id: 'onboarding', email: 'JDoe@FederalFirstLending.com', name: '  JANE   DOE ',
+    role: 'ONBOARDING', roles: ['ONBOARDING'],
+  };
+
+  it('keeps only the direct active staff login alongside one same-name legacy onboarding record', async () => {
+    for (const legacy of [onboarding, { ...onboarding, roles: [] }]) {
+      for (const roster of [[user, legacy], [legacy, user]]) {
+        expect(eligibleMediaStaff(roster)).toEqual([user]);
+        expect(await mediaMailboxes(roster)).toEqual(new Map([[user.id, user.email]]));
+        expect(await mediaMailboxes(roster, new Set([legacy.id]))).toEqual(new Map());
+      }
+    }
+    expect(await mediaMailboxes([onboarding, { ...user, emailNotificationsEnabled: false }])).toEqual(new Map());
+    expect(await mediaMailboxes([onboarding, { ...user, active: false }])).toEqual(new Map());
+    expect(storage.download).not.toHaveBeenCalled();
+    db.user.findMany.mockResolvedValue([onboarding, user]);
+    expect(await queueMediaInvites(tx, event, [onboarding.id], 'REQUEST')).toBe(0);
+    expect(db.mediaInvite.createMany).not.toHaveBeenCalled();
+    expect(await queueMediaInvites(tx, event, [user.id, onboarding.id], 'REQUEST')).toBe(1);
+    expect(db.mediaInvite.createMany).toHaveBeenCalledWith({
+      data: [expect.objectContaining({ userId: user.id, payload: expect.objectContaining({ login: user.email }) })],
+    });
+    expect(graph).not.toHaveBeenCalled();
+  });
+
+  it('blocks ambiguous pairs and all larger collisions regardless of input order', async () => {
+    const anotherCurrent = { ...user, id: 'other-current', email: user.email.toUpperCase() };
+    const anotherLegacy = { ...onboarding, id: 'other-legacy', email: onboarding.email.toLowerCase() };
+    for (const [a, b] of [
+      [user, { ...onboarding, name: 'Joan Doe' }],
+      [user, { ...onboarding, id: user.id }],
+      [user, { ...onboarding, role: 'LOAN_OFFICER' }],
+      [user, { ...onboarding, roles: ['ONBOARDING', 'MEDIA'] }],
+      [user, { ...onboarding, email: user.email.toUpperCase() }],
+      [user, anotherCurrent],
+      [{ ...user, role: 'ONBOARDING', roles: ['MEDIA'] }, onboarding],
+      [{ ...user, roles: ['MEDIA', 'ONBOARDING'] }, onboarding],
+      [{ ...user, email: onboarding.email }, anotherLegacy],
+      [{ ...user, email: onboarding.email }, { ...onboarding, email: user.email }],
+    ]) {
+      for (const roster of [[a, b], [b, a]]) {
+        expect(eligibleMediaStaff(roster)).toEqual([]);
+        expect(await mediaMailboxes(roster, new Set([user.id]))).toEqual(new Map());
+      }
+    }
+    for (const extra of [anotherCurrent, anotherLegacy]) {
+      for (const roster of [[user, onboarding, extra], [onboarding, extra, user], [extra, user, onboarding]]) {
+        expect(eligibleMediaStaff(roster)).toEqual([]);
+        expect(eligibleMediaStaff([...roster].reverse())).toEqual([]);
+      }
+    }
+    expect(storage.download).not.toHaveBeenCalled();
+  });
+
   it('only uses a private verified current alias for legacy logins and rejects collisions', async () => {
     const legacy = { ...user, email: 'JDoe@FederalFirstLending.com' };
     storage.getBucket.mockResolvedValue({ data: { public: false } });
