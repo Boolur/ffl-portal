@@ -98,11 +98,25 @@ describe('Arive sync visibility', () => {
   it('explains that existing data is retained after a sync error', () => {
     expect(render(view({ error: 'Arive permission denied' }))).toContain('Previously synced information is still displayed.');
   });
-  it('shows missing information as an accessible warning with readable field names', () => {
-    const html = render(view({ missingFields: ['estimatedSigningAt'] }));
-    expect(html).toContain('Missing or invalid source information');
-    expect(html).toContain('Scheduled signing');
-    expect(html).toContain('role="status"');
+  it.each([false, true])('keeps missing data diagnostics off the grid and borrower workspace (management access %s)', canManage => {
+    const data = view({ canManage, pilotPreview: true, missingFields: ['estimatedSigningAt'],
+      issues: [{field: 'estimatedSigningAt', code: 'MISSING_DATE', message: 'Private detail for testing'}] });
+    const badge = renderToStaticMarkup(createElement(AriveSyncBadge, { view: data }));
+    const compact = renderToStaticMarkup(createElement(AriveSyncStatus, { view: data, pipelineLoanId: 'fixture', compact: true, onChanged: async () => {} }));
+    for (const html of [badge, compact, render(data)]) {
+      expect(html).toContain('Synced with Arive');
+      expect(html).not.toMatch(/Arive details need review|Review needed|Missing or invalid source information|Review these Arive details|Private detail for testing/i);
+    }
+    expect(compact).toContain('Sync now');
+    expect(compact).not.toContain('open=""');
+  });
+  it('keeps the no-file notice separate from access and ambiguous matches', () => {
+    const badge = (error: string) => renderToStaticMarkup(createElement(AriveSyncBadge, {
+      view: view({ pilotPreview: true, enabled: false, enrollmentStatus: 'REVIEW', lastSuccessAt: null, error }),
+    }));
+    expect(badge('No exact loan number was found on the branch connection.')).toContain('No Arive file');
+    expect(badge('Arive returned HTTP 403.')).toContain('Arive access denied');
+    expect(badge('Multiple matches')).toContain('Arive match needs review');
   });
   it('escapes imported text and lets only managers acknowledge differences', () => {
     const conflicts = [{ field: 'missingItemsCurrentStatus', label: 'Pending items', portalValue: '<script>unsafe()</script>', ariveValue: 'Confirmed', detectedAt: '2026-11-05T00:00:00Z' }];
@@ -147,19 +161,20 @@ describe('Arive sync visibility', () => {
     expect(html).toContain('Inspected');
     expect(html).toContain('2026-11-10');
     expect(html).toContain('2026-11-09');
-    expect(html).toContain('Date not supplied');
+    expect(html).not.toContain('Date not supplied');
     expect(html.indexOf('Homeowners insurance')).toBeGreaterThan(html.indexOf('>Title<'));
     expect(html.indexOf('>Appraisal<')).toBeGreaterThan(html.indexOf('Homeowners insurance'));
     expect(html.indexOf('>Payoffs<')).toBeGreaterThan(html.indexOf('>Appraisal<'));
   });
-  it('shows unavailable tracker readings as warnings without inventing a service state', () => {
+  it('shows unavailable tracker readings neutrally without inventing a service state', () => {
     const html = render(view({ serviceTrackers: [
       { name: 'TITLE', label: 'Title', status: '', statusLabel: 'Status not supplied', date: null, availability: 'missing' },
       { name: 'APPRAISAL', label: 'Appraisal', status: '', statusLabel: 'Multiple current statuses — review in Arive', date: null, availability: 'ambiguous' },
     ] }));
-    expect(html).toContain('Status not supplied');
-    expect(html).toContain('Multiple current statuses');
-    expect(html).toContain('border-amber-200 bg-amber-50');
+    expect(html).not.toContain('Status not supplied');
+    expect(html).not.toContain('Multiple current statuses');
+    expect(html).not.toContain('border-amber-200 bg-amber-50');
+    expect(html.match(/>—</g)).toHaveLength(2);
     expect(html).not.toContain('Not ordered');
     expect(html).not.toContain('Received');
   });
@@ -228,11 +243,9 @@ describe('Arive sync action feedback', () => {
     expect(ariveSyncActionFeedback('sync', { success: true, skipped: false, changed: false, issues: 0 })).toEqual({ tone: 'success', message: 'Arive checked. Pipeline values were already up to date.' });
     expect(ariveSyncActionFeedback('sync', { success: true, skipped: false, changed: true, issues: 0 }).message).toContain('have been applied');
   });
-  it('shows source warnings even when the read made no pipeline changes', () => {
+  it('reports the completed check without asking users to review diagnostic details', () => {
     const feedback = ariveSyncActionFeedback('sync', { success: true, skipped: false, changed: false, issues: 2 });
-    expect(feedback.tone).toBe('warning');
-    expect(feedback.message).toContain('source warnings');
-    expect(feedback.message).not.toContain('already up to date');
+    expect(feedback).toEqual({ tone: 'success', message: 'Arive sync complete.' });
   });
   it('does not describe pausing or acknowledging differences as a data refresh', () => {
     expect(ariveSyncActionFeedback('pause', { success: true }).message).toBe('Automatic Arive updates paused.');

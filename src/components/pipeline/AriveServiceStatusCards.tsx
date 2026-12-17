@@ -4,7 +4,10 @@ import { formatAriveSyncDate } from '@/lib/ariveSyncPresentation';
 
 const serviceIcons = { TITLE: Landmark, HOI: ShieldCheck, APPRAISAL: ClipboardCheck, PAYOFFS: ReceiptText };
 
-function serviceTone(tracker: AriveSyncServiceTracker) {
+function serviceTone(tracker: AriveSyncServiceTracker, unavailable: boolean) {
+  if (unavailable) return {
+    card: 'border-slate-200 bg-white text-slate-600', icon: 'bg-slate-100 text-slate-500', dot: '',
+  };
   if (tracker.availability !== 'current') return {
     card: 'border-amber-200 bg-amber-50 text-amber-950', icon: 'bg-amber-100 text-amber-700', dot: 'bg-amber-500',
   };
@@ -31,7 +34,8 @@ export function AriveServiceStatusCards({ trackers, variant = 'featured', source
   return <div aria-label={sourceLabel === 'Arive' ? 'Last synchronized service progress' : `${sourceLabel} service progress`} className={`grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4 ${className}`}>
     {trackers.map(tracker => {
       const Icon = serviceIcons[tracker.name];
-      const tone = serviceTone(tracker);
+      const unavailable = sourceLabel === 'Arive' && tracker.availability !== 'current';
+      const tone = serviceTone(tracker, unavailable);
       return <article key={tracker.name} className={`flex min-w-0 flex-col rounded-xl border ${compact ? 'p-3' : 'p-4 shadow-sm'} ${tone.card}`}>
         <div className="flex items-start gap-2.5">
           <span className={`inline-flex shrink-0 items-center justify-center rounded-xl ${compact ? 'h-8 w-8' : 'h-10 w-10'} ${tone.icon}`}><Icon size={compact ? 16 : 20} aria-hidden="true" /></span>
@@ -40,8 +44,13 @@ export function AriveServiceStatusCards({ trackers, variant = 'featured', source
             {!compact && sourceLabel && <p className="mt-0.5 text-[10px] font-medium opacity-65">{sourceLabel}</p>}
           </div>
         </div>
-        <p className={`${compact ? 'mt-2.5 text-xs' : 'mt-4 text-base'} flex items-start gap-1.5 font-bold leading-snug`}><span aria-hidden="true" className={`mt-[0.4em] h-1.5 w-1.5 shrink-0 rounded-full ${tone.dot}`} /><span className="min-w-0 break-words">{tracker.statusLabel}</span></p>
-        <p className={`flex items-start gap-1.5 text-[10px] leading-4 opacity-70 ${compact ? 'mt-1.5' : 'mt-2'}`}><CalendarDays size={12} className="mt-0.5 shrink-0" aria-hidden="true" /><span>{tracker.date ? formatAriveSyncDate(tracker.date) : 'Date not supplied'}</span></p>
+        <p className={`${compact ? 'mt-2.5 text-xs' : 'mt-4 text-base'} flex items-start gap-1.5 font-bold leading-snug`}>
+          {!unavailable && <span aria-hidden="true" className={`mt-[0.4em] h-1.5 w-1.5 shrink-0 rounded-full ${tone.dot}`} />}
+          <span className="min-w-0 break-words">{unavailable ? '—' : tracker.statusLabel}</span>
+        </p>
+        {!unavailable && (tracker.date || sourceLabel !== 'Arive') && (
+          <p className={`flex items-start gap-1.5 text-[10px] leading-4 opacity-70 ${compact ? 'mt-1.5' : 'mt-2'}`}><CalendarDays size={12} className="mt-0.5 shrink-0" aria-hidden="true" /><span>{tracker.date ? formatAriveSyncDate(tracker.date) : 'Date not supplied'}</span></p>
+        )}
       </article>;
     })}
   </div>;

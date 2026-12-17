@@ -86,7 +86,7 @@ import { ProcessingBorrowerWorkspace } from './ProcessingBorrowerWorkspace';
 import { AriveSyncBadge } from './AriveSyncStatus';
 import { ARIVE_LOAN_STAGE_OPTIONS } from '@/lib/arivePipelineMapping';
 import {usePilotPaintReceipt} from './usePilotPaintReceipt';
-import { ariveFieldLabel, ariveFieldMissing, arivePipelineWarnings, formatAriveCalendarDate } from '@/lib/ariveSyncPresentation';
+import { ariveFieldMissing, arivePipelineWarnings, formatAriveCalendarDate } from '@/lib/ariveSyncPresentation';
 import { ProcessingPipelineLayoutManager } from './ProcessingPipelineLayoutManager';
 import { ProcessingPipelineReportsModal } from './ProcessingPipelineReportsModal';
 import { ProcessingFundingDialog } from './ProcessingFundingDialog';
@@ -324,7 +324,7 @@ function columnRawValue(row: ProcessingPipelineRow, id: ColumnId): string | numb
   if (id === 'juniorProcessor') return row.juniorProcessor?.name || 'Unassigned';
   if (id === 'seniorProcessor') return processorLabel(row);
   if (id === 'pipelineStatus') {
-    if (row.ariveSync?.enabled) return row.ariveSync.stageLabel || 'Stage missing in Arive';
+    if (row.ariveSync?.enabled) return row.ariveSync.stageLabel || null;
     return PROCESSING_PIPELINE_STATUS_OPTIONS.find(
       (option) => option.value === row.pipelineStatus,
     )?.label || row.pipelineStatus;
@@ -2086,7 +2086,7 @@ export function ProcessingPipelineGrid({
     value: string | null,
     className = '',
   ) =>
-    ariveFieldMissing(row.ariveSync, field) ? <span className="inline-flex rounded-lg border border-red-300 bg-red-50 px-2.5 py-1 text-xs font-semibold text-red-800" title={`${ariveFieldLabel(field)} is missing in Arive`}>Missing in Arive</span> : canEditRow(row) ? (
+    ariveFieldMissing(row.ariveSync, field) ? <span className="text-slate-400">—</span> : canEditRow(row) ? (
       <input
         key={row.ariveSync?.enabled ? `${row.id}:${field}:${value ?? ''}` : undefined}
         type="date"
@@ -2257,8 +2257,10 @@ export function ProcessingPipelineGrid({
       appraisalBack: boolean;
     },
   ) => {
-    if (ariveFieldMissing(row.ariveSync, id) || (id === 'daysInStatus' && row.ariveSync?.enabled && !row.ariveSync.stageDate)) {
-      return <td key={id} className={`border-b border-r border-slate-200 ${cellPadding}`}><span className="inline-flex rounded-lg border border-red-300 bg-red-50 px-2.5 py-1 text-xs font-semibold text-red-800" title={`${id === 'daysInStatus' ? 'Stage date' : ariveFieldLabel(id)} was not supplied by Arive`}>{id === 'daysInStatus' ? 'Stage date missing' : 'Missing in Arive'}</span></td>;
+    if (ariveFieldMissing(row.ariveSync, id) || (row.ariveSync?.enabled && (
+      (id === 'daysInStatus' && !row.ariveSync.stageDate) || (id === 'pipelineStatus' && !row.ariveSync.stageLabel)
+    ))) {
+      return <td key={id} className={`border-b border-r border-slate-200 text-slate-400 ${cellPadding}`}>—</td>;
     }
     const resultBucketLabel = row.rateLockRequestedAt
       ? 'Rate Lock'
@@ -2541,7 +2543,7 @@ export function ProcessingPipelineGrid({
       case 'pipelineStatus':
         return (
           <td key={id} className="border-b border-r border-slate-200 px-1.5 py-1">
-            {row.ariveSync?.enabled ? <span className={`inline-flex max-w-full rounded-full border px-2.5 py-1 text-xs font-bold ${row.ariveSync.stageLabel ? statusTone[row.pipelineStatus] : 'border-red-300 bg-red-50 text-red-800'}`} title="Current stage from Arive">{row.ariveSync.stageLabel || 'Stage missing in Arive'}</span> : canEditRow(row) && row.sheet !== ProcessingPipelineSheet.RESTRUCTURE ? (
+            {row.ariveSync?.enabled ? <span className={`inline-flex max-w-full rounded-full border px-2.5 py-1 text-xs font-bold ${statusTone[row.pipelineStatus]}`} title="Current stage from Arive">{row.ariveSync.stageLabel}</span> : canEditRow(row) && row.sheet !== ProcessingPipelineSheet.RESTRUCTURE ? (
               editableSelect(
                 row,
                 'pipelineStatus',

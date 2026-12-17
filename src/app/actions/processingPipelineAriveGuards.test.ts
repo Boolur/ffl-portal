@@ -248,6 +248,7 @@ describe('isolated leadership projection', () => {
     const imported = {pipelineId:source.id,ariveLoanId:String(source.loan.loanNumber),ariveGuid:'verified-guid',identityHash:pilotIdentityHash(source.loan),
       enrollmentStatus:'VERIFIED', collectedAt:actualDate,sourceStage:'LOAN_FUNDED',projectionVersion:3,
       snapshot:{managed:{sheet:'FUNDING',pipelineStatus:'FUNDED',titleStatus:'RECEIVED',fundedAt:actualDate.toISOString(),finalRevenue:999},
+        issues:[{field:'appraisalOrderedAt',code:'MISSING_DATE',message:'INTERNAL_MILESTONE_DIAGNOSTIC'}],
         source:{stage:'LOAN_FUNDED',stageLabel:'Loan funded',stageDate:'2026-10-15'},
         application:{version:1,loan:{baseLoanAmount:250000,privateAccount:'DO_NOT_EXPOSE_APPLICATION'},financial:{estimatedCashToClose:12000}},
         canonicalLoan:{amount:'250000',loanOfficerId:'wrong-user'},privateMarker:'DO_NOT_EXPOSE_APPLICATION'},notes:[]};
@@ -255,7 +256,7 @@ describe('isolated leadership projection', () => {
     return imported;
   }
   it.each([UserRole.ADMIN_I,UserRole.ADMIN_II,UserRole.ADMIN_III,UserRole.MANAGER,UserRole.PROCESSING_MANAGER])('applies the verified projection before searching and paging for %s', async activeRole => {
-    role(activeRole); projection();
+    role(activeRole); const original = projection();
     mocks.db.pilotAriveControl.findUnique.mockResolvedValue({ revision: BigInt(31) });
     expect(await getProcessingPipeline()).toMatchObject({success:true,pilotMode:true,pilotRevision:'31',total:0,rows:[]});
     expect(mocks.db.pilotAriveControl.findUnique).toHaveBeenCalledBefore(mocks.db.processingPipelineLoan.findMany);
@@ -267,6 +268,9 @@ describe('isolated leadership projection', () => {
     const details = await getProcessingBorrowerDetails('pipeline');
     expect(details).toMatchObject({success:true,details:{canEdit:false,processing:{sheet:'FUNDING',pipelineStatus:'FUNDED'},ariveApplication:{loan:{baseLoanAmount:250000}}}});
     expect(JSON.stringify(match)+JSON.stringify(details)).not.toContain('DO_NOT_EXPOSE_APPLICATION');
+    expect(JSON.stringify(match)+JSON.stringify(details)).not.toContain('INTERNAL_MILESTONE_DIAGNOSTIC');
+    expect(details).toMatchObject({details:{ariveSync:{missingFields:['appraisalOrderedAt'],issues:[]}}});
+    expect(original.snapshot.issues[0].message).toBe('INTERNAL_MILESTONE_DIAGNOSTIC');
     expect(mocks.db.processingPipelineLoan.updateMany).not.toHaveBeenCalled();
   });
   it('rejects production mutations before entering the transaction when a viewer submits a stale edit in Pilot', async () => {

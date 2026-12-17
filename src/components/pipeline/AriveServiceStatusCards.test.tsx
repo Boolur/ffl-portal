@@ -24,12 +24,17 @@ describe('service status cards', () => {
     expect(render({ trackers: [tracker({ status: 'RECEIVED', statusLabel: 'Received' })] })).toContain('border-emerald-200 bg-emerald-50');
     const unknown = render({ trackers: [tracker({ status: 'CUSTOM_REVIEW', statusLabel: 'Custom review', date: null })] });
     expect(unknown).toContain('Custom review');
-    expect(unknown).toContain('Date not supplied');
+    expect(unknown).not.toContain('Date not supplied');
     expect(unknown).not.toContain('bg-emerald-50');
     const missing = render({ trackers: [tracker({ status: '', statusLabel: 'Not supplied by Arive', availability: 'missing', date: null })] });
-    expect(missing).toContain('Not supplied by Arive');
-    expect(missing).toContain('border-amber-200 bg-amber-50');
+    expect(missing).toContain('>—<');
+    expect(missing).not.toContain('Not supplied by Arive');
+    expect(missing).not.toContain('border-amber-200 bg-amber-50');
     expect(missing).not.toContain('Inspected');
+  });
+  it('keeps the Standard portal appraisal guidance unchanged', () => {
+    const html = render({ sourceLabel: 'BISU', trackers: [tracker({ status: 'UNAVAILABLE', statusLabel: 'See appraisal details', availability: 'missing', date: null })] });
+    expect(html).toContain('See appraisal details');
   });
   it('marks unstarted service progress red while waived and not-needed states remain neutral', () => {
     for (const status of ['NOT_ORDERED', 'NOT_REQUESTED', 'NOT_STARTED']) {

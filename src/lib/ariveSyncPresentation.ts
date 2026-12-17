@@ -34,7 +34,7 @@ export function ariveSyncHealth(view: AriveSyncView | null | undefined, now = Da
     if (view.enrollmentStatus === 'EXCLUDED') return {tone:'muted',label:'Practice file excluded'} as const;
     if (view.enrollmentStatus === 'REVIEW') {
       if (isPilotAccessDenied(view.error)) return {tone:'error',label:'Arive access denied'} as const;
-      if (/no exact|no accessible|no matching/i.test(view.error ?? '')) return {tone:'warning',label:'No Arive match'} as const;
+      if (/no exact|no accessible|no matching/i.test(view.error ?? '')) return {tone:'warning',label:'No Arive file'} as const;
       return {tone:'warning',label:'Arive match needs review'} as const;
     }
     if (view.pilotRefreshHold === 'COHORT_FULL') return {tone:'muted',label:'Waiting for a Pilot cohort opening'} as const;
@@ -53,7 +53,8 @@ export function ariveSyncHealth(view: AriveSyncView | null | undefined, now = Da
   }
   if (view.error) return { tone: 'error', label: 'Arive sync needs attention' } as const;
   if (view.conflicts.length) return { tone: 'warning', label: 'Arive values retained' } as const;
-  if (view.missingFields.length || view.issues.length) return { tone: 'warning', label: 'Arive details need review' } as const;
+  // Sync health describes the connection. An incomplete field doesn't
+  // invalidate a successful read or hide an overdue check.
   const succeeded = view.lastSuccessAt ? Date.parse(view.lastSuccessAt) : NaN;
   if (!Number.isFinite(succeeded)) return { tone: 'pending', label: 'Awaiting first Arive sync' } as const;
   const nextCheck = view.pilotPreview && view.nextAttemptAt ? Date.parse(view.nextAttemptAt) : NaN;

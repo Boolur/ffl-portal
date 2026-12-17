@@ -20,8 +20,12 @@ describe('Arive sync health', () => {
   it('shows a connection failure ahead of stale or conflict status', () => {
     expect(ariveSyncHealth(view({ error: 'Permission denied', lastSuccessAt: null, conflicts: [{ field: 'titleStatus', label: 'Title', portalValue: 'Received', ariveValue: 'Ordered', detectedAt: '2026-11-05' }] }), now)?.tone).toBe('error');
   });
-  it('does not claim a successful sync while required data is missing', () => {
-    expect(ariveSyncHealth(view({ missingFields: ['estimatedSigningAt'] }), now)).toMatchObject({ tone: 'warning', label: 'Arive details need review' });
+  it('separates read health from missing fields and retained diagnostics', () => {
+    const incomplete = view({ missingFields: ['estimatedSigningAt'], issues: [{field: 'payoffExpiresAt', code: 'MISSING_DATE', message: 'No date'}] });
+    expect(ariveSyncHealth(incomplete, now)).toEqual(ariveSyncHealth(view(), now));
+    expect(ariveSyncHealth({ ...incomplete, lastSuccessAt: null }, now)?.tone).toBe('pending');
+    expect(ariveSyncHealth({ ...incomplete, lastSuccessAt: '2026-11-05T23:00:00Z' }, now)?.label).toBe('Arive sync delayed');
+    expect(ariveSyncHealth({ ...incomplete, error: 'Connection failed' }, now)?.tone).toBe('error');
   });
   it('distinguishes first sync, delayed sync, and recent success', () => {
     expect(ariveSyncHealth(view({ lastSuccessAt: null }), now)?.tone).toBe('pending');

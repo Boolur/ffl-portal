@@ -491,12 +491,10 @@ export function ProcessingBorrowerWorkspace({
     onSaved?.();
   };
 
-  const stageDisplay = details?.ariveSync?.enabled ? details.ariveSync.stageLabel || 'Stage missing in Arive' : details ? statusLabel(details.processing.pipelineStatus) : '';
-  const missingAriveValue = (field: string, value: ReactNode) => ariveFieldMissing(details?.ariveSync, field)
-    ? <span className="inline-flex rounded-md border border-red-300 bg-red-50 px-2 py-1 text-xs font-semibold text-red-800">Missing in Arive</span> : value;
+  const stageDisplay = details?.ariveSync?.enabled ? details.ariveSync.stageLabel || '—' : details ? statusLabel(details.processing.pipelineStatus) : '';
+  const missingAriveValue = (field: string, value: ReactNode) => ariveFieldMissing(details?.ariveSync, field) ? '—' : value;
   const milestoneDate = (field: string, value: string | null) => missingAriveValue(field, details?.ariveSync?.enabled ? formatAriveCalendarDate(value) : formatDate(value, field === 'fundedAt'));
-  const daysDisplay = details?.ariveSync?.enabled && !details.ariveSync.stageDate
-    ? <span className="text-red-700">Stage date missing</span> : details?.processing.daysInStatus;
+  const daysDisplay = details?.ariveSync?.enabled && !details.ariveSync.stageDate ? '—' : details?.processing.daysInStatus;
 
   const renderSection = (activeTab: DetailSectionKey) => {
     if (!details) return null;

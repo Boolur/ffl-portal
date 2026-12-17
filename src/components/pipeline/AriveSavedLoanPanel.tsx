@@ -76,7 +76,15 @@ export function AriveSavedLoanPanel({ pipelineLoanId, successfulSyncAt, section 
     {snapshot && (notes ? <AriveNotesTimeline notes={ariveTimelineNotes(snapshot.notes)} syncedAt={snapshot.notesSyncedAt}
       renderContext={version ? { pipelineId: pipelineLoanId, version, evidence: snapshot.noteEvidence } : undefined} /> : <>
       <p className="text-xs text-slate-500">{snapshot.sync?.lastSuccessAt ? `Imported ${new Date(snapshot.sync.lastSuccessAt).toLocaleString()}` : 'No successful import yet'}. Use Sync from Arive above to request newer information.</p>
-      <div className="grid items-stretch gap-3 sm:grid-cols-2 xl:grid-cols-3">{snapshot.trackers.map((tracker, index) => <article key={`${tracker.name}-${index}`} className="rounded-xl border border-slate-200 bg-slate-50 p-3"><h4 className="text-xs font-bold text-slate-500">{tracker.label}</h4><p className="mt-1 text-sm font-semibold text-slate-900">{tracker.statusLabel || 'Not supplied by Arive'}</p><p className="mt-2 text-xs text-slate-500">{tracker.date ? formatAriveTrackerDate(tracker.date) : 'Status date not supplied by Arive'}</p></article>)}</div>
+      <div className="grid items-stretch gap-3 sm:grid-cols-2 xl:grid-cols-3">
+        {snapshot.trackers.map((tracker, index) => (
+          <article key={`${tracker.name}-${index}`} className="rounded-xl border border-slate-200 bg-slate-50 p-3">
+            <h4 className="text-xs font-bold text-slate-500">{tracker.label}</h4>
+            <p className="mt-1 text-sm font-semibold text-slate-900">{tracker.statusLabel || '—'}</p>
+            {tracker.date && <p className="mt-2 text-xs text-slate-500">{formatAriveTrackerDate(tracker.date)}</p>}
+          </article>
+        ))}
+      </div>
       {!snapshot.trackers.length && <p className="text-sm text-slate-500">No service trackers were included in the latest import.</p>}
     </>)}
   </section>;

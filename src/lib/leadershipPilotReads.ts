@@ -162,6 +162,9 @@ export function pilotSyncView(loan: AriveLoanIdentity, projection: Projection | 
   };
   return {
     ...ariveSyncView(state, true, false, true)!,
+    // Keep the full issues in the private snapshot. The Pipeline only needs
+    // the derived missing-field mask (for dates/SLAs) and tracker availability.
+    issues: [],
     pilotPreview: true,
     pilotRefreshHold: projection?.pilotRefreshHold ?? undefined,
     enrollmentStatus: status,
