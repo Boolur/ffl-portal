@@ -25,7 +25,7 @@ import { useRouter } from 'next/navigation';
 import { Globe2, PlusCircle, RefreshCw, Loader2, UserPlus, Send, Mail, MessageCircle, X } from 'lucide-react';
 import { getRoleDisplayLabel } from '@/lib/roleLabels';
 import { FormatDate } from '@/components/ui/FormatDate';
-import { canAssignRole, canManageUser, getAdminTier } from '@/lib/adminTiers';
+import { canManageRole, canManageUser, getAdminTier } from '@/lib/adminTiers';
 import {
   buildProcessingAssignmentOptions,
   getProcessingAssignmentLabel,
@@ -160,7 +160,9 @@ export function UserManagement({
   );
   // Filter dropdown can still show every role — it's a search tool, not a
   // mutation surface.
-  const filterRoles = ACTIVE_ROLE_OPTIONS;
+  const filterRoles = ACTIVE_ROLE_OPTIONS.filter(role =>
+    role !== UserRole.MEDIA || assignableSet.has(role) || users.some(user => user.role === role || user.roles.includes(role))
+  );
   const defaultCreatableRole = creatableRoles.includes(UserRole.LOAN_OFFICER)
     ? UserRole.LOAN_OFFICER
     : (creatableRoles[0] ?? UserRole.LOAN_OFFICER);
@@ -737,7 +739,10 @@ export function UserManagement({
                           onChange={() =>
                             setFormState((prev) => ({
                               ...prev,
-                              roles: toggleRoleInList(prev.roles, role),
+                              // A new editor should not inherit the preselected Loan Officer role.
+                              roles: role === UserRole.MEDIA && prev.roles.length === 1 && prev.roles[0] === UserRole.LOAN_OFFICER
+                                ? [UserRole.MEDIA]
+                                : toggleRoleInList(prev.roles, role),
                             }))
                           }
                         />
@@ -761,6 +766,13 @@ export function UserManagement({
                   className="px-3 py-2 border border-slate-200 rounded-lg text-sm bg-white"
                 />
               </div>
+              {formState.roles.includes(UserRole.MEDIA) && (
+                <p className="text-xs text-sky-800">
+                  {formState.roles.length === 1
+                    ? 'Media only. Select another role to grant access to additional workspaces.'
+                    : 'This editor can also switch to ' + formState.roles.filter(role => role !== UserRole.MEDIA).map(getRoleDisplayLabel).join(', ') + '.'}
+                </p>
+              )}
               <button
                 onClick={handleCreate}
                 disabled={isCreating}
@@ -980,7 +992,7 @@ export function UserManagement({
                               {rowRoleOptions.map((role) => {
                                 const checked = roleList.includes(role);
                                 const roleDisabled =
-                                  !manageable || !canAssignRole(actorRoles, role);
+                                  !manageable || !canManageRole(actorRoles, role);
                                 return (
                                   <label
                                     key={`${user.id}-${role}`}
@@ -1258,7 +1270,7 @@ export function UserManagement({
                         {rowRoleOptions.map((role) => {
                           const checked = roleList.includes(role);
                           const roleDisabled =
-                            !manageable || !canAssignRole(actorRoles, role);
+                            !manageable || !canManageRole(actorRoles, role);
                           return (
                             <label
                               key={`${user.id}-mobile-${role}`}
@@ -1442,7 +1454,7 @@ export function UserManagement({
             <p className="text-sm text-slate-500">No pending invites.</p>
           )}
           {invites.map((invite) => {
-            const inviteManageable = canAssignRole(actorRoles, invite.role);
+            const inviteManageable = canManageRole(actorRoles, invite.role);
             const inviteDisabledTitle = inviteManageable
               ? undefined
               : "You can't manage invites for roles above your admin tier.";
@@ -1464,7 +1476,7 @@ export function UserManagement({
                   </span>
                   <button
                     onClick={() => handleResendInvite(invite.id)}
-                    disabled={!inviteManageable}
+                    disabled={!inviteManageable || (invite.role === UserRole.MEDIA && !assignableSet.has(invite.role))}
                     title={inviteDisabledTitle}
                     className="app-btn-secondary h-8 px-2.5 text-xs disabled:opacity-50 disabled:cursor-not-allowed"
                   >

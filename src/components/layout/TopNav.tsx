@@ -27,6 +27,7 @@ const retiredWorkflowRoles = new Set<UserRole>([
   UserRole.VA_HOI,
 ]);
 const getRoleChipClass = (role: UserRole) => {
+  if (role === UserRole.MEDIA) return 'border-sky-200 bg-sky-50 text-sky-700';
   if (role === UserRole.LOAN_OFFICER) {
     return 'border-amber-200 bg-amber-50 text-amber-700';
   }
@@ -52,6 +53,7 @@ const getRoleChipClass = (role: UserRole) => {
 };
 
 const getRoleAvatarClass = (role: UserRole) => {
+  if (role === UserRole.MEDIA) return 'from-sky-100 to-sky-200 text-sky-800 border-sky-200';
   if (role === UserRole.LOAN_OFFICER) return 'from-amber-100 to-amber-200 text-amber-800 border-amber-200';
   if (role === UserRole.LOA) return 'from-amber-100 to-amber-200 text-amber-800 border-amber-200';
   if (role === UserRole.DISCLOSURE_SPECIALIST) return 'from-blue-100 to-blue-200 text-blue-800 border-blue-200';
@@ -156,16 +158,14 @@ export function TopNav({
   }, []);
 
   useEffect(() => {
+    if (user.role === UserRole.MEDIA) return;
     void loadNotifications(true);
-  }, [loadNotifications]);
-
-  useEffect(() => {
     const interval = window.setInterval(() => {
       if (document.visibilityState !== 'visible') return;
       void loadNotifications(false);
     }, 60000);
     return () => window.clearInterval(interval);
-  }, [loadNotifications]);
+  }, [loadNotifications, user.role]);
 
   const handleSignOut = async () => {
     if (isSigningOut) return;
@@ -243,8 +243,8 @@ export function TopNav({
       </div>
 
       <div className="flex items-center space-x-4">
-        <PilotModeToggle activeRole={user.role} availableRoles={availableRoles} />
-        <div ref={notificationRef} className="relative">
+        {user.role !== UserRole.MEDIA && <PilotModeToggle activeRole={user.role} availableRoles={availableRoles} />}
+        {user.role !== UserRole.MEDIA && <div ref={notificationRef} className="relative">
           <button
             type="button"
             onClick={() => void handleOpenNotifications()}
@@ -312,7 +312,7 @@ export function TopNav({
               </div>
             </div>
           )}
-        </div>
+        </div>}
 
         <div ref={menuRef} className="relative flex items-center space-x-3 pl-4 border-l border-border">
           <button

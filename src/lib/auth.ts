@@ -26,17 +26,18 @@ function normalizeRoles(values?: string[] | null, fallbackRole?: UserRole | null
   const deduped = Array.from(new Set(normalized));
   if (deduped.length > 0) return deduped;
   if (fallbackRole) return [fallbackRole];
-  return [UserRole.LOAN_OFFICER];
+  // A revoked or unrecognized role must never become a loan officer.
+  return [];
 }
 
 function resolveActiveRole(
   roles: UserRole[],
   preferredRole?: UserRole | null,
   fallbackRole?: UserRole | null
-): UserRole {
+): UserRole | undefined {
   if (preferredRole && roles.includes(preferredRole)) return preferredRole;
   if (fallbackRole && roles.includes(fallbackRole)) return fallbackRole;
-  return roles[0] || UserRole.LOAN_OFFICER;
+  return roles[0];
 }
 
 export const authOptions: NextAuthOptions = {
@@ -225,8 +226,6 @@ export const authOptions: NextAuthOptions = {
     async session({ session, token }) {
       if (!session.user) return session;
 
-      session.user.id = token.id as string;
-
       const roles = normalizeRoles(
         (token.roles as string[] | undefined) || undefined,
         normalizeRole((token.role as string | undefined) || undefined)
@@ -236,6 +235,7 @@ export const authOptions: NextAuthOptions = {
         normalizeRole((token.activeRole as string | undefined) || undefined),
         normalizeRole((token.role as string | undefined) || undefined)
       );
+      session.user.id = activeRole ? token.id : undefined;
       session.user.roles = roles;
       session.user.activeRole = activeRole;
       session.user.role = activeRole;

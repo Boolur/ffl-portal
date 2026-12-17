@@ -14,8 +14,10 @@ import { UserRole } from '@prisma/client';
 import type { DashboardSummary, DashboardRequestPage } from '@/lib/dashboardSummary';
 import { loadDashboardSnapshot } from '@/app/actions/dashboardActions';
 import { usePortalRefresh } from '@/lib/usePortalRefresh';
+import { PortalMedia } from '@/components/media/PortalMedia';
 
 type DashboardWrapperProps = {
+  mediaEnabled?: boolean;
   summary: DashboardSummary;
   recentRequests: DashboardRequestPage;
   loanOfficerOptions?: Array<{
@@ -39,6 +41,7 @@ type DashboardWrapperProps = {
 };
 
 function DashboardContent({
+  mediaEnabled,
   summary: initialSummary,
   recentRequests: initialRecentRequests,
   user,
@@ -139,6 +142,7 @@ function DashboardContent({
 
       {(activeRole === UserRole.LOAN_OFFICER || activeRole === UserRole.LOA) && (
         <LoanOfficerDashboard
+          hideRecentRequests={mediaEnabled}
           key={JSON.stringify([user.id, activeRole, Boolean(user.officerSubmissionPilot)])}
           pilotOfficer={user.officerSubmissionPilot && user.id && activeRole === UserRole.LOAN_OFFICER ? { id: user.id, name: user.name } : undefined}
           recentRequests={recentRequests}
@@ -185,6 +189,7 @@ function DashboardContent({
       )}
 
       {activeRole === UserRole.QC && <QcOverview summary={summary.processing} />}
+      {mediaEnabled && <div className="mt-8"><PortalMedia /></div>}
     </>
   );
 }

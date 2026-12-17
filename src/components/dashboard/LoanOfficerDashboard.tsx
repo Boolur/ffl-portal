@@ -5,6 +5,7 @@ import type { DashboardSummary, DashboardRequestPage } from '@/lib/dashboardSumm
 import { RecentDashboardRequests } from './RecentDashboardRequests';
 
 type LoanOfficerDashboardProps = {
+  hideRecentRequests?: boolean;
   pilotOfficer?: { id: string; name: string };
   recentRequests: DashboardRequestPage;
   requestSummary: DashboardSummary['requests'];
@@ -23,6 +24,7 @@ type LoanOfficerDashboardProps = {
 };
 
 export function LoanOfficerDashboard({
+  hideRecentRequests = false,
   pilotOfficer,
   recentRequests,
   requestSummary,
@@ -196,11 +198,11 @@ export function LoanOfficerDashboard({
         </div>
       </div>
 
-      <RecentDashboardRequests
+      {!hideRecentRequests && <RecentDashboardRequests
         key={scopeKey}
         initialPage={recentRequests}
         total={requestSummary.total}
-      />
+      />}
 
       <NewTaskModal
         leadershipTest={Boolean(pilotOfficer && initialTaskType === 'QC')}

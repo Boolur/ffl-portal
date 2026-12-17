@@ -8,6 +8,8 @@ import { UserRole } from '@prisma/client';
 import { startPerfTimer } from '@/lib/perf';
 import { getDashboardSummary, getRecentDashboardRequests } from '@/lib/dashboardQueries';
 import { canReadPilotPipeline } from '@/lib/ariveSyncState';
+import { PortalMedia } from '@/components/media/PortalMedia';
+import { mediaAccess, mediaAccessFields } from '@/lib/mediaPilot';
 
 export default async function Home() {
   const endPerf = startPerfTimer('page.dashboard.render.total');
@@ -21,13 +23,21 @@ export default async function Home() {
     ? await prisma.user.findUnique({
         where: { id: sessionUserId },
         select: {
-          id: true, role: true, roles: true, active: true, loanOfficerPilotEnabled: true,
+          ...mediaAccessFields,
           loQcTwoRowPilot: true,
           loDisclosureSubmissionEnabled: true,
           loQcSubmissionEnabled: true,
         },
       })
     : null;
+  const access = mediaAccess(userFlags, sessionRole);
+  if (sessionRole === UserRole.MEDIA) {
+    endPerf({ role: sessionRole });
+    return access === 'editor'
+      ? <PortalMedia key={sessionUserId} editor />
+      : <p role="status">The Media workspace is currently unavailable.</p>;
+  }
+  const mediaEnabled = access === 'pilot';
   const user = {
     name: session?.user?.name || 'User',
     email: session?.user?.email || '',
@@ -44,7 +54,7 @@ export default async function Home() {
   const actor = { id: user.id, role: user.role, name: user.name };
   const [summary, recentRequests, lenderOptions, loanOfficerOptions] = await Promise.all([
     getDashboardSummary(actor),
-    getRecentDashboardRequests(actor),
+    mediaEnabled ? { items: [], nextCursor: null } : getRecentDashboardRequests(actor),
     user.role === UserRole.LOA || user.role === UserRole.LOAN_OFFICER
       ? prisma.lender.findMany({
           where: { active: true },
@@ -75,6 +85,7 @@ export default async function Home() {
 
   const pageOutput = (
     <DashboardWrapper
+      mediaEnabled={mediaEnabled}
       summary={summary}
       recentRequests={recentRequests}
       user={user}

@@ -1,6 +1,7 @@
 import { projectSharedTestTasks } from '@/lib/leadershipTestSubmission';
 import React from 'react';
 import Link from 'next/link';
+import { redirect } from 'next/navigation';
 import { DashboardShell } from '@/components/layout/DashboardShell';
 import { prisma } from '@/lib/prisma';
 import { TaskList } from '@/components/tasks/TaskList';
@@ -1021,6 +1022,7 @@ export default async function TasksPage({ searchParams }: TasksPageProps) {
   const endPerf = startPerfTimer('page.tasks.render.total');
   const session = await getServerSession(authOptions);
   const sessionRole = normalizeRole(session?.user?.activeRole || session?.user?.role);
+  if (!session?.user?.id || sessionRole === UserRole.MEDIA) redirect('/');
   const sessionUser = {
     name: session?.user?.name || MOCK_USER.name,
     role: sessionRole,

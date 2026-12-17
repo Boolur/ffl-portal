@@ -1,0 +1,265 @@
+'use client';
+
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import {
+  ArrowRight, ArrowUpRight, CalendarCheck, CalendarDays, CalendarPlus, Check, ChevronRight,
+  Clock3, Eye, FolderOpen, Mail, MapPin, Pencil, Plus, Settings2, Star, Trash2, UsersRound, X,
+} from 'lucide-react';
+import type { MediaCommand, MediaItem, MediaKind, Reply } from '@/lib/media';
+import { safeMediaImage, safeMediaLink } from '@/lib/media';
+import { Calendar, Cover, EventCard, Highlights, icons, names, replies, type OpenItem } from './Highlights';
+import { dayKey, display, eventFile, shortDate, time } from './dates';
+import { MediaEditor } from './MediaEditor';
+import './media.css';
+
+type Props = {
+  editor?: boolean;
+  items: MediaItem[];
+  commit: (command: MediaCommand) => Promise<void>;
+  reviewDate?: string;
+};
+type Panel =
+  | { view: 'detail' | 'delete' | 'responses'; item: MediaItem }
+  | { view: 'edit'; item?: MediaItem; kind: MediaKind }
+  | { view: 'create' }
+  | { view: 'list'; title: string; entries: MediaItem[] };
+const kinds = Object.keys(names) as MediaKind[];
+const explanations: Record<MediaKind,string> = {
+  event: 'Calendar invite and RSVPs', announcement: 'Staff news and highlights',
+  resource: 'Album, video or shared folder', contact: 'Team member and email',
+};
+
+function Dialog({ children, title, close, busy }: {
+  children: ReactNode; title: string; close: () => void; busy: boolean;
+}) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const dialog = ref.current!;
+    dialog.showModal();
+    const scroller = document.getElementById('app-main-scroll') ?? document.body;
+    const previous = scroller.style.overflow;
+    scroller.style.overflow = 'hidden';
+    return () => { scroller.style.overflow = previous; dialog.close(); };
+  }, []);
+  return <dialog ref={ref} className="bm-dialog" aria-label={title} aria-modal="true"
+    onCancel={e => { e.preventDefault(); if (!busy) close(); }}
+    onClick={e => { if (!busy && e.target === ref.current) close(); }}>
+    <div className="bm-modal-head bm-between"><h3>{title}</h3>
+      <button type="button" className="bm-round" disabled={busy} onClick={close} aria-label="Close"><X /></button>
+    </div>
+    <div className="bm-scroll">{children}</div>
+  </dialog>;
+}
+
+function ItemList({ entries, open }: {entries: MediaItem[]; open: OpenItem}) {
+  return <div className="bm-list">
+    {entries.map(item => {
+      const Icon = icons[item.kind];
+      return <button key={item.id} className="bm-row" onClick={() => open(item)}>
+        <span className="bm-symbol"><Icon size={18} /></span>
+        <span className="bm-grow"><b>{item.title}</b><small>{item.kind === 'event' ?
+          shortDate(item.start) + ' · ' + time(item.start) + ' PT' + (item.reply ? ' · ' + replies[item.reply] : '') :
+          item.category || names[item.kind]}</small></span>
+        <ChevronRight size={17} />
+      </button>;
+    })}
+  </div>;
+}
+
+function Details({ item, respond, busy, review }: {
+  item: MediaItem; respond: (reply: Reply | null) => void; busy: boolean; review: boolean;
+}) {
+  const event = item.kind === 'event';
+  const isSampleLink = review && item.url.startsWith('https://example.org/');
+  return <>
+    {item.kind !== 'contact' && <div className="bm-detail-cover"><Cover item={item} /></div>}
+    <div className="bm-padding bm-stack">
+      <div>
+        {item.category && <div className="bm-overline">{item.category}</div>}
+        <h2>{item.title}</h2>
+      </div>
+      {event && <div className="bm-details">
+        <div className="bm-line"><CalendarDays />{display(item.start, { dateStyle: 'full' })}</div>
+        <div className="bm-line"><Clock3 />{time(item.start)} – {dayKey(item.end) !== dayKey(item.start) && shortDate(item.end) + ', '}{time(item.end)} PT</div>
+        <div className="bm-line"><MapPin />{item.location || 'Location to follow'}</div>
+      </div>}
+      {item.description && <p className="bm-description">{item.description}</p>}
+      {safeMediaLink(item.url) && (isSampleLink ?
+        <p className="bm-note">This sample album has no live link. Media can attach a shared folder or gallery here.</p> :
+        <a className="bm-link" target="_blank" rel="noreferrer" href={item.url}>{event ? 'Open Event Link' : 'Open Link'} <ArrowUpRight size={16} /></a>)}
+      {item.email && (review ? <span className="bm-line"><Mail />{item.email}</span> :
+        <a className="bm-link" href={'mailto:' + item.email}><Mail size={16}/>{item.email}</a>)}
+      {event && <>
+        <div className="bm-rsvp">
+          <div className="bm-between"><h3>Will You Attend?</h3><span className="bm-line"><UsersRound size={16} />{item.going} going</span></div>
+          <div className="bm-choices">
+            {(Object.keys(replies) as Reply[]).map(r =>
+              <button key={r} className="bm-btn" disabled={busy} aria-pressed={item.reply === r}
+                onClick={() => respond(r)}>{item.reply === r && <Check size={16} />}{replies[r]}</button>)}
+          </div>
+          <div className="bm-between" aria-live="polite">
+            <small>{busy ? 'Saving…' : item.reply ? 'Your RSVP is saved' + (review ? ' in this demo.' : '.') : 'Choose a response to RSVP.'}</small>
+            {item.reply && <button className="bm-link" disabled={busy} onClick={() => respond(null)}>Clear RSVP</button>}
+          </div>
+        </div>
+        <a className="bm-btn bm-primary" href={'data:text/calendar;charset=utf-8,' + encodeURIComponent(eventFile(item))}
+          download={'BISU-' + dayKey(item.start) + '.ics'}><CalendarPlus size={17}/> Add To Calendar</a>
+      </>}
+    </div>
+  </>;
+}
+
+function Management({ items, show }: { items: MediaItem[]; show: (panel: Panel) => void }) {
+  const [filter, setFilter] = useState<MediaKind | 'all'>('all');
+  const entries = items.filter(item => filter === 'all' || item.kind === filter);
+  return <div className="bm-box">
+    <div className="bm-admin-tools bm-between">
+      <div className="bm-filters">{(['all', ...kinds] as const).map(k => <button key={k}
+        aria-pressed={k === filter} onClick={() => setFilter(k)}>{k === 'all' ? 'All Content' : names[k] + 's'}</button>)}</div>
+      <button className="bm-btn bm-primary" onClick={() => show(filter === 'all' ? {view:'create'} : {view:'edit',kind:filter})}>
+        <Plus size={17} />{filter === 'all' ? 'Create' : 'New ' + names[filter]}</button>
+    </div>
+    {entries.map(item => <div key={item.id} className="bm-row bm-admin-row">
+      <div className="bm-thumb"><Cover item={item}/></div>
+      <div className="bm-grow">
+        <div className="bm-badges"><span>{names[item.kind]}</span>
+          <span className={item.published ? 'bm-published' : 'bm-draft'}>{item.published ? 'Published' : 'Draft'}</span>
+          {item.featured && <Star size={14} fill="currentColor" aria-label="Featured"/>}
+        </div>
+        <b>{item.title}</b>
+        {item.start && <small>{display(item.start, {dateStyle:'medium'})} · {time(item.start)} PT</small>}
+      </div>
+      <div className="bm-pair">
+        {item.kind === 'event' && <button className="bm-btn" onClick={() => show({view:'responses',item})}>
+          <UsersRound size={16}/>{item.responses?.length || 0} RSVPs</button>}
+        <button className="bm-round" aria-label={'Edit ' + item.title} title="Edit" onClick={() => show({view:'edit',item,kind:item.kind})}><Pencil /></button>
+        <button className="bm-round" aria-label={'Delete ' + item.title} title="Delete" onClick={() => show({view:'delete',item})}><Trash2 /></button>
+      </div>
+    </div>)}
+    {!entries.length && <div className="bm-empty">No content yet. Create your first post above.</div>}
+  </div>;
+}
+
+export function MediaHub({ items, editor = false, commit, reviewDate }: Props) {
+  const [manage, setManage] = useState(editor);
+  const [panel, setPanel] = useState<Panel>();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [now, setNow] = useState(() => reviewDate || new Date().toISOString());
+  useEffect(() => {
+    if (reviewDate) return;
+    const timer = window.setInterval(() => setNow(new Date().toISOString()), 30000);
+    return () => window.clearInterval(timer);
+  }, [reviewDate]);
+  const active = items.filter(i => i.published && (i.kind !== 'event' || Date.parse(i.end) > Date.parse(now)));
+  const events = active.filter(i => i.kind === 'event').sort((a,b) => Date.parse(a.start) - Date.parse(b.start));
+  const news = active.filter(i => i.kind === 'announcement');
+  const featured = active.filter(i => i.featured && (i.kind === 'announcement' || i.kind === 'event'));
+  const slides = featured.length ? featured : news.length ? news : events;
+  const links = active.filter(i => i.kind === 'resource');
+  const contacts = active.filter(i => i.kind === 'contact');
+  const mine = events.filter(i => i.reply === 'going' || i.reply === 'maybe');
+  function show(next?: Panel) { setError(''); setPanel(next); }
+  const open = (item: MediaItem) => show({view:'detail',item});
+  const list = (title: string, entries: MediaItem[]) => show({view:'list',title,entries});
+  const close = () => show();
+  async function save(command: MediaCommand) {
+    setBusy(true);
+    setError('');
+    try {
+      await commit(command);
+      if (command.action !== 'rsvp') close();
+    } catch (e) {
+      if (command.action === 'save') throw e;
+      setError(e instanceof Error ? e.message : 'Please try again.');
+    } finally { setBusy(false); }
+  }
+  const selected = panel && 'item' in panel ? items.find(i => i.id === panel.item?.id) : undefined;
+  return <section className="bisu-media" aria-label="BISU Media And Events">
+    <div className="bm-head bm-between">
+      <h2>{manage ? 'Media & Events' : 'Announcements'}</h2>
+      {editor ? <button className="bm-btn" onClick={() => setManage(!manage)}>
+        {manage ? <><Eye size={16}/> Staff Preview</> : <><Settings2 size={16}/> Manage Content</>}
+      </button> : <button className="bm-btn" onClick={() => list('My Events',mine)}>
+        <CalendarCheck size={16}/> My Events{mine.length ? ' (' + mine.length + ')' : ''}</button>}
+    </div>
+    {editor && !reviewDate && <p className="bm-note bm-pilot-note">
+      <b>Dashboard Pilot</b> · Published updates are visible only to Media and the invited pilot account. Drafts stay with Media.
+    </p>}
+    {manage && editor ? <Management items={items} show={show}/> :
+      <div className="bm-grid">
+        <Highlights items={slides.slice(0,6)} open={open} suspended={!!panel}/>
+        <Calendar events={events} today={dayKey(now)} choose={(date, matching) =>
+          matching.length === 1 ? open(matching[0]) : list(shortDate(date), matching)}/>
+        <div className="bm-column">
+          <section>
+            <div className="bm-between bm-subhead"><h3>Upcoming Events</h3>
+              {!!events.length && <button className="bm-link" onClick={() => list('Upcoming Events',events)}>See All <ArrowRight size={15}/></button>}
+            </div>
+            {events.length ? <div className="bm-cards">{events.slice(0,3).map(i => <EventCard key={i.id} item={i} open={open}/>)}</div> :
+              <div className="bm-box bm-empty">No upcoming events.</div>}
+          </section>
+          {!!news.length && <section>
+            <div className="bm-between bm-subhead"><h3>Company Updates</h3>
+              {news.length > 3 && <button className="bm-link" onClick={() => list('Company Updates',news)}>See All <ArrowRight size={15}/></button>}
+            </div>
+            <div className="bm-box"><ItemList entries={news.slice(0,3)} open={open}/></div>
+          </section>}
+        </div>
+        <div className="bm-column">
+          {!!links.length && <section>
+            <div className="bm-between bm-subhead"><h3>Media & Content</h3>
+              {links.length > 3 && <button className="bm-link" onClick={() => list('Media & Content',links)}>See All <ArrowRight size={15}/></button>}
+            </div>
+            <div className="bm-box">{links.slice(0,3).map(i => <button className="bm-row bm-resource" key={i.id} onClick={() => open(i)}>
+              <div className="bm-thumb"><Cover item={i}/></div>
+              <span className="bm-grow"><b>{i.title}</b><small><FolderOpen size={14}/>{i.category || 'Shared Folder'}</small></span>
+              <ChevronRight size={17} />
+            </button>)}</div>
+          </section>}
+          {!!contacts.length && <section>
+            <div className="bm-between bm-subhead"><h3>Media Team</h3>
+              {contacts.length > 3 && <button className="bm-link" onClick={() => list('Media Team',contacts)}>See All <ArrowRight size={15}/></button>}
+            </div>
+            <div className="bm-box">{contacts.slice(0,3).map(i => <button className="bm-row" key={i.id} onClick={() => open(i)}>
+              <span className="bm-avatar">{safeMediaImage(i.image) ?
+                // eslint-disable-next-line @next/next/no-img-element
+                <img referrerPolicy="no-referrer" src={i.image} alt="" /> : i.title.split(/\s+/).slice(0,2).map(w => w[0]).join('')}</span>
+              <span className="bm-grow"><b>{i.title}</b><small>{i.category || 'Media Team'}</small></span>
+              <span className="bm-symbol"><Mail size={17}/></span>
+            </button>)}</div>
+          </section>}
+        </div>
+      </div>}
+    {panel && <Dialog key={panel.view} close={close} busy={busy} title={
+      panel.view === 'edit' ? (panel.item ? 'Edit ' : 'New ') + names[panel.kind] :
+      panel.view === 'detail' ? names[panel.item.kind] + ' Details' :
+      panel.view === 'list' ? panel.title : panel.view === 'create' ? 'Create Content' :
+      panel.view === 'responses' ? 'Event Responses' : 'Delete Post?'}>
+      {panel.view === 'list' && (panel.entries.length ? <ItemList entries={panel.entries} open={open}/> :
+        <p className="bm-empty">Events you mark Going or Maybe will appear here.</p>)}
+      {panel.view === 'detail' && selected && <Details item={selected} respond={reply => save({action:'rsvp',id:selected.id,reply})} busy={busy} review={!!reviewDate}/>}
+      {editor && panel.view === 'create' && kinds.map(kind => {
+        const Icon = icons[kind];
+        return <button className="bm-row" key={kind} onClick={() => show({view:'edit',kind})}>
+          <span className="bm-symbol"><Icon size={18}/></span>
+          <span className="bm-grow"><b>{names[kind]}</b><small>{explanations[kind]}</small></span>
+          <ChevronRight size={17} />
+        </button>;
+      })}
+      {editor && panel.view === 'edit' && <MediaEditor item={panel.item} kind={panel.kind} onCancel={close}
+        onSave={input => save({action:'save',id:panel.item?.id,updatedAt:panel.item?.updatedAt,input})}/>}
+      {editor && panel.view === 'responses' && <div className="bm-padding bm-stack">
+        <h3>{panel.item.title}</h3>
+        {panel.item.responses?.length ? panel.item.responses.map((r,i) =>
+          <div className="bm-between" key={i}><span>{r.name}</span><b>{replies[r.reply]}</b></div>) : <p>No responses yet.</p>}
+      </div>}
+      {editor && panel.view === 'delete' && <div className="bm-padding bm-stack">
+        <p>Delete “{panel.item.title}”{panel.item.kind === 'event' && ' and its RSVPs'}? This cannot be undone.</p>
+        <div className="bm-pair"><button className="bm-btn" disabled={busy} onClick={close}>Cancel</button>
+          <button className="bm-btn bm-danger" disabled={busy} onClick={() => save({action:'delete', id:panel.item.id, updatedAt:panel.item.updatedAt})}>Delete</button></div>
+      </div>}
+      {error && <p role="alert" className="bm-error">{error}</p>}
+    </Dialog>}
+  </section>;
+}

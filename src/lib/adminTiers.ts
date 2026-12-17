@@ -1,4 +1,5 @@
 import { UserRole } from '@prisma/client';
+import { mediaWorkspaceAvailable } from './mediaFeature';
 
 // All three admin tiers as values (excludes the legacy ADMIN value, which the
 // app should no longer write). Exported as a plain array so it can be used in
@@ -68,7 +69,7 @@ export function hasAnyAdminRole(roles?: UserRole[] | null): boolean {
 // of the currently active role.
 export const canAccessOverview = () => true;
 export const canAccessTasks = (roles: UserRole[] = []) =>
-  roles.length > 0;
+  roles.some(role => role !== UserRole.MEDIA);
 export const canAccessLeadDistribution = (roles: UserRole[] = []) =>
   (highestAdminTier(roles) ?? 0) >= 2;
 export const canAccessPayroll = (roles: UserRole[] = []) =>
@@ -123,6 +124,15 @@ export function canManageUser(
 // self-promotion because the same check fires on every role in the new
 // roles[] array the caller is trying to persist.
 export function canAssignRole(
+  actorRoles: UserRole[] | undefined | null,
+  desiredRole: UserRole,
+): boolean {
+  if (desiredRole === UserRole.MEDIA && !mediaWorkspaceAvailable()) return false;
+  return canManageRole(actorRoles, desiredRole);
+}
+
+// Existing permissions and invitations can still be revoked during a rollout pause.
+export function canManageRole(
   actorRoles: UserRole[] | undefined | null,
   desiredRole: UserRole,
 ): boolean {

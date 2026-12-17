@@ -62,6 +62,16 @@ describe('persistent portal shell', () => {
     expect(render()).not.toContain('Page contents');
   });
 
+  it('keeps the Media home page free of other workspaces and support', () => {
+    state.role = 'MEDIA';
+    state.roles = ['MEDIA', 'MANAGER'];
+    expect(render()).toContain('Page contents');
+    expect(render()).toContain('data-test="top-nav"');
+    expect(render()).not.toContain('data-test="support-widget"');
+    state.pathname = '/pipeline';
+    expect(render()).not.toContain('Page contents');
+  });
+
   it('keeps route loading inside the workspace without covering navigation', () => {
     const html = render(<AppRouteLoading label="Loading tasks..." />);
     expect(html).toContain('role="status"');

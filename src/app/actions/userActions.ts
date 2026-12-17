@@ -20,11 +20,13 @@ import {
   assignableRolesFor,
   canAccessUserManagement,
   canAssignRole,
+  canManageRole,
   canManageUser,
   highestAdminTier,
 } from '@/lib/adminTiers';
 import { ensureWebsiteLoanOfficerProfileDraft } from '@/lib/websiteLoanOfficerProfiles';
 import { isOnboardingEnabled } from '@/lib/onboardingFeature';
+import { mediaWorkspaceAvailable } from '@/lib/mediaFeature';
 
 // The legacy `UserRole.ADMIN` value should never be assigned to new users;
 // admins must pick one of the explicit tiers instead.
@@ -637,7 +639,7 @@ export async function deleteInvite(inviteId: string) {
   if (!invite) {
     return { success: false, error: 'Invite not found.' };
   }
-  if (!canAssignRole(actor.roles, invite.role)) {
+  if (!canManageRole(actor.roles, invite.role)) {
     return { success: false, error: 'You cannot manage invites for this role.' };
   }
 
@@ -733,6 +735,9 @@ export async function acceptInvite({
     }
     if (invite.role === UserRole.ONBOARDING && !isOnboardingEnabled()) {
       return { success: false, error: 'Employee onboarding is temporarily unavailable.' };
+    }
+    if (invite.role === UserRole.MEDIA && !mediaWorkspaceAvailable()) {
+      return { success: false, error: 'Media invitations are temporarily unavailable.' };
     }
     if (
       invite.onboardingCase &&
@@ -969,6 +974,7 @@ export async function updateUserRoles(userId: string, roles: UserRole[]) {
     };
   }
   for (const r of normalizedRoles) {
+    if (r === UserRole.MEDIA && targetRoles.includes(r)) continue;
     if (!canAssignRole(actor.roles, r)) {
       return {
         success: false,

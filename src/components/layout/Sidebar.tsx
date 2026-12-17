@@ -84,7 +84,7 @@ export function Sidebar({ collapsed, mobileOpen, onCloseMobile }: SidebarProps) 
   });
 
   React.useEffect(() => {
-    if (!session?.user?.id) {
+    if (!session?.user?.id || activeRole === UserRole.MEDIA) {
       invalidateSupportSummary();
       setHasSupportDeskDesignation(false);
       setSupportInboxUnreadCount(0);
@@ -116,7 +116,7 @@ export function Sidebar({ collapsed, mobileOpen, onCloseMobile }: SidebarProps) 
       cancelled = true;
       window.clearInterval(intervalId);
     };
-  }, [session?.user?.id, supportSummaryKey]);
+  }, [activeRole, session?.user?.id, supportSummaryKey]);
 
   const supportInboxBadgeCount = supportInboxUnreadCount > 99 ? '99+' : String(supportInboxUnreadCount);
 
@@ -144,12 +144,12 @@ export function Sidebar({ collapsed, mobileOpen, onCloseMobile }: SidebarProps) 
   const activeRoleArr: UserRole[] = activeRole ? [activeRole] : [];
   const navItems = [
     {
-      name:
-        activeRole === UserRole.PROCESSOR_SR ||
-        activeRole === UserRole.PROCESSING_MANAGER
+      name: activeRole === UserRole.MEDIA
+        ? 'Media & Events'
+        : activeRole === UserRole.PROCESSOR_SR || activeRole === UserRole.PROCESSING_MANAGER
           ? 'Dashboard'
           : 'Overview',
-      icon: LayoutGrid,
+      icon: activeRole === UserRole.MEDIA ? Megaphone : LayoutGrid,
       href: '/',
       roles: ['all'] as const,
     },
@@ -306,6 +306,7 @@ export function Sidebar({ collapsed, mobileOpen, onCloseMobile }: SidebarProps) 
 
   type NavItem = (typeof navItems)[number];
   const isVisible = (item: NavItem) => {
+    if (activeRole === UserRole.MEDIA) return item.href === '/';
     if ((item.roles as readonly string[]).includes('all')) return true;
     if (activeRole && (item.roles as UserRole[]).includes(activeRole)) return true;
     const v = (item as { visible?: () => boolean }).visible;

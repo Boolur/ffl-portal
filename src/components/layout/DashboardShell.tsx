@@ -116,6 +116,12 @@ function DashboardContent({ children, user }: DashboardShellProps) {
       invalidateSupportSummary();
       const updatedSession = await update({ activeRole: nextRole });
       const confirmedRole = updatedSession?.user?.activeRole || updatedSession?.user?.role;
+      if (confirmedRole && confirmedRole !== activeRole &&
+        (confirmedRole === UserRole.MEDIA || activeRole === UserRole.MEDIA)) {
+        // Clear cached pages and avoid refreshing a now-inaccessible workspace.
+        window.location.replace('/');
+        return;
+      }
       if (confirmedRole) setActiveRole(confirmedRole as UserRole);
       router.refresh();
     },
@@ -159,7 +165,7 @@ function DashboardContent({ children, user }: DashboardShellProps) {
           </div>
         </main>
       </div>
-      <SupportChatWidget activeRole={activeRole} />
+      {activeRole !== UserRole.MEDIA && <SupportChatWidget activeRole={activeRole} />}
     </div>
   );
 }
@@ -193,24 +199,29 @@ export function PersistentDashboardShell({ children, initialRevisions }: { child
     setReadyIdentity(identity);
   }, [identity, readyIdentity]);
   const portalRoute = isPortalWorkspacePath(pathname);
+  const mediaOutsideHome = activeRole === UserRole.MEDIA && pathname !== '/';
   React.useEffect(() => {
     if (!portalRoute) return;
     if (status === 'unauthenticated') router.replace('/login');
     else if (userId && activeRole === UserRole.ONBOARDING) router.replace('/onboarding');
-  }, [portalRoute, status, userId, activeRole, router]);
-  if (identity !== readyIdentity || (portalRoute && (!userId || status === 'unauthenticated' || activeRole === UserRole.ONBOARDING))) {
+    else if (mediaOutsideHome) router.replace('/');
+  }, [portalRoute, status, userId, activeRole, router, mediaOutsideHome]);
+  if (identity !== readyIdentity || (portalRoute && (!userId || status === 'unauthenticated' || activeRole === UserRole.ONBOARDING || mediaOutsideHome))) {
     return <DashboardShellContext.Provider value="bare"><div className="grid min-h-[100dvh] w-full place-items-center app-shell-bg"><PortalLoadingState label="Opening your workspace" /></div></DashboardShellContext.Provider>;
   }
   const showShell = Boolean(userId) && status !== 'unauthenticated' &&
     activeRole !== UserRole.ONBOARDING && portalRoute;
   if (!showShell) return <DashboardShellContext.Provider value="bare">{children}</DashboardShellContext.Provider>;
+  const workspace = (
+    <DashboardContent key={identity} user={{ name: session?.user?.name || 'User', role: activeRole }}>
+      {children}
+    </DashboardContent>
+  );
   return (
     <DashboardShellContext.Provider value="shared">
-      <PortalLiveProvider key={identity} initialRevisions={initialRevisions}>
-        <DashboardContent user={{ name: session?.user?.name || 'User', role: activeRole }}>
-          {children}
-        </DashboardContent>
-      </PortalLiveProvider>
+      {activeRole === UserRole.MEDIA ? workspace : (
+        <PortalLiveProvider key={identity} initialRevisions={initialRevisions}>{workspace}</PortalLiveProvider>
+      )}
     </DashboardShellContext.Provider>
   );
 }

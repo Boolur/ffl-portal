@@ -1,6 +1,9 @@
 import { UserRole } from '@prisma/client';
 
 export function getRoleBubbleClass(role: UserRole | null) {
+  if (role === UserRole.MEDIA) {
+    return 'border-sky-200 bg-sky-50 text-sky-700';
+  }
   if (role === UserRole.ONBOARDING) {
     return 'border-emerald-200 bg-emerald-50 text-emerald-700';
   }

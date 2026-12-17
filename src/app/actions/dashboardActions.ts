@@ -23,8 +23,11 @@ export async function loadDashboardSnapshot() {
   const session = await getServerSession(authOptions);
   if (!session?.user?.id) throw new Error('Please sign in again.');
   const role = (session.user.activeRole || session.user.role) as UserRole;
-  if (!Object.values(UserRole).includes(role) || role === UserRole.ONBOARDING) throw new Error('Not authorized.');
+  if (!Object.values(UserRole).includes(role) || role === UserRole.ONBOARDING || role === UserRole.MEDIA) throw new Error('Not authorized.');
   const actor = { id: session.user.id, role, name: session.user.name || 'User' };
-  const [summary, recentRequests] = await Promise.all([getDashboardSummary(actor), getRecentDashboardRequests(actor)]);
+  const [summary, recentRequests] = await Promise.all([
+    getDashboardSummary(actor),
+    getRecentDashboardRequests(actor),
+  ]);
   return { summary, recentRequests, userId: actor.id, role };
 }

@@ -1,0 +1,137 @@
+.media-editor {
+  --me-pad: clamp(16px, 4vw, 24px);
+  color: #334155;
+  font: inherit;
+  font-size: 14px;
+  line-height: 1.45;
+  text-align: left;
+  background: white;
+}
+
+.media-editor .me-body {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+  margin: 0;
+  padding: 20px var(--me-pad);
+  border: 0;
+}
+
+.media-editor .me-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.media-editor .me-title { grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr); }
+.media-editor label, .media-editor .me-photo {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.media-editor input:not([type="file"], [type="checkbox"]), .media-editor textarea {
+  box-sizing: border-box;
+  display: block;
+  min-height: 40px;
+  width: 100%;
+  min-width: 0;
+  padding: 8px 11px;
+  border: 1px solid #dbe3ed;
+  border-radius: 8px;
+  background: white;
+  color: #0f172a;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 400;
+  box-shadow: 0 1px 2px rgb(15 23 42 / 4%);
+  scroll-margin-block: 16px 110px;
+}
+
+.media-editor input::placeholder, .media-editor textarea::placeholder { color: #78879b; }
+.media-editor textarea { resize: vertical; min-height: 78px; }
+.media-editor input:focus-visible, .media-editor textarea:focus-visible,
+.media-editor button:focus-visible {
+  outline: 3px solid #bfdbfe;
+  outline-offset: 1px;
+}
+
+.media-editor .me-dates > span {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin-top: 6px;
+  color: #64748b;
+  font-size: 12px;
+}
+
+.media-editor button, .media-editor .me-upload,
+.media-editor .me-feature, .media-editor .me-actions {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+
+.media-editor button {
+  justify-content: center;
+  gap: 7px;
+  min-height: 40px;
+  padding: 8px 14px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: white;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.media-editor button:disabled { cursor: wait; opacity: .6; }
+.media-editor button:hover:not(:disabled) { background: #f1f5f9; }
+.media-editor .me-upload-btn {
+  color: #1d4ed8;
+  border: 1px dashed #93bafa;
+  background: #f5f9ff;
+}
+.media-editor .me-remove { color: #b91c1c; }
+.media-editor .me-upload img {
+  width: 74px;
+  height: 44px;
+  border-radius: 7px;
+  object-fit: cover;
+}
+.media-editor .me-upload img.me-avatar { width: 44px; border-radius: 50%; }
+.media-editor .me-feature { width: fit-content; cursor: pointer; padding: 3px 0; }
+.media-editor .me-feature input { width: 16px; height: 16px; accent-color: #2563eb; cursor: pointer; margin: 0; }
+.media-editor .me-feature:has(:checked) svg { color: #2563eb; fill: #dbeafe; }
+
+.media-editor .me-footer {
+  position: sticky;
+  bottom: 0;
+  padding: 15px var(--me-pad);
+  border-top: 1px solid #e2e8f0;
+  background: white;
+}
+.media-editor .me-footer p {
+  margin: 0 0 10px;
+  color: #b91c1c;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.media-editor .me-actions { flex-wrap: wrap; }
+.media-editor .me-actions button:first-child { margin-right: auto; padding-inline: 5px; }
+.media-editor .me-secondary { border-color: #dbe3ed; }
+.media-editor .me-primary { order: 1; background: #2563eb; color: white; }
+.media-editor .me-primary:hover:not(:disabled) { background: #1d4ed8; }
+
+@media (max-width: 600px) {
+  .media-editor .me-row { grid-template-columns: minmax(0, 1fr); }
+  .media-editor .me-upload { flex-wrap: wrap; }
+  .media-editor .me-actions { gap: 5px; }
+  .media-editor button { padding-inline: 9px; }
+  .media-editor .me-primary svg { display: none; }
+  .media-editor input:not([type="file"], [type="checkbox"]), .media-editor textarea { font-size: 16px; }
+}

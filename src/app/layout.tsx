@@ -36,13 +36,13 @@ export default async function RootLayout({
   children: React.ReactNode;
 }>) {
   const session = await getServerSession(authOptions);
-  const initialRevisions = session?.user?.id
-    ? await getPortalRevisions().catch(() => undefined)
-    : undefined;
   const initialRole =
     (session?.user?.activeRole as UserRole | undefined) ||
     (session?.user?.role as UserRole | undefined) ||
     UserRole.LOAN_OFFICER;
+  const initialRevisions = session?.user?.id && initialRole !== UserRole.MEDIA
+    ? await getPortalRevisions().catch(() => undefined)
+    : undefined;
   const availableRoles =
     ((session?.user?.roles as UserRole[] | undefined) || []).length > 0
       ? (session?.user?.roles as UserRole[])

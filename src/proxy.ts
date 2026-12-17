@@ -1,7 +1,9 @@
 import { withAuth } from 'next-auth/middleware';
+import { getToken } from 'next-auth/jwt';
 import { NextResponse } from 'next/server';
 import { UserRole } from '@prisma/client';
 import { decodePortalSession } from './lib/sessionGeneration';
+import { mediaWorkspaceAvailable } from './lib/mediaFeature';
 
 const RETIRED_WORKFLOW_ROLES = new Set<UserRole>([
   UserRole.QC,
@@ -43,6 +45,7 @@ const roleAllowedPaths: Record<UserRole, string[]> = {
   // Root is a safe routing bridge: the server page immediately redirects
   // onboarding-only accounts into their restricted workspace.
   [UserRole.ONBOARDING]: ['/', '/onboarding'],
+  [UserRole.MEDIA]: ['/'],
   [UserRole.MANAGER]: ['/', '/pipeline', '/tasks', '/reports', '/team', '/resources', '/lenders', '/payroll', '/admin/support', '/admin/users/onboarding'],
   [UserRole.LOAN_OFFICER]: ['/', '/pipeline', '/tasks', '/resources', '/lenders', '/leads', '/payroll', '/admin/support'],
   [UserRole.LOA]: ['/', '/pipeline', '/tasks', '/resources', '/lenders', '/leads', '/admin/support'],
@@ -111,6 +114,16 @@ const authProxy = withAuth({
     authorized: ({ token, req }) => {
       if (!token) return false;
       const effectiveRole = (token.activeRole as string) || (token.role as string);
+      if (req.nextUrl.pathname === '/api/media') {
+        return mediaWorkspaceAvailable() &&
+          (req.method === 'GET' || req.method === 'POST') &&
+          normalizeRole(effectiveRole) !== UserRole.ONBOARDING && isAllowed('/', effectiveRole);
+      }
+      // Media uses only its own route handler. Short-circuit before the legacy
+      // task fallback, cross-role support access and generic server actions.
+      if (normalizeRole(effectiveRole) === UserRole.MEDIA) {
+        return req.nextUrl.pathname === '/' && (req.method === 'GET' || req.method === 'HEAD');
+      }
       if (req.method === 'GET' && req.nextUrl.pathname === '/api/portal/revisions') {
         return normalizeRole(effectiveRole) !== UserRole.ONBOARDING && isAllowed('/', effectiveRole);
       }
@@ -137,7 +150,24 @@ const authProxy = withAuth({
 });
 
 export const proxy: typeof authProxy = async (request, event) => {
+  // Public pages also accept Next server action POSTs. Keep them public for
+  // signed-out invite/reset flows without letting Media invoke workflow actions.
+  const { pathname } = request.nextUrl;
+  if (pathname === '/login' || pathname === '/auth' || pathname.startsWith('/auth/')) {
+    if (request.method === 'POST') {
+      const token = await getToken({ req: request, decode: decodePortalSession });
+      if ((token?.activeRole || token?.role) === UserRole.MEDIA) {
+        return NextResponse.json({ error: 'Not authorized.' }, { status: 403 });
+      }
+    }
+    return NextResponse.next();
+  }
   const response = await authProxy(request, event);
+  if (pathname === '/api/media' && response?.headers.has('Location')) {
+    return NextResponse.json({ error: 'Media access unavailable.' }, {
+      status: 403, headers: { 'Cache-Control': 'private, no-store' },
+    });
+  }
   // A native file download follows redirects. Keep failed document access from
   // downloading the sign-in page under the document's suggested filename.
   if (
@@ -157,6 +187,9 @@ export default proxy;
 
 export const config = {
   matcher: [
+    '/login',
+    '/auth/:path*',
+    '/admin/users/onboarding/:caseId',
     '/((?!api/auth|api/internal/arive/sync(?:/|$)|api/internal/arive/leadership-pilot/?$|api/internal/loan-officers|api/internal/notifications|api/internal/onboarding|api/internal/leads|api/webhooks/shape|api/webhooks/esign|api/webhooks/lead-mailbox|api/webhooks/leads|login|auth|_next|favicon.ico|.*\\..*).*)',
   ],
 };

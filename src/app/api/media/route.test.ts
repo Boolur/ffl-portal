@@ -1,0 +1,198 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { NextRequest } from 'next/server';
+
+const db = vi.hoisted(() => ({
+  token: vi.fn(),
+  user: { findUnique: vi.fn() },
+  mediaPost: {
+    findMany: vi.fn(), findFirst: vi.fn(), create: vi.fn(), updateMany: vi.fn(), deleteMany: vi.fn(),
+  },
+  mediaRsvp: { upsert: vi.fn(), deleteMany: vi.fn() },
+  $queryRaw: vi.fn(), $transaction: vi.fn(),
+}));
+vi.mock('next-auth/jwt', async original => ({
+  ...await original<typeof import('next-auth/jwt')>(), getToken: db.token,
+}));
+vi.mock('@/lib/prisma', () => ({ prisma: db }));
+vi.mock('@/lib/sessionGeneration', async () => import('../../../lib/sessionGeneration'));
+vi.mock('@/lib/media', async () => import('../../../lib/media'));
+vi.mock('@/lib/mediaFeature', async () => import('../../../lib/mediaFeature'));
+vi.mock('@/lib/mediaPilot', async () => import('../../../lib/mediaPilot'));
+import { GET, POST } from './route';
+import { decodePortalSession } from '../../../lib/sessionGeneration';
+
+const origin = 'https://portal.test';
+const endpoint = origin + '/api/media';
+const id = 'cf521ac7-ab31-4371-9280-cd67fe44dfef';
+const updatedAt = '2026-12-12T18:30:00.000Z';
+const input = {
+  kind: 'event', title: 'Holiday lunch', category: 'Community', description: 'Join the team.',
+  image: '', location: '', email: '', url: '', published: true, featured: false,
+  start: '2026-12-23T20:00:00.000Z', end: '2026-12-23T21:00:00.000Z',
+};
+const post = (payload: unknown, from = origin) => POST(new NextRequest(endpoint, {
+  method: 'POST', headers: { origin: from, 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
+}));
+const read = (query = '') => GET(new NextRequest(endpoint + query));
+
+function login(role = 'LOAN_OFFICER', roles = [role, 'ADMIN_III'], overrides = {}) {
+  db.token.mockResolvedValue({ id: 'viewer', role: roles[0], activeRole: role });
+  db.user.findUnique.mockResolvedValue({ id: 'viewer', email: 'mmahjoub@bisuhomeloans.com',
+    active: true, role: roles[0], roles, loanOfficerPilotEnabled: true, pilotViewEnabled: true, ...overrides });
+}
+
+describe('media API', () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  beforeEach(() => {
+    vi.resetAllMocks();
+    vi.stubEnv('BISU_MEDIA_ENABLED', undefined);
+    vi.stubEnv('PILOT_VIEW_ENABLED', 'true');
+    login();
+    db.$transaction.mockImplementation(fn => fn(db));
+    db.$queryRaw.mockResolvedValue([{ id }]);
+    db.mediaPost.findMany.mockResolvedValue([{
+      ...input, id, updatedAt: new Date(updatedAt), start: new Date(input.start), end: new Date(input.end),
+      imageType: 'image/jpeg', imageUrl: '', _count: { responses: 3 },
+      responses: [{ userId: 'viewer', reply: 'maybe', user: { name: 'Preview user' } }],
+    }]);
+  });
+
+  it('keeps reads and writes disabled during an emergency stop', async () => {
+    vi.stubEnv('BISU_MEDIA_ENABLED', 'false');
+    expect((await read()).status).toBe(404);
+    expect((await post({ action: 'save', input })).status).toBe(404);
+    expect(db.token).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['ADMIN_III', { email: 'other@bisuhomeloans.com' }],
+    ['LOAN_OFFICER', { email: 'mmahjoub+test@bisuhomeloans.com' }],
+    ['LOAN_OFFICER', { loanOfficerPilotEnabled: false }],
+    ['MANAGER', { pilotViewEnabled: false }],
+    ['PROCESSOR_JR', {}],
+  ] as const)('rejects the feed, thumbnails and RSVP outside the pilot (%s)', async (role, overrides) => {
+    login(role, [role,'ADMIN_III'], overrides);
+    expect((await read()).status).toBe(403);
+    expect((await read('?cover=' + id)).status).toBe(403);
+    expect((await post({action:'rsvp',id,reply:'going'})).status).toBe(403);
+    expect(db.mediaPost.findMany).not.toHaveBeenCalled();
+    expect(db.mediaPost.findFirst).not.toHaveBeenCalled();
+    expect(db.$transaction).not.toHaveBeenCalled();
+  });
+
+  it('follows the existing role-specific Pilot switch on every read', async () => {
+    const roles = ['LOAN_OFFICER','ADMIN_III'];
+    login('ADMIN_III', roles, {loanOfficerPilotEnabled:false});
+    expect((await read()).status).toBe(200);
+    login('LOAN_OFFICER', roles, {pilotViewEnabled:false});
+    expect((await read()).status).toBe(200);
+    vi.stubEnv('PILOT_VIEW_ENABLED', 'false');
+    expect((await read()).status).toBe(403);
+  });
+
+  it('lets a Media-only account edit without an Arive role or Pilot preference', async () => {
+    vi.stubEnv('PILOT_VIEW_ENABLED', 'false');
+    login('MEDIA', ['MEDIA'], {email:'editor@example.org', pilotViewEnabled:false, loanOfficerPilotEnabled:false});
+    expect((await read()).status).toBe(200);
+    expect((await post({action:'save',input})).status).toBe(200);
+    expect(db.mediaPost.create).toHaveBeenCalledOnce();
+  });
+
+  it('requires a current session, an active account, and a still-assigned role', async () => {
+    db.token.mockResolvedValueOnce(null);
+    expect((await read()).status).toBe(401);
+    expect(db.token).toHaveBeenCalledWith(expect.objectContaining({ decode: decodePortalSession }));
+    db.user.findUnique.mockResolvedValueOnce({ active: false, role: 'LOAN_OFFICER', roles: [] });
+    expect((await read()).status).toBe(403);
+    login('ONBOARDING');
+    expect((await read()).status).toBe(403);
+    login('MEDIA', ['LOAN_OFFICER']);
+    expect((await post({ action: 'save', input })).status).toBe(403);
+    expect(db.mediaPost.findMany).not.toHaveBeenCalled();
+    expect(db.mediaPost.create).not.toHaveBeenCalled();
+  });
+
+  it('limits staff reads to published items and private replies, even for another assigned role', async () => {
+    login('MANAGER', ['MEDIA', 'MANAGER']);
+    const response = await read();
+    expect(response.headers.get('cache-control')).toBe('private, no-store');
+    expect(db.mediaPost.findMany.mock.calls[0][0]).toMatchObject({
+      where: { published: true }, select: { responses: { where: { userId: 'viewer' }, select: { user: false } } },
+    });
+    const { items } = await response.json();
+    expect(items).toEqual([{ ...input, id, updatedAt, reply: 'maybe', going: 3,
+      image: `/api/media?cover=${id}&v=${Date.parse(updatedAt)}` }]);
+    expect((await post({ action: 'save', input })).status).toBe(403);
+    expect((await post({ action: 'delete', id, updatedAt })).status).toBe(403);
+    expect(db.mediaPost.deleteMany).not.toHaveBeenCalled();
+  });
+
+  it('uses the same visibility for uploaded images without exposing their data in the feed', async () => {
+    db.mediaPost.findFirst.mockResolvedValueOnce({ imageType: 'image/jpeg', imageBytes: Buffer.from([1, 2, 3]) });
+    const response = await read('?cover=' + id);
+    expect(response.status).toBe(200);
+    expect(response.headers.get('content-type')).toBe('image/jpeg');
+    expect(db.mediaPost.findFirst.mock.calls[0][0].where).toMatchObject({ id, published: true });
+    expect((await read('?cover=' + id)).status).toBe(404);
+  });
+
+  it('prevents cross-site posts and invalid changes', async () => {
+    login('MEDIA');
+    expect((await post({ action: 'save', input }, 'https://outside.test')).status).toBe(403);
+    expect((await post({ action: 'save', input: { ...input, image: 'javascript:bad' } })).status).toBe(400);
+    expect((await post({ action: 'save', input, id })).status).toBe(400);
+    expect((await post({ action: 'save', input: { ...input, image: '/api/media?cover=' + id + '&v=123' } })).status).toBe(400);
+    expect((await post({ action: 'delete', id })).status).toBe(400);
+    expect(db.mediaPost.create).not.toHaveBeenCalled();
+    expect(db.mediaPost.updateMany).not.toHaveBeenCalled();
+    expect(db.mediaPost.deleteMany).not.toHaveBeenCalled();
+  });
+
+  it('allows Media to save, see drafts and names, and protects against stale edits and deletes', async () => {
+    login('MEDIA');
+    const response = await post({ action: 'save', input: { ...input, published: false, updatedById: 'someone' } });
+    expect(response.status).toBe(200);
+    expect(db.mediaPost.create.mock.calls[0][0].data).toMatchObject({ published: false, updatedById: 'viewer' });
+    expect(db.mediaPost.findMany.mock.calls[0][0].where).toEqual({});
+    expect((await response.json()).items[0].responses).toEqual([{ name: 'Preview user', reply: 'maybe' }]);
+    db.mediaPost.updateMany.mockResolvedValueOnce({ count: 0 });
+    db.mediaPost.deleteMany.mockResolvedValueOnce({ count: 0 });
+    expect((await post({ action: 'save', id, updatedAt, input })).status).toBe(409);
+    expect(db.mediaPost.updateMany.mock.calls[0][0].where).toEqual({ id, kind: 'event', updatedAt: new Date(updatedAt) });
+    expect((await post({ action: 'delete', id, updatedAt })).status).toBe(409);
+    expect(db.mediaPost.deleteMany).toHaveBeenCalledWith({ where: { id, updatedAt: new Date(updatedAt) } });
+  });
+
+  it('stores uploaded covers once and preserves them on a text edit', async () => {
+    login('MEDIA');
+    const content = '/9j/' + 'A'.repeat(120);
+    const upload = { ...input, image: 'data:image/jpeg;base64,' + content };
+    expect((await post({ action: 'save', input: upload })).status).toBe(200);
+    const created = db.mediaPost.create.mock.calls[0][0].data;
+    expect(created).toMatchObject({ imageUrl: '', imageType: 'image/jpeg' });
+    expect(created.imageBytes.toString('base64')).toEqual(content);
+    db.mediaPost.updateMany.mockResolvedValue({ count: 1 });
+    const edit = { ...input, title: 'Updated', image: '/api/media?cover=' + id + '&v=' + Date.parse(updatedAt) };
+    expect((await post({ action: 'save', id, updatedAt, input: edit })).status).toBe(200);
+    expect(db.mediaPost.updateMany.mock.calls[0][0].data).not.toHaveProperty('imageBytes');
+    expect((await post({ action: 'save', id, updatedAt, input })).status).toBe(200);
+    expect(db.mediaPost.updateMany.mock.calls[1][0].data).toMatchObject({ imageType: null, imageBytes: null });
+  });
+
+  it('only records or withdraws a reply for the signed-in user on an open event', async () => {
+    const command = { action: 'rsvp', id, reply: 'going', userId: 'someone' };
+    db.$queryRaw.mockResolvedValueOnce([]);
+    expect((await post(command)).status).toBe(409);
+    expect((await post({ ...command, reply: 'invalid' })).status).toBe(400);
+    expect(db.mediaRsvp.upsert).not.toHaveBeenCalled();
+    expect((await post(command)).status).toBe(200);
+    expect(db.$queryRaw.mock.calls[0][0].join('')).toContain("published AND kind = 'event' AND \"end\" >");
+    const key = { postId: id, userId: 'viewer' };
+    expect(db.mediaRsvp.upsert).toHaveBeenCalledWith({
+      where: { postId_userId: key }, create: { ...key, reply: 'going' }, update: { reply: 'going' },
+    });
+    expect((await post({ ...command, reply: null })).status).toBe(200);
+    expect(db.mediaRsvp.deleteMany).toHaveBeenCalledWith({ where: key });
+  });
+});
