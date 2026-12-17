@@ -107,3 +107,72 @@
   .team-dialog-content {padding:16px}
   .team-dialog-head {padding:12px 14px 12px 16px}
 }
+
+/* Keep portrait space stable as the optional Pilot images arrive. */
+.team-portraits .team-people:not(.team-list) {grid-template-columns:repeat(auto-fill,minmax(min(100%,342px),1fr));gap:18px}
+.team-portraits .team-person {position:relative}
+.team-portraits .team-profile {position:static;gap:15px}
+.team-portraits .team-profile::after {content:"";position:absolute;inset:0;border-radius:inherit;cursor:pointer}
+.team-portraits .team-email {pointer-events:none}
+.team-portraits .team-email a,.team-portraits .team-email button {position:relative;pointer-events:auto}
+.team-portrait {
+  display:grid;grid-template:minmax(0,1fr) / minmax(0,1fr);place-items:center;flex:none;overflow:hidden;width:92px;aspect-ratio:1;
+  border-radius:19px;background:linear-gradient(142deg,#f1f8ff,#d7ecff 60%,#c3e0fc);
+  box-shadow:0 0 0 1px #22579e0d;
+}
+.team-portrait img {display:block;width:100%;height:100%;object-fit:cover;object-position:center 25%}
+.team-portrait .team-avatar {width:100%;height:100%;background:none;color:#265d99;font-size:25px;font-weight:600}
+.team-portraits .team-identity {overflow-wrap:anywhere}
+.team-portraits .team-identity strong {white-space:normal;font-size:17px;line-height:1.28}
+.team-portraits .team-identity>span {margin-top:4px;line-height:1.35}
+.team-profile-bio .team-nmls,.team-identity>span.team-nmls {
+  display:block;margin-top:6px;color:#476383;font-weight:520;font-size:12px;font-variant-numeric:tabular-nums;
+}
+.team-portraits .team-list .team-portrait {width:58px;border-radius:13px}
+.team-portraits .team-list .team-portrait .team-avatar {font-size:17px}
+.team-portraits .team-list .team-identity strong {font-size:16px}
+.team-portraits .team-list .team-identity>span {margin-top:2px}
+.team-profile-detail {overflow-wrap:anywhere;text-align:center}
+.team-profile-bio .team-portrait {margin:0 auto 17px;width:156px;border-radius:28px}
+.team-profile-bio .team-avatar {font-size:40px}
+.team-profile-bio h3 {font-size:24px;font-weight:660;line-height:1.23;letter-spacing:-.035em}
+.team-profile-bio p {color:var(--team-muted);font-size:15px;margin:4px 0 0}
+.team-profile-bio .team-nmls {font-size:13px}
+.team-external {
+  display:inline-flex;gap:7px;align-items:center;justify-content:center;
+  font-size:13px;font-weight:600;min-height:40px;margin-top:16px;
+  padding:9px 15px;border-radius:11px;background:var(--team-accent);color:white;
+  text-decoration:none;transition:background-color .18s;
+}
+.team-external:hover {background:#174bb9}
+.team-external:focus-visible {outline:3px solid #92b5ff;outline-offset:3px}
+.team-profile-detail .team-email {margin-top:22px;padding-top:16px;text-align:left}
+.team-profile-detail .team-email a {white-space:normal;font-size:14px;color:var(--team-accent)}
+.team-wide .team-profile-bio {display:flex;align-items:center;gap:22px;text-align:left}
+.team-wide .team-profile-bio .team-portrait {width:134px;margin:0;border-radius:23px}
+.team-wide .team-external {min-height:34px;font-size:13px;padding:6px 12px;border-radius:9px;margin-top:10px}
+.team-wide .team-profile-detail .team-email {margin-top:16px;padding-top:12px}
+@media(prefers-reduced-motion:no-preference) {
+  .team-portrait img {transition:transform .28s ease-out}
+  .team-portraits .team-profile:hover img {transform:scale(1.035)}
+}
+@container team (max-width:890px) {
+  .team-portraits .team-list .team-work {padding-left:73px}
+}
+@container team (max-width:675px) {
+  .team-portraits .team-list .team-email {margin:3px 0 0 73px}
+}
+@container team (max-width:368px) {
+  .team-portraits .team-person {padding:15px 14px 10px}
+  .team-portraits .team-profile {gap:12px}
+  .team-portraits .team-portrait {width:clamp(68px,24cqi,85px);border-radius:16px}
+  .team-portraits .team-list .team-email {margin-left:0}
+  .team-portraits .team-list .team-work {padding-left:0}
+}
+@media(max-width:550px) {
+  .team-profile-bio .team-portrait {width:136px}
+  .team-wide .team-profile-bio {gap:14px}
+  .team-wide .team-profile-bio .team-portrait {width:clamp(84px,25vw,116px);border-radius:16px}
+  .team-wide .team-profile-bio h3 {font-size:20px}
+  .team-wide .team-profile-bio p {font-size:14px}
+}

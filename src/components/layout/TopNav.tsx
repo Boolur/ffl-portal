@@ -3,7 +3,8 @@
 import { PortalLoadingState } from './PortalLoadingState';
 
 import React, { useEffect, useRef, useState } from 'react';
-import { Bell, LogOut, PanelLeft, Shield } from 'lucide-react';
+import { Bell, ChevronDown, LogOut, Menu, PanelLeft, Shield } from 'lucide-react';
+import Image from 'next/image';
 import { signOut } from 'next-auth/react';
 import { UserRole } from '@prisma/client';
 import { useRouter } from 'next/navigation';
@@ -16,6 +17,27 @@ import { getRoleDisplayLabel } from '@/lib/roleLabels';
 import { resetPortalIdentity } from '@/lib/portalLiveUpdates';
 import { invalidateSupportSummary } from '@/lib/supportSummaryLoader';
 import { PilotModeToggle } from './PilotModeToggle';
+
+function LocalDateLabel() {
+  const [label, setLabel] = useState('');
+  useEffect(() => {
+    let timer: number;
+    const update = () => {
+      const now = new Date();
+      setLabel(now.toLocaleDateString('en-US', { dateStyle: 'full' }));
+      const midnight = new Date(now).setHours(24, 0, 0, 0);
+      timer = window.setTimeout(update, midnight - now.getTime());
+    };
+    update();
+    return () => window.clearTimeout(timer);
+  }, []);
+  return <span className="portal-date">{label}</span>;
+}
+
+function initials(name: string) {
+  const parts = name.trim().split(/\s+/);
+  return (parts[0].charAt(0) + (parts.length > 1 ? parts[parts.length - 1].charAt(0) : '')).toUpperCase();
+}
 
 const formatRole = (role: string) => getRoleDisplayLabel(role);
 const retiredWorkflowRoles = new Set<UserRole>([
@@ -92,11 +114,13 @@ type NotificationItem = {
 
 export function TopNav({
   user,
+  pilot = false,
   availableRoles,
   onRoleChange,
   onToggleSidebar,
 }: {
   user: { name: string; role: UserRole };
+  pilot?: boolean;
   availableRoles: UserRole[];
   onRoleChange: (role: UserRole) => Promise<void>;
   onToggleSidebar: () => void;
@@ -229,26 +253,31 @@ export function TopNav({
 
   return (
     <header
-      className="relative z-10 flex h-16 shrink-0 items-center justify-between border-b border-border app-glass px-4 sm:px-6"
+      className="portal-topnav relative z-10 flex h-16 shrink-0 items-center justify-between border-b border-border app-glass px-4 sm:px-6"
     >
       <div className="flex items-center flex-1 min-w-0">
         <button
           type="button"
           onClick={onToggleSidebar}
-          className="mr-3 inline-flex h-9 w-9 items-center justify-center rounded-lg border border-border bg-card text-muted-foreground hover:text-foreground hover:bg-secondary transition-colors"
+          className="portal-nav-toggle mr-3 inline-flex h-9 w-9 items-center justify-center rounded-lg border border-border bg-card text-muted-foreground hover:text-foreground hover:bg-secondary transition-colors"
           aria-label="Toggle sidebar"
         >
-          <PanelLeft className="h-4 w-4" />
+          {pilot && <Menu className="md:hidden" size={21} />}
+          <PanelLeft className={pilot ? 'hidden md:block' : 'h-4 w-4'} size={pilot ? 19 : 16} />
         </button>
+        {pilot && <>
+          <LocalDateLabel />
+          <Image className="portal-mobile-logo" src="/logo.png" alt="BISU Home Loans" width={78} height={38} />
+        </>}
       </div>
 
-      <div className="flex items-center space-x-4">
+      <div className="portal-nav-actions flex items-center space-x-4">
         {user.role !== UserRole.MEDIA && <PilotModeToggle activeRole={user.role} availableRoles={availableRoles} />}
         {user.role !== UserRole.MEDIA && <div ref={notificationRef} className="relative">
           <button
             type="button"
             onClick={() => void handleOpenNotifications()}
-            className="p-2 text-muted-foreground hover:text-foreground relative hover:bg-secondary rounded-full transition-colors"
+            className="portal-notifications p-2 text-muted-foreground hover:text-foreground relative hover:bg-secondary rounded-full transition-colors"
             aria-haspopup="menu"
             aria-expanded={notificationOpen}
             aria-label="Open notifications"
@@ -260,7 +289,7 @@ export function TopNav({
           </button>
 
           {notificationOpen && (
-            <div className="absolute right-0 top-[2.8rem] z-[110] w-[calc(100vw-1rem)] max-w-[360px] overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xl">
+            <div className="portal-notification-menu absolute right-0 top-[2.8rem] z-[110] w-[calc(100vw-1rem)] max-w-[360px] overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xl">
               <div className="flex items-center justify-between border-b border-slate-100 bg-slate-50/70 px-3 py-2.5">
                 <div>
                   <p className="text-sm font-semibold text-slate-900">Notifications</p>
@@ -314,7 +343,7 @@ export function TopNav({
           )}
         </div>}
 
-        <div ref={menuRef} className="relative flex items-center space-x-3 pl-4 border-l border-border">
+        <div ref={menuRef} className="portal-account relative flex items-center space-x-3 pl-4 border-l border-border">
           <button
             onClick={() => setMenuOpen((prev) => !prev)}
             className="inline-flex h-11 w-11 items-center justify-center rounded-xl border border-slate-200/90 bg-white shadow-sm transition-all hover:shadow-md hover:bg-slate-50"
@@ -322,9 +351,20 @@ export function TopNav({
             aria-expanded={menuOpen}
             aria-label="Open user menu"
           >
-            <div className={`h-9 w-9 rounded-lg bg-gradient-to-br flex items-center justify-center font-extrabold border ${getRoleAvatarClass(user.role)}`}>
-              {user.name.charAt(0).toUpperCase()}
-            </div>
+            {pilot ? (
+              <>
+                <span className="portal-avatar">{initials(user.name)}</span>
+                <span className="portal-identity">
+                  {user.name}
+                  <small>{formatRole(user.role).replace(/\b[A-Z]{4,}\b/g, word => word[0] + word.slice(1).toLowerCase())}</small>
+                </span>
+                <ChevronDown size={15} />
+              </>
+            ) : (
+              <div className={`h-9 w-9 rounded-lg bg-gradient-to-br flex items-center justify-center font-extrabold border ${getRoleAvatarClass(user.role)}`}>
+                {user.name.charAt(0).toUpperCase()}
+              </div>
+            )}
           </button>
 
           {menuOpen && (

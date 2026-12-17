@@ -5,10 +5,12 @@ import { UserRole } from '@prisma/client';
 import { getMemberDetails, getTeamMembers, reassignLoans } from '../actions/teamActions';
 import { directoryRoles } from '../../lib/teamAccess';
 import TeamPage from './page';
+import { initializeTeamPortraits } from '../actions/teamPortraitActions';
 
 const db = vi.hoisted(() => ({
-  session: vi.fn(), account: vi.fn(), list: vi.fn(), loans: vi.fn(), tasks: vi.fn(), update: vi.fn(),
+  session: vi.fn(), account: vi.fn(), list: vi.fn(), loans: vi.fn(), tasks: vi.fn(), update: vi.fn(), profiles: vi.fn(),
 }));
+vi.mock('../../lib/teamProfiles', () => ({ loadTeamProfiles: db.profiles, importLimit: 950_000, importTeamContacts: vi.fn() }));
 vi.mock('next-auth', () => ({ getServerSession: db.session }));
 vi.mock('next/navigation', () => ({ redirect: () => { throw Error('redirect'); } }));
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
@@ -35,6 +37,7 @@ const contact = { name: 'Sample Member', email: 'sample@example.test', role: Use
 describe('Team access', () => {
   beforeEach(() => {
     vi.resetAllMocks();
+    db.profiles.mockResolvedValue({});
     vi.stubEnv('BISU_MEDIA_ENABLED', undefined);
     db.list.mockResolvedValue([contact]);
   });
@@ -56,6 +59,30 @@ describe('Team access', () => {
     expect(db.loans).not.toHaveBeenCalled();
     expect(db.tasks).not.toHaveBeenCalled();
     expect(db.update).not.toHaveBeenCalled();
+    expect(db.profiles).toHaveBeenCalledTimes(role === 'MEDIA' ? 1 : 0);
+  });
+  it('keeps the initial portrait import restricted to opted-in Team administrators', async () => {
+    vi.stubEnv('PILOT_VIEW_ENABLED','true');
+    try {
+      for (const role of [UserRole.ADMIN_II,UserRole.MEDIA,UserRole.MANAGER,UserRole.ADMIN_III]) {
+        signIn(role);
+        db.account.mockResolvedValue({ id:'staff', role, roles:[role], active:true, pilotViewEnabled:role !== UserRole.ADMIN_III });
+        expect((await initializeTeamPortraits(new FormData())).error).toContain('access required');
+      }
+      expect(db.list).not.toHaveBeenCalled();
+    } finally { vi.unstubAllEnvs(); }
+  });
+  it('only starts the portrait feed for the selected role with its own pilot switch on', async () => {
+    vi.stubEnv('PILOT_VIEW_ENABLED','true');
+    try {
+      signIn('MANAGER',['MANAGER','LOAN_OFFICER']);
+      db.account.mockResolvedValue({ id: 'staff', role: 'MANAGER', roles:['MANAGER','LOAN_OFFICER'], active:true, pilotViewEnabled:true, loanOfficerPilotEnabled:false });
+      expect(renderToStaticMarkup(await TeamPage())).toContain('team-portraits');
+      expect(db.profiles).toHaveBeenCalledWith([contact]);
+      db.session.mockResolvedValue({ user:{ id:'staff', role:'MANAGER', activeRole:'LOAN_OFFICER' } });
+      expect(renderToStaticMarkup(await TeamPage())).not.toContain('team-portraits');
+      expect(db.profiles).toHaveBeenCalledTimes(1);
+    } finally { vi.unstubAllEnvs(); }
   });
   it('rejects signed out, inactive, revoked, and disabled accounts before reading any directory', async () => {
     db.session.mockResolvedValue(null);

@@ -8,8 +8,9 @@ import { deleteTask } from '@/app/actions/taskActions';
 import { deleteUser } from '@/app/actions/userActions';
 import { getTaskAttachmentDownloadUrl } from '@/app/actions/attachmentActions';
 import { FormatDate, FormatNumber } from '@/components/ui/FormatDate';
-import { Avatar, ContactEmail, roleTitle, TeamDirectory } from './TeamDirectory';
+import { Avatar, ContactEmail, roleTitle, TeamDirectory, TeamProfileDetails } from './TeamDirectory';
 import { TeamDialog } from './TeamDialog';
+import { useTeamProfiles } from './TeamProfilesProvider';
 
 type TeamProps = { members: TeamMemberSummary[]; currentUserId: string };
 type Action = { kind: 'reassign' } | { kind: 'remove' } | { kind: 'task'; task: MemberDetails['tasks'][number] };
@@ -40,6 +41,7 @@ function MemberPanel({ member, members, currentUserId, close }: TeamProps & {
   member: TeamMemberSummary; close: () => void;
 }) {
   const router = useRouter();
+  const profiles = useTeamProfiles();
   const [details, setDetails] = useState<MemberDetails | null>(null);
   const [loadError, setLoadError] = useState('');
   const [revision, reload] = useState(0);
@@ -106,23 +108,25 @@ function MemberPanel({ member, members, currentUserId, close }: TeamProps & {
     }
   }
 
+  const account = <div className="mt-1.5 flex flex-wrap items-center gap-2">
+    <span className={badge}>{roleTitle(member.role)}</span>
+    {!member.active && <span className="text-xs text-amber-800">Inactive</span>}
+    {details && <span className={muted}>Joined <FormatDate date={details.user.createdAt} /></span>}
+  </div>;
+
   return (
     <TeamDialog title="Member Details" onClose={() => { if (!saving) close(); }} wide>
       <div className="space-y-5 text-sm text-[#13233c] [overflow-wrap:anywhere]">
-        <div className="space-y-3.5">
+        {profiles ? <TeamProfileDetails member={member} profiles={profiles} admin>{account}</TeamProfileDetails> : <div className="space-y-3.5">
           <div className="flex items-center gap-3.5">
             <Avatar name={member.name} />
             <div className="min-w-0">
               <h3 className="text-xl font-semibold tracking-tight">{member.name}</h3>
-              <div className="mt-1.5 flex flex-wrap items-center gap-2">
-                <span className={badge}>{roleTitle(member.role)}</span>
-                {!member.active && <span className="text-xs text-amber-800">Inactive</span>}
-                {details && <span className={muted}>Joined <FormatDate date={details.user.createdAt} /></span>}
-              </div>
+              {account}
             </div>
           </div>
           <ContactEmail email={member.email} />
-        </div>
+        </div>}
 
         {notice && <p role="status" className="flex items-center gap-2 text-emerald-700"><CheckCircle2 size={17} />{notice}</p>}
         {loadError ? (

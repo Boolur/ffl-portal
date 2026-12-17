@@ -194,7 +194,7 @@ export function MediaHub({ items, editor = false, commit, reviewDate }: Props) {
         <CalendarCheck size={16}/> My Events{mine.length ? ' (' + mine.length + ')' : ''}</button>}
     </div>
     {editor && !reviewDate && <p className="bm-note bm-pilot-note">
-      <b>Dashboard Pilot</b> · Published updates are visible only to Media and the invited pilot account. Drafts stay with Media.
+      <b>Dashboard Pilot</b> · Published updates are visible to Media and staff with Pilot On. Only Media can see drafts.
     </p>}
     {manage && editor ? <>
       {welcome && <section className="bm-box bm-welcome-admin">

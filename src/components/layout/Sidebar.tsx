@@ -18,6 +18,7 @@ import {
   Trophy,
   MessageCircle,
   ClipboardCheck,
+  X,
 } from 'lucide-react';
 import Link from 'next/link';
 import Image from 'next/image';
@@ -46,14 +47,27 @@ import {
 } from '@/lib/adminTiers';
 import { invalidateSupportSummary, loadSupportSummary } from '@/lib/supportSummaryLoader';
 import { isOnboardingEnabled } from '@/lib/onboardingFeature';
+import './pilot-navigation.css';
 
 type SidebarProps = {
+  pilot?: boolean;
   collapsed: boolean;
   mobileOpen: boolean;
   onCloseMobile: () => void;
 };
 
-export function Sidebar({ collapsed, mobileOpen, onCloseMobile }: SidebarProps) {
+export function Sidebar({ collapsed: desktopCollapsed, mobileOpen, onCloseMobile, pilot = false }: SidebarProps) {
+  const collapsed = desktopCollapsed && !(pilot && mobileOpen);
+  const closeButton = React.useRef<HTMLButtonElement>(null);
+  React.useEffect(() => {
+    if (!pilot || !mobileOpen) return;
+    const previousFocus = document.activeElement;
+    closeButton.current?.focus();
+    return () => {
+      if (previousFocus instanceof HTMLElement) previousFocus.focus({ preventScroll: true });
+    };
+  }, [pilot, mobileOpen]);
+
   const { activeRole } = useImpersonation();
   const { data: session } = useSession();
   const [hasSupportDeskDesignation, setHasSupportDeskDesignation] = React.useState(false);
@@ -343,12 +357,66 @@ export function Sidebar({ collapsed, mobileOpen, onCloseMobile }: SidebarProps) 
     (item) => isVisible(item) && MANAGEMENT_NAMES.includes(item.name)
   );
 
+  // Group only the links already authorized for the current role.
+  const pilotSection = ({ href }: NavItem) => {
+    if (['/payroll', '/leaderboard', '/reports', '/admin/payroll'].includes(href)) return 'Performance';
+    if (['/lenders', '/team', '/resources'].includes(href)) return 'Directory';
+    return href.startsWith('/admin/') ? 'Management' : 'Workspace';
+  };
+  const groups = pilot
+    ? ['Workspace', 'Performance', 'Directory', 'Management'].map(title => ({
+        title, items: [...mainNavItems, ...adminNavItems].filter(item => pilotSection(item) === title),
+      }))
+    : [{ title: '', items: mainNavItems }, { title: 'Management', items: adminNavItems }];
+
   const linkClasses = (isActive: boolean) =>
     `group relative flex items-center ${collapsed ? 'justify-center px-2.5' : 'px-3.5'} py-2.5 rounded-xl transition-all ${
       isActive
         ? 'bg-gradient-to-r from-blue-600/15 to-indigo-600/10 text-blue-700 shadow-sm ring-1 ring-blue-100'
         : 'text-slate-500 hover:bg-slate-100/80 hover:text-slate-900'
     }`;
+
+  const renderLink = (item: NavItem) => {
+    const isActive = pathname === item.href;
+    const badgeCount = (item as { badgeCount?: number }).badgeCount ?? 0;
+    return (
+      <Link
+        key={item.href}
+        aria-current={isActive ? 'page' : undefined}
+        aria-label={collapsed ? item.name : undefined}
+        href={item.href}
+        prefetch={false}
+        onClick={() => {
+          emitNavigationIntent(item.href, item.name);
+          if (window.matchMedia('(max-width: 767px)').matches) {
+            onCloseMobile();
+          }
+        }}
+        onMouseEnter={() => warmRoute(item.href)}
+        onFocus={() => warmRoute(item.href)}
+        className={linkClasses(isActive)}
+        title={collapsed ? item.name : undefined}
+      >
+        <item.icon
+          className={`h-5 w-5 ${collapsed ? '' : 'mr-3'} transition-colors ${
+            isActive ? 'text-blue-600' : 'text-slate-400 group-hover:text-slate-700'
+          }`}
+        />
+        {!collapsed && <span className="text-sm font-medium">{item.name}</span>}
+        {badgeCount > 0 && (
+          <span
+            className={
+              collapsed
+                ? 'absolute right-1.5 top-1.5 min-w-4 rounded-full bg-red-500 px-1 text-center text-[9px] font-extrabold leading-4 text-white ring-2 ring-white'
+                : 'ml-auto min-w-5 rounded-full bg-red-500 px-1.5 py-0.5 text-center text-[10px] font-extrabold leading-none text-white'
+            }
+          >
+            {item.name === 'Support Inbox' ? supportInboxBadgeCount : badgeCount > 99 ? '99+' : badgeCount}
+          </span>
+        )}
+      </Link>
+    );
+  };
 
   return (
     <>
@@ -361,116 +429,59 @@ export function Sidebar({ collapsed, mobileOpen, onCloseMobile }: SidebarProps) 
         />
       )}
       <aside
-        className={`fixed left-0 top-0 z-50 flex h-screen flex-col overflow-y-auto border-r border-slate-200/80 bg-gradient-to-b from-white to-slate-50 shadow-sm transition-all duration-300 w-64 ${
+        data-collapsed={collapsed}
+        data-mobile-open={mobileOpen}
+        onKeyDown={event => {
+          if (pilot && mobileOpen && event.key === 'Escape') onCloseMobile();
+        }}
+        className={`portal-sidebar fixed left-0 top-0 z-50 flex h-screen flex-col overflow-y-auto border-r border-slate-200/80 bg-gradient-to-b from-white to-slate-50 shadow-sm transition-all duration-300 w-64 ${
           mobileOpen ? 'translate-x-0' : '-translate-x-full'
         } ${collapsed ? 'md:w-20' : 'md:w-64'} md:translate-x-0`}
       >
-      <div className={`border-b border-slate-200/80 ${collapsed ? 'p-3' : 'p-4'}`}>
-        <div className="flex items-center justify-center">
-          <div className={`relative overflow-hidden ${collapsed ? 'h-10 w-10' : 'h-20 w-full'}`}>
-            <Image
-              src="/logo.png"
-              alt="BISU Home Loans"
-              fill
-              className={collapsed ? 'object-cover object-left' : 'object-contain object-left'}
-              priority
-            />
-          </div>
-        </div>
-      </div>
-
-      <nav className={`flex-1 ${collapsed ? 'p-3' : 'p-4'} space-y-1.5`}>
-        {mainNavItems.map((item) => {
-          const isActive = pathname === item.href;
-          const badgeCount = (item as { badgeCount?: number }).badgeCount ?? 0;
-          return (
-            <Link
-              key={item.name}
-              href={item.href}
-              prefetch={false}
-              onClick={() => {
-                emitNavigationIntent(item.href, item.name);
-                if (window.matchMedia('(max-width: 767px)').matches) {
-                  onCloseMobile();
-                }
-              }}
-              onMouseEnter={() => warmRoute(item.href)}
-              onFocus={() => warmRoute(item.href)}
-              className={linkClasses(isActive)}
-              title={collapsed ? item.name : undefined}
-            >
-              <item.icon
-                className={`h-5 w-5 ${collapsed ? '' : 'mr-3'} transition-colors ${
-                  isActive ? 'text-blue-600' : 'text-slate-400 group-hover:text-slate-700'
-                }`}
+        <div className={`portal-brand border-b border-slate-200/80 ${collapsed ? 'p-3' : 'p-4'}`}>
+          <div className="flex items-center justify-center">
+            <div className={`portal-brand-mark relative overflow-hidden ${collapsed ? 'h-10 w-10' : 'h-20 w-full'}`}>
+              <Image
+                src="/logo.png"
+                alt="BISU Home Loans"
+                fill
+                className={collapsed ? 'object-cover object-left' : 'object-contain object-left'}
+                priority
               />
-              {!collapsed && <span className="text-sm font-medium">{item.name}</span>}
-              {badgeCount > 0 && (
-                <span
-                  className={
-                    collapsed
-                      ? 'absolute right-1.5 top-1.5 min-w-4 rounded-full bg-red-500 px-1 text-center text-[9px] font-extrabold leading-4 text-white ring-2 ring-white'
-                      : 'ml-auto min-w-5 rounded-full bg-red-500 px-1.5 py-0.5 text-center text-[10px] font-extrabold leading-none text-white'
-                  }
-                >
-                  {item.name === 'Support Inbox' ? supportInboxBadgeCount : badgeCount > 99 ? '99+' : badgeCount}
-                </span>
-              )}
-            </Link>
-          );
-        })}
+            </div>
+          </div>
+          {pilot && mobileOpen && (
+            <button ref={closeButton} className="p-2 md:hidden" type="button" aria-label="Close navigation" onClick={onCloseMobile}>
+              <X size={18} />
+            </button>
+          )}
+        </div>
 
-        {adminNavItems.length > 0 && (
-          <>
-            {!collapsed && (
-              <div className="px-3.5 pt-5 pb-2">
-                <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-slate-400">
-                  Management
-                </p>
-              </div>
-            )}
-            {adminNavItems.map((item) => {
-              const isActive = pathname === item.href;
-              const badgeCount = (item as { badgeCount?: number }).badgeCount ?? 0;
+        <nav aria-label="Portal" className={`flex-1 ${collapsed ? 'p-3' : 'p-4'} space-y-1.5`}>
+          {groups.map(({ title, items }) => {
+            if (!items.length) return null;
+            if (pilot) {
               return (
-                <Link
-                  key={item.name}
-                  href={item.href}
-                  prefetch={false}
-                  onClick={() => {
-                    emitNavigationIntent(item.href, item.name);
-                    if (window.matchMedia('(max-width: 767px)').matches) {
-                      onCloseMobile();
-                    }
-                  }}
-                  onMouseEnter={() => warmRoute(item.href)}
-                  onFocus={() => warmRoute(item.href)}
-                  className={linkClasses(isActive)}
-                  title={collapsed ? item.name : undefined}
-                >
-                  <item.icon
-                    className={`h-5 w-5 ${collapsed ? '' : 'mr-3'} transition-colors ${
-                      isActive ? 'text-blue-600' : 'text-slate-400 group-hover:text-slate-700'
-                    }`}
-                  />
-                  {!collapsed && <span className="text-sm font-medium">{item.name}</span>}
-                  {badgeCount > 0 && (
-                    <span
-                      className={
-                        collapsed
-                          ? 'absolute right-1.5 top-1.5 min-w-4 rounded-full bg-red-500 px-1 text-center text-[9px] font-extrabold leading-4 text-white ring-2 ring-white'
-                          : 'ml-auto min-w-5 rounded-full bg-red-500 px-1.5 py-0.5 text-center text-[10px] font-extrabold leading-none text-white'
-                      }
-                    >
-                      {item.name === 'Support Inbox' ? supportInboxBadgeCount : badgeCount > 99 ? '99+' : badgeCount}
-                    </span>
-                  )}
-                </Link>
+                <div className="portal-nav-group" key={title}>
+                  {!collapsed && <h2>{title}</h2>}
+                  {items.map(renderLink)}
+                </div>
               );
-            })}
-          </>
-        )}
-      </nav>
+            }
+            return (
+              <React.Fragment key={title}>
+                {title && !collapsed && (
+                  <div className="px-3.5 pt-5 pb-2">
+                    <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-slate-400">
+                      {title}
+                    </p>
+                  </div>
+                )}
+                {items.map(renderLink)}
+              </React.Fragment>
+            );
+          })}
+        </nav>
       </aside>
     </>
   );

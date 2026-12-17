@@ -9,6 +9,9 @@ import { UserRole } from "@prisma/client";
 import { SpeedInsights } from "@vercel/speed-insights/next";
 import { getPortalRevisions } from '@/lib/portalRevisionQueries';
 import { PersistentDashboardShell } from '@/components/layout/DashboardShell';
+import { prisma } from '@/lib/prisma';
+import { mediaAccess, mediaAccessFields } from '@/lib/mediaPilot';
+import { canUseOfficerSubmissionPilot, isPilotLeadershipRole } from '@/lib/pilotLeadership';
 
 const geistSans = Geist({
   variable: "--font-geist-sans",
@@ -40,13 +43,18 @@ export default async function RootLayout({
     (session?.user?.activeRole as UserRole | undefined) ||
     (session?.user?.role as UserRole | undefined) ||
     UserRole.LOAN_OFFICER;
-  const initialRevisions = session?.user?.id && initialRole !== UserRole.MEDIA
-    ? await getPortalRevisions().catch(() => undefined)
-    : undefined;
   const availableRoles =
     ((session?.user?.roles as UserRole[] | undefined) || []).length > 0
       ? (session?.user?.roles as UserRole[])
       : [initialRole];
+  const id = session?.user?.id;
+  const candidate = id && (initialRole === UserRole.MEDIA || isPilotLeadershipRole(initialRole) ||
+    canUseOfficerSubmissionPilot(id, initialRole, availableRoles));
+  const [initialRevisions, pilotUser] = await Promise.all([
+    id && initialRole !== UserRole.MEDIA ? getPortalRevisions().catch(() => undefined) : undefined,
+    candidate ? prisma.user.findUnique({ where: { id }, select: mediaAccessFields }).catch(() => null) : null,
+  ]);
+  const pilotRole = mediaAccess(pilotUser, initialRole) ? initialRole : undefined;
 
   return (
     <html lang="en">
@@ -55,7 +63,7 @@ export default async function RootLayout({
       >
         <Providers session={session}>
           <ImpersonationProvider initialRole={initialRole} availableRoles={availableRoles}>
-            <PersistentDashboardShell initialRevisions={initialRevisions}>{children}</PersistentDashboardShell>
+            <PersistentDashboardShell initialRevisions={initialRevisions} pilotRole={pilotRole}>{children}</PersistentDashboardShell>
           </ImpersonationProvider>
           <SpeedInsights />
         </Providers>

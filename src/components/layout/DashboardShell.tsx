@@ -30,7 +30,7 @@ type DashboardShellProps = {
   user: { name: string; role: string };
 };
 
-function DashboardContent({ children, user }: DashboardShellProps) {
+function DashboardContent({ children, user, uiPilot = false }: DashboardShellProps & { uiPilot?: boolean }) {
   const { activeRole, availableRoles, setActiveRole } = useImpersonation();
   const [sidebarCollapsed, setSidebarCollapsed] = React.useState(false);
   const [mobileSidebarOpen, setMobileSidebarOpen] = React.useState(false);
@@ -139,8 +139,9 @@ function DashboardContent({ children, user }: DashboardShellProps) {
   }, []);
 
   return (
-    <div className="h-[100dvh] overflow-hidden app-shell-bg">
+    <div className="h-[100dvh] overflow-hidden app-shell-bg" data-ui-pilot={uiPilot ? 'on' : undefined}>
       <Sidebar
+        pilot={uiPilot}
         collapsed={sidebarCollapsed}
         mobileOpen={mobileSidebarOpen}
         onCloseMobile={() => setMobileSidebarOpen(false)}
@@ -151,6 +152,7 @@ function DashboardContent({ children, user }: DashboardShellProps) {
         }`}
       >
         <TopNav
+          pilot={uiPilot}
           user={displayUser}
           availableRoles={availableRoles}
           onRoleChange={handleRoleChange}
@@ -184,7 +186,7 @@ export function DashboardShell({ children, user }: DashboardShellProps) {
 }
 
 /** Kept in RootLayout so navigation replaces only the workspace contents. */
-export function PersistentDashboardShell({ children, initialRevisions }: { children: React.ReactNode; initialRevisions?: Partial<Record<import('@/lib/portalLiveUpdates').PortalTopic, string>> }) {
+export function PersistentDashboardShell({ children, initialRevisions, pilotRole }: { children: React.ReactNode; pilotRole?: UserRole; initialRevisions?: Partial<Record<import('@/lib/portalLiveUpdates').PortalTopic, string>> }) {
   const pathname = usePathname();
   const router = useRouter();
   const { data: session, status } = useSession();
@@ -229,7 +231,7 @@ export function PersistentDashboardShell({ children, initialRevisions }: { child
     activeRole !== UserRole.ONBOARDING && portalRoute;
   if (!showShell) return <DashboardShellContext.Provider value="bare">{children}</DashboardShellContext.Provider>;
   const workspace = (
-    <DashboardContent key={identity} user={{ name: session?.user?.name || 'User', role: activeRole }}>
+    <DashboardContent key={identity} uiPilot={pilotRole === activeRole} user={{ name: session?.user?.name || 'User', role: activeRole }}>
       {children}
     </DashboardContent>
   );

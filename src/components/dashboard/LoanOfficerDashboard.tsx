@@ -1,8 +1,11 @@
 import React, { useState } from 'react';
-import { ClipboardCheck, ShieldCheck } from 'lucide-react';
+import { ArrowUpRight, ClipboardCheck, ShieldCheck } from 'lucide-react';
 import { NewTaskModal } from '@/components/loanOfficer/NewTaskModal';
 import type { DashboardSummary, DashboardRequestPage } from '@/lib/dashboardSummary';
 import { RecentDashboardRequests } from './RecentDashboardRequests';
+import styles from './CompactOverview.module.css';
+
+type RequestType = 'PLUS_ONE' | 'DISCLOSURES' | 'QC';
 
 type LoanOfficerDashboardProps = {
   compactRequests?: boolean;
@@ -23,6 +26,58 @@ type LoanOfficerDashboardProps = {
   qcEnabled?: boolean;
 };
 
+function CompactRequests({
+  openTaskModal, disclosureEnabled, qcEnabled, pilotOfficer,
+}: Pick<LoanOfficerDashboardProps, 'disclosureEnabled' | 'qcEnabled' | 'pilotOfficer'> & {
+  openTaskModal: (type: RequestType) => void;
+}) {
+  const actions = [
+    {
+      type: 'PLUS_ONE', title: 'Submit +1', hint: 'Log a new client',
+      enabled: true, icon: <b>+1</b>, color: styles.mint,
+    },
+    {
+      type: 'DISCLOSURES', title: 'Submit for Disclosures', hint: 'Send initial documents',
+      enabled: disclosureEnabled, icon: <ClipboardCheck size={22} />, color: styles.blue,
+    },
+    {
+      type: 'QC', title: 'Submit for Processing',
+      hint: pilotOfficer ? 'Send a Pilot test file' : 'Send a complete file',
+      enabled: qcEnabled, icon: <ShieldCheck size={22} />, color: styles.violet,
+    },
+  ] as const;
+
+  return (
+    <div className={styles.requests}>
+      <div className={styles.grid}>
+        {actions.map(({ type, title, hint, enabled, icon, color }) => {
+          // Only ordinary helper text may collapse on small screens.
+          const showNotice = !enabled || (type === 'QC' && pilotOfficer);
+          return (
+            <button
+              key={type}
+              type="button"
+              className={styles.tile}
+              disabled={!enabled}
+              title={enabled ? title : `${title} is disabled for this user by Admin.`}
+              onClick={enabled ? () => openTaskModal(type) : undefined}
+            >
+              <span className={`${styles.icon} ${color}`} aria-hidden="true">{icon}</span>
+              <span className={styles.copy}>
+                <strong>{title}</strong>
+                <span className={showNotice ? undefined : styles.hint}>
+                  {enabled ? hint : 'Disabled by Admin'}
+                </span>
+              </span>
+              {enabled && <ArrowUpRight aria-hidden="true" className={styles.arrow} size={17} />}
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
 export function LoanOfficerDashboard({
   compactRequests = false,
   pilotOfficer,
@@ -36,10 +91,10 @@ export function LoanOfficerDashboard({
   qcEnabled = false,
 }: LoanOfficerDashboardProps) {
   const [showNewTask, setShowNewTask] = useState(false);
-  const [initialTaskType, setInitialTaskType] = useState<'PLUS_ONE' | 'DISCLOSURES' | 'QC'>('DISCLOSURES');
+  const [initialTaskType, setInitialTaskType] = useState<RequestType>('DISCLOSURES');
   const { pendingCount, inProgressCount, completedCount } = requestSummary;
 
-  const openTaskModal = (type: 'PLUS_ONE' | 'DISCLOSURES' | 'QC') => {
+  const openTaskModal = (type: RequestType) => {
     setInitialTaskType(type);
     setShowNewTask(true);
   };
@@ -47,6 +102,14 @@ export function LoanOfficerDashboard({
   return (
     <div className="space-y-8">
       {/* Primary Action Cards */}
+      {compactRequests ? (
+        <CompactRequests
+          openTaskModal={openTaskModal}
+          disclosureEnabled={disclosureEnabled}
+          qcEnabled={qcEnabled}
+          pilotOfficer={pilotOfficer}
+        />
+      ) : (
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         <button
           type="button"
@@ -168,6 +231,7 @@ export function LoanOfficerDashboard({
           </div>
         </button>
       </div>
+      )}
 
       {!compactRequests && <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
         <div className="bg-white p-6 rounded-xl border border-slate-200 shadow-sm">

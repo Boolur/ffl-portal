@@ -20,11 +20,15 @@ vi.mock('@/lib/leaderboardAccess', async () => import('../../lib/leaderboardAcce
 vi.mock('@/lib/onboardingFeature', async () => import('../../lib/onboardingFeature'));
 import { Sidebar } from './Sidebar';
 
-function links(role: string, collapsed = false) {
+function sidebar(role: string, collapsed = false, pilot = false, mobileOpen = false) {
   state.role = role;
-  const markup = renderToStaticMarkup(
-    <Sidebar collapsed={collapsed} mobileOpen={false} onCloseMobile={() => {}} />
+  return renderToStaticMarkup(
+    <Sidebar pilot={pilot} collapsed={collapsed} mobileOpen={mobileOpen} onCloseMobile={() => {}} />
   );
+}
+
+function links(role: string, collapsed = false, pilot = false) {
+  const markup = sidebar(role, collapsed, pilot);
   return Array.from(markup.matchAll(/<a [^>]*href="([^"]+)"/g), match => match[1]);
 }
 
@@ -42,5 +46,35 @@ describe('active role navigation', () => {
 
   it.each(['ONBOARDING', 'VA', 'QC'])('keeps Team hidden for %s', role => {
     expect(links(role)).not.toContain('/team');
+  });
+});
+
+describe('Pilot sidebar', () => {
+  it.each(['ADMIN_III', 'ADMIN_II', 'ADMIN_I', 'MANAGER', 'LOAN_OFFICER', 'LOA', 'PROCESSOR_SR',
+    'PROCESSOR_JR', 'DISCLOSURE_SPECIALIST', 'PROCESSING_MANAGER', 'MEDIA'])(
+    'keeps exactly the same authorized links for %s', role => {
+      const standard = links(role).sort();
+      expect(links(role, false, true).sort()).toEqual(standard);
+      expect(links(role, true, true).sort()).toEqual(standard);
+    }
+  );
+
+  it('groups Media links only in Pilot and marks the current page', () => {
+    expect(sidebar('MEDIA')).not.toContain('<h2>');
+    const markup = sidebar('MEDIA', false, true);
+    expect(markup.match(/<h2>[^<]+<\/h2>/g)).toEqual([
+      '<h2>Workspace</h2>', '<h2>Performance</h2>', '<h2>Directory</h2>',
+    ]);
+    expect(markup).toMatch(/<a [^>]*aria-current="page"[^>]*href="\/team"/);
+  });
+
+  it('labels collapsed links and restores full text when the mobile drawer opens', () => {
+    const collapsed = sidebar('MEDIA', true, true);
+    expect(collapsed).not.toContain('<h2>');
+    expect(collapsed).toContain('aria-label="Team"');
+    const drawer = sidebar('MEDIA', true, true, true);
+    expect(drawer).toContain('aria-label="Close navigation"');
+    expect(drawer).toContain('>Team</span>');
+    expect(drawer).toContain('<h2>Directory</h2>');
   });
 });

@@ -39,7 +39,7 @@ const read = (query = '') => GET(new NextRequest(endpoint + query));
 
 function login(role = 'LOAN_OFFICER', roles = [role, 'ADMIN_III'], overrides = {}) {
   db.token.mockResolvedValue({ id: 'viewer', role: roles[0], activeRole: role });
-  db.user.findUnique.mockResolvedValue({ id: 'viewer', email: 'mmahjoub@bisuhomeloans.com',
+  db.user.findUnique.mockResolvedValue({ id: 'viewer', email: 'pilot@example.test',
     active: true, role: roles[0], roles, loanOfficerPilotEnabled: true, pilotViewEnabled: true, ...overrides });
 }
 
@@ -84,9 +84,20 @@ describe('media API', () => {
     expect(db.token).not.toHaveBeenCalled();
   });
 
+  it.each(['ADMIN_I','ADMIN_II','ADMIN_III','MANAGER','PROCESSING_MANAGER','LOAN_OFFICER'])(
+    'follows the existing switch for any eligible %s without granting edit access', async role => {
+      login(role, [role, 'ADMIN_III'], { email: 'different@example.test' });
+      expect((await read()).status).toBe(200);
+      expect((await post({action:'save',input})).status).toBe(403);
+      expect(db.mediaPost.create).not.toHaveBeenCalled();
+    });
+
+  it('rejects an ordinary officer without the switch even when a stale flag is set', async () => {
+    login('LOAN_OFFICER', ['LOAN_OFFICER']);
+    expect((await read()).status).toBe(403);
+  });
+
   it.each([
-    ['ADMIN_III', { email: 'other@bisuhomeloans.com' }],
-    ['LOAN_OFFICER', { email: 'mmahjoub+test@bisuhomeloans.com' }],
     ['LOAN_OFFICER', { loanOfficerPilotEnabled: false }],
     ['MANAGER', { pilotViewEnabled: false }],
     ['PROCESSOR_JR', {}],

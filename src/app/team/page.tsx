@@ -8,15 +8,25 @@ import { prisma } from '@/lib/prisma';
 import { TeamDirectory } from '@/components/admin/TeamDirectory';
 import { getTeamMembers } from '@/app/actions/teamActions';
 import { TeamManagement } from '@/components/admin/TeamManagement';
+import { TeamProfilesProvider } from '../../components/admin/TeamProfilesProvider';
+import { TeamPortraitSetup } from '../../components/admin/TeamPortraitSetup';
+import { loadTeamProfiles } from '../../lib/teamProfiles';
 
 export default async function TeamPage() {
   const actor = await getDirectoryActor();
   if (!actor) redirect('/');
   const user = { name: actor.name, role: actor.role };
   if (canAccessTeamPage([actor.role])) {
+    const members = await getTeamMembers();
+    const panel = <TeamManagement members={members} currentUserId={actor.id} />;
     return (
       <DashboardShell user={user}>
-        <TeamManagement members={await getTeamMembers()} currentUserId={actor.id} />
+        {actor.uiPilot ? (
+          <TeamProfilesProvider feed={loadTeamProfiles(members)}>
+            {panel}
+            <TeamPortraitSetup />
+          </TeamProfilesProvider>
+        ) : panel}
       </DashboardShell>
     );
   }
@@ -28,9 +38,12 @@ export default async function TeamPage() {
     orderBy: [{ name: 'asc' }, { email: 'asc' }],
     select: { name: true, email: true, role: true },
   });
+  const directory = <TeamDirectory members={members} />;
   return (
     <DashboardShell user={user}>
-      <TeamDirectory members={members} />
+      {actor.uiPilot ? (
+        <TeamProfilesProvider feed={loadTeamProfiles(members)}>{directory}</TeamProfilesProvider>
+      ) : directory}
     </DashboardShell>
   );
 }

@@ -3,6 +3,7 @@
 import { PortalLoadingState } from '@/components/layout/PortalLoadingState';
 
 import React from 'react';
+import Link from 'next/link';
 import { DashboardShell } from '@/components/layout/DashboardShell';
 import { LoanOfficerDashboard } from '@/components/dashboard/LoanOfficerDashboard';
 import { DisclosureOverview } from '@/components/dashboard/DisclosureOverview';
@@ -16,6 +17,7 @@ import { loadDashboardSnapshot } from '@/app/actions/dashboardActions';
 import { usePortalRefresh } from '@/lib/usePortalRefresh';
 import { PortalMedia } from '@/components/media/PortalMedia';
 import type { MediaFeed } from '@/lib/media';
+import styles from './CompactOverview.module.css';
 
 type DashboardWrapperProps = {
   mediaEnabled?: boolean;
@@ -44,22 +46,22 @@ type DashboardWrapperProps = {
 
 function RequestStatus({ requests }: { requests: DashboardSummary['requests'] }) {
   const statuses = [
-    { label: 'Pending', count: requests.pendingCount, dot: 'bg-amber-500' },
-    { label: 'In Progress', count: requests.inProgressCount, dot: 'bg-blue-500' },
-    { label: 'Completed', count: requests.completedCount, dot: 'bg-emerald-500' },
+    { label: 'Pending', count: requests.pendingCount, dot: '#eaa023' },
+    { label: 'In Progress', count: requests.inProgressCount, dot: '#3879f4' },
+    { label: 'Completed', count: requests.completedCount, dot: '#12aa7d' },
   ];
   return (
-    <ul aria-label="Request Status" className="grid max-w-full grid-cols-3 divide-x divide-slate-200 rounded-xl border border-slate-200 bg-white py-2 text-xs font-medium text-slate-600 sm:flex">
-      {statuses.map(({ label, count, dot }) => (
-        <li key={label} className="flex flex-col items-center gap-0.5 px-2 text-center sm:flex-row sm:gap-1.5 sm:px-3.5">
-          <span className="flex items-center gap-1.5 text-sm font-bold tabular-nums text-slate-900">
-            <span aria-hidden="true" className={`size-1.5 rounded-full ${dot}`} />
-            {count}
-          </span>
-          {label}
-        </li>
-      ))}
-    </ul>
+    <Link className={styles.status} href="/tasks" title="View Tasks">
+      <span className="sr-only">View Tasks</span>
+      <ul aria-label="Request Status">
+        {statuses.map(({ label, count, dot }) => (
+          <li key={label}>
+            <b><span aria-hidden="true" style={{ backgroundColor: dot }} />{count}</b>
+            {label}
+          </li>
+        ))}
+      </ul>
+    </Link>
   );
 }
 
@@ -166,14 +168,12 @@ function DashboardContent({
   );
   return (
     <>
-      <div className="app-page-header">
-        {compactRequests ? (
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>{heading}</div>
-            <RequestStatus requests={summary.requests} />
-          </div>
-        ) : heading}
-      </div>
+      {compactRequests ? (
+        <div className={styles.heading}>
+          <h1>{currentRoleContent.title}</h1>
+          <RequestStatus requests={summary.requests} />
+        </div>
+      ) : <div className="app-page-header">{heading}</div>}
       {error && <p role="status" className="text-xs text-muted-foreground">{error} <button type="button" className="app-btn-secondary" onClick={refresh}>Retry</button></p>}
 
       {isLoanDashboard && (
@@ -225,7 +225,7 @@ function DashboardContent({
       )}
 
       {activeRole === UserRole.QC && <QcOverview summary={summary.processing} />}
-      {mediaEnabled && <div className="mt-8"><PortalMedia initialFeed={initialFeed} /></div>}
+      {mediaEnabled && <div className={compactRequests ? styles.feed : 'mt-8'}><PortalMedia initialFeed={initialFeed} /></div>}
     </>
   );
 }
