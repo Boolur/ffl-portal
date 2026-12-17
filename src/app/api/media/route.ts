@@ -1,13 +1,15 @@
+import { createHash } from 'node:crypto';
 import type { Prisma } from '@prisma/client';
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { authorizeMedia } from '@/lib/mediaAuth';
 import { MediaAudienceError, resolveMediaAudience } from '@/lib/mediaAudience';
 import { queueMediaInvites, inviteSenderReady } from '@/lib/mediaInvites';
+import { createTeamsLink, MediaTeamsError } from '@/lib/mediaTeams';
 import { MediaFileError, prepareMediaFiles, claimMediaFiles, removeMediaFiles } from '@/lib/mediaStorage';
 import { loadMediaFeed, visibility, type Viewer } from '@/lib/mediaFeed';
 import {
-  isMediaInstant, validateMediaInput, WELCOME_PANEL_ID,
+  isMediaInstant, isTeamsJoinLink, validateMediaInput, WELCOME_PANEL_ID,
   type MediaCommand, type MediaInput,
 } from '@/lib/media';
 
@@ -52,6 +54,10 @@ function imageFields(image: string) {
   };
 }
 
+function invitesOnPublish(input: MediaInput) {
+  return input.kind === 'event' && (input.eventType === 'meeting' || !!input.inviteOnPublish);
+}
+
 function postFields(input: MediaInput, viewer: Viewer, recipientIds: string[]) {
   const event = input.kind === 'event';
   // Whitelist fields so request JSON cannot set authorship or write relations.
@@ -65,7 +71,7 @@ function postFields(input: MediaInput, viewer: Viewer, recipientIds: string[]) {
     phone: input.kind === 'contact' ? input.phone?.trim() ?? '' : '',
     preset: input.preset || '', eventType: event && input.eventType || 'event',
     audience: event && input.audience || {}, recipientIds,
-    inviteOnPublish: event && (input.eventType === 'meeting' || !!input.inviteOnPublish),
+    inviteOnPublish: invitesOnPublish(input),
     imageUrl: '', ...imageFields(input.image),
   };
 }
@@ -94,6 +100,32 @@ async function syncInvitations(tx: Prisma.TransactionClient, event: CalendarEven
   const removed = invited.filter(id => !next.has(id));
   if (removed.length) await queueMediaInvites(tx, event, removed, 'CANCEL');
   if (next.size) await queueMediaInvites(tx, event, [...next], 'REQUEST');
+}
+
+// Derive an editor-specific UUIDv8 for a new meeting. Both Graph and the post
+// primary key can then deduplicate a retry even if the first response was lost.
+function meetingPostId(editor: string, requestId: string) {
+  const bytes = createHash('sha256').update(JSON.stringify(['media', editor, requestId.toLowerCase()])).digest();
+  bytes[6] = (bytes[6] & 0x0f) | 0x80;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = bytes.toString('hex', 0, 16);
+  return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join('-');
+}
+
+async function checkAudience(input: MediaInput, tx?: Prisma.TransactionClient) {
+  const recipients = input.kind === 'event' && input.audience ? await resolveMediaAudience(input.audience, tx) : [];
+  const preview = input.recipientIds ?? [];
+  if (preview.length !== recipients.length || recipients.some(userId => !preview.includes(userId))) {
+    return failure(409, 'The audience changed. Reopen this event and check the recipients.');
+  }
+  if (!input.published || !invitesOnPublish(input)) return { recipients, notify: [] };
+  const notify = input.emailIds ?? [];
+  if (!notify.length || notify.some(userId => !recipients.includes(userId))) {
+    return failure(400, 'Select an audience with eligible Outlook recipients.');
+  }
+  if (!input.end || new Date(input.end) <= new Date()) return failure(400, 'Choose an event that has not ended.');
+  if (!inviteSenderReady()) return failure(503, 'Outlook invitations are unavailable. Save as a draft and check the Microsoft sender.');
+  return { recipients, notify };
 }
 
 async function applyCommand(command: MediaCommand, viewer: Viewer) {
@@ -139,8 +171,9 @@ async function applyCommand(command: MediaCommand, viewer: Viewer) {
     return failure(400, 'Invalid item version.');
   }
   const input = command.action === 'save' ? command.input : undefined;
+  const teamsRequestId = command.action === 'save' ? command.teamsRequestId : undefined;
   if (command.action === 'save') {
-    const error = validateMediaInput(command.input);
+    const error = validateMediaInput(command.input, teamsRequestId);
     if (error) return failure(400, error);
     if (id === WELCOME_PANEL_ID && (command.input.kind !== 'announcement' || command.input.featured)) {
       return failure(400, 'The Welcome Panel has its own spot in Highlights.');
@@ -150,40 +183,60 @@ async function applyCommand(command: MediaCommand, viewer: Viewer) {
     }
   }
 
+  const where = { id, updatedAt: command.updatedAt ? new Date(command.updatedAt) : undefined };
+  const original = async (db: Pick<Prisma.TransactionClient, 'mediaPost'>) => {
+    if (!id) return null;
+    const old = await db.mediaPost.findFirst({ where, select: {
+      id: true, kind: true, published: true, title: true, description: true, location: true, url: true, start: true, end: true,
+      assets: true, recipientIds: true, inviteOnPublish: true, preset: true, phone: true, eventType: true,
+    } });
+    if (!old) return conflict();
+    if (!input) return old;
+    // An older browser must refresh before editing files or invitation rules it cannot display.
+    if ((old.assets.length && (!input.files || input.coverFile === undefined)) ||
+        ((old.recipientIds.length || old.inviteOnPublish) && !input.audience) ||
+        (old.preset && input.preset === undefined) || (old.phone && input.phone === undefined) ||
+        (old.eventType !== 'event' && !input.eventType)) return conflict();
+    if (teamsRequestId && (old.kind !== 'event' || old.eventType !== 'meeting' || old.published || isTeamsJoinLink(old.url))) {
+      return conflict();
+    }
+    return old;
+  };
+
   const files = [...(input?.files ?? []), ...(input?.coverFile ? [input.coverFile] : [])];
   const prepared = await prepareMediaFiles(files, viewer.id, id);
+  const generatedId = !id && teamsRequestId ? meetingPostId(viewer.id, teamsRequestId) : undefined;
+  let teamsUrl = '';
+  if (input && teamsRequestId) {
+    // Never hold a transaction open across a Microsoft request. Check everything
+    // we can first and check again at write time in case the roster or post changed.
+    if (generatedId && await prisma.mediaPost.findUnique({ where: { id: generatedId }, select: { id: true } })) return conflict();
+    const previous = await original(prisma);
+    if (previous instanceof NextResponse) return previous;
+    const audience = await checkAudience(input);
+    if (audience instanceof NextResponse) return audience;
+    teamsUrl = await createTeamsLink({
+      externalId: `bisu-media-${id ?? generatedId}`, subject: input.title.trim(),
+      startDateTime: new Date(input.start).toISOString(), endDateTime: new Date(input.end).toISOString(),
+    });
+    if (!isTeamsJoinLink(teamsUrl)) return failure(503, 'Microsoft did not return a valid Teams join link. Try again.');
+  }
   const result = await prisma.$transaction(async tx => {
-    const where = { id, updatedAt: command.updatedAt ? new Date(command.updatedAt) : undefined };
-    const old = id ? await tx.mediaPost.findFirst({ where, select: {
-      id: true, kind: true, title: true, description: true, location: true, url: true, start: true, end: true,
-      assets: true, recipientIds: true, inviteOnPublish: true, preset: true, phone: true, eventType: true,
-    } }) : null;
-    if (id && !old) return conflict();
+    const old = await original(tx);
+    if (old instanceof NextResponse) return old;
     if (!input) {
       if (!old || !(await tx.mediaPost.deleteMany({ where })).count) return conflict();
       if (old.kind === 'event') await syncInvitations(tx, old, false, [], []);
     } else {
-      // An older browser must refresh before editing files or invitation rules it cannot display.
-      if (old && ((old.assets.length && (!input.files || input.coverFile === undefined)) ||
-          ((old.recipientIds.length || old.inviteOnPublish) && !input.audience) ||
-          (old.preset && input.preset === undefined) || (old.phone && input.phone === undefined) ||
-          (old.eventType !== 'event' && !input.eventType))) return conflict();
-      const recipients = input.kind === 'event' && input.audience ? await resolveMediaAudience(input.audience, tx) : [];
-      const preview = input.recipientIds ?? [];
-      if (preview.length !== recipients.length || recipients.some(userId => !preview.includes(userId))) {
-        return failure(409, 'The audience changed. Reopen this event and check the recipients.');
-      }
-      const fields = postFields(input, viewer, recipients);
-      const notify = fields.inviteOnPublish && fields.published ? input.emailIds ?? [] : [];
-      if (fields.inviteOnPublish && fields.published) {
-        if (!notify.length || notify.some(userId => !recipients.includes(userId))) {
-          return failure(400, 'Select an audience with eligible Outlook recipients.');
-        }
-        if (!fields.end || fields.end <= new Date()) return failure(400, 'Choose an event that has not ended.');
-        if (!inviteSenderReady()) return failure(503, 'Outlook invitations are unavailable. Save as a draft and check the Microsoft sender.');
-      }
+      const audience = await checkAudience(input, tx);
+      if (audience instanceof NextResponse) return audience;
+      const { recipients, notify } = audience;
+      const fields = postFields({ ...input, url: teamsUrl || input.url }, viewer, recipients);
       if (id && !(await tx.mediaPost.updateMany({ where: { ...where, kind: input.kind }, data: fields })).count) return conflict();
-      const postId = id ?? (await tx.mediaPost.create({ data: fields, select: { id: true } })).id;
+      if (generatedId && !(await tx.mediaPost.createMany({ data: [{ ...fields, id: generatedId }], skipDuplicates: true })).count) {
+        return conflict();
+      }
+      const postId = id ?? generatedId ?? (await tx.mediaPost.create({ data: fields, select: { id: true } })).id;
       await claimMediaFiles(tx, prepared, viewer.id, id);
       if (old?.assets.length) await tx.mediaAsset.deleteMany({ where: { postId } });
       if (prepared.length) await tx.mediaAsset.createMany({ data: prepared.map(file => ({ ...file, postId })) });
@@ -218,6 +271,7 @@ export async function POST(req: NextRequest) {
     if (error) return error;
     return await feed(viewer);
   } catch (error) {
+    if (error instanceof MediaTeamsError) return failure(503, error.message);
     if (error instanceof MediaFileError || error instanceof MediaAudienceError) return failure(400, error.message);
     return unavailable();
   }

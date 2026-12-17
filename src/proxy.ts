@@ -127,6 +127,10 @@ const authProxy = withAuth({
         return mediaWorkspaceAvailable() && canViewTeamDirectory(effectiveRole) &&
           (req.method === 'GET' || req.method === 'POST');
       }
+      if (['/api/media/groups', '/api/media/teams', '/api/media/teams/callback'].includes(req.nextUrl.pathname)) {
+        return mediaWorkspaceAvailable() && normalizedRole === UserRole.MEDIA &&
+          (req.method === 'GET' || (req.nextUrl.pathname === '/api/media/teams' && req.method === 'POST'));
+      }
       if (['/api/media', '/api/media/files', '/api/media/audience'].includes(req.nextUrl.pathname)) {
         return mediaWorkspaceAvailable() &&
           (req.method === 'GET' || req.method === 'POST' ||

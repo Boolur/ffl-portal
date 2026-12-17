@@ -324,6 +324,14 @@ enum MediaReply {
   declined
 }
 
+// One delegated organizer per Microsoft tenant and app, never per editor.
+model MediaTeamsConnection {
+  id             String   @id
+  encryptedGrant String
+  connectedById  String
+  updatedAt      DateTime @updatedAt
+}
+
 model MediaPost {
   id          String       @id @default(uuid())
   kind        MediaKind

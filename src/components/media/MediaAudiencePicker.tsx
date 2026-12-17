@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { ChevronDown, MapPin, Users } from 'lucide-react';
+import { ChevronDown, Mail, MapPin, Users } from 'lucide-react';
 import type { MediaAudience } from '../../lib/media';
 import {
   audienceFields, branchCodes, hasMediaAudience, previewMediaAudience,
@@ -51,6 +51,90 @@ function Search({ value, onChange, placeholder }: {
   return <input type="search" value={value} onChange={event => onChange(event.target.value)}
     onKeyDown={event => { if (event.key === 'Enter') event.preventDefault(); }}
     aria-label={placeholder} placeholder={placeholder} />;
+}
+
+type DistributionList = { id: string; name: string };
+type ListMembers = { people: string[]; unmatched: number };
+
+// Each list selection mounts a fresh lookup. Changing lists or leaving the tab
+// aborts the previous request and clears its preview before another can be added.
+function useDistributionLookup<T>(url: string) {
+  const [result, setResult] = useState<T | null>(null);
+  const [error, setError] = useState('');
+  const [revision, setRevision] = useState(0);
+  useEffect(() => {
+    const controller = new AbortController();
+    void fetch(url, { cache: 'no-store', signal: controller.signal }).then(async response => {
+      const data = await response.json();
+      if (controller.signal.aborted) return;
+      if (!response.ok) setError(data.error || 'Could not load distribution lists.');
+      else setResult(data);
+    }).catch(() => {
+      if (!controller.signal.aborted) setError('Could not reach Microsoft. Try again or choose people directly.');
+    });
+    return () => controller.abort();
+  }, [url, revision]);
+  const status = error ? <div className="ma-actions">
+    <span className="ma-error" role="alert">{error}</span>
+    <button type="button" onClick={() => { setError(''); setRevision(n => n + 1); }}>Retry</button>
+  </div> : <span className="me-hint" role="status">Loading from Microsoft…</span>;
+  return { result, status };
+}
+
+type ListProps = Pick<Props, 'value' | 'onChange'> & { directory: AudiencePerson[] };
+
+export function distributionSelection(value: MediaAudience, directory: AudiencePerson[], members: ListMembers) {
+  const ids = new Set(members.people);
+  const matched = directory.filter(person => ids.has(person.id));
+  const people = [...new Set([...value.people, ...matched.map(person => person.id)])];
+  return {
+    matched, skipped: members.unmatched + ids.size - matched.length,
+    next: { ...value, people }, additions: people.length - value.people.length,
+  };
+}
+
+function DistributionMembers({ id, value, directory, onChange }: ListProps & { id: string }) {
+  const { result, status } = useDistributionLookup<ListMembers>('/api/media/groups?id=' + encodeURIComponent(id));
+  if (!result) return status;
+  return <DistributionPreview value={value} directory={directory} onChange={onChange} members={result} />;
+}
+
+export function DistributionPreview({ value, directory, onChange, members }: ListProps & { members: ListMembers }) {
+  const { matched, skipped, next, additions } = distributionSelection(value, directory, members);
+  return <>
+    {skipped > 0 && <div className="ma-warning" role="alert">
+      {skipped === 1 ? '1 member' : skipped + ' members'} could not be matched to eligible staff and will be skipped.
+    </div>}
+    {matched.length ? <>
+      <div className="ma-list" role="list" aria-label="Distribution list preview">
+        {matched.map(person => <div className="ma-row" role="listitem" key={person.id}>
+          <span>{person.name}</span>
+          {!person.canEmail && <small>Portal only</small>}
+          {value.people.includes(person.id) && <small>In People</small>}
+        </div>)}
+      </div>
+      {additions ? <button type="button" className="me-secondary" onClick={() => onChange(next)}>
+        Add {additions} to People
+      </button> : <strong role="status">All matching members are in People.</strong>}
+    </> : <span className="me-hint">No eligible staff in this list.</span>}
+  </>;
+}
+
+function DistributionPicker(props: ListProps) {
+  const { result, status } = useDistributionLookup<{ groups: DistributionList[] }>('/api/media/groups');
+  const [id, setId] = useState('');
+  if (!result) return status;
+  if (!result.groups.length) return <span className="me-hint">No Microsoft distribution lists available.</span>;
+  return <>
+    <label>Microsoft distribution list
+      <select value={id} onChange={event => setId(event.target.value)}>
+        <option value="">Choose a list</option>
+        {result.groups.map(group => <option key={group.id} value={group.id}>{group.name}</option>)}
+      </select>
+    </label>
+    <span className="me-hint">Review the current members, then add them to People. Later list changes won’t update this meeting.</span>
+    {id && <DistributionMembers key={id} id={id} {...props} />}
+  </>;
 }
 
 function BranchEditor({ people, onClose, onRefresh }: {
@@ -138,7 +222,8 @@ export function MediaAudiencePicker({ meeting, value, onChange, onRecipients, on
   const [error, setError] = useState('');
   const [open, setOpen] = useState(false);
   const [managing, setManaging] = useState(false);
-  const [field, setField] = useState<AudienceField>(meeting ? 'people' : 'roles');
+  const [tab, setTab] = useState<AudienceField | 'lists'>(meeting ? 'people' : 'roles');
+  const field = tab === 'lists' ? 'people' : tab;
   const [search, setSearch] = useState('');
   const selected = hasMediaAudience(value);
   const needsDirectory = !directory && (open || selected);
@@ -196,7 +281,7 @@ export function MediaAudiencePicker({ meeting, value, onChange, onRecipients, on
         recipients.length === 1 ? '1 person' : recipients.length + ' people'}</span>
       <ChevronDown size={16} aria-hidden />
     </button>
-    {!selected && <div className="me-hint">{meeting ? 'Select people, roles, teams or branches to invite.' :
+    {!selected && <div className="me-hint">{meeting ? 'Invite people by name, distribution list, role, team or branch.' :
       'All staff can see this event when published. Choose an audience to limit access or send invitations.'}</div>}
     {error && needsDirectory && <div className="ma-actions">
       <span className="ma-error" role="alert">{error}</span>
@@ -212,18 +297,21 @@ export function MediaAudiencePicker({ meeting, value, onChange, onRecipients, on
     {open && directory && !managing && <div className="ma-panel">
       <span className="me-hint">Select any combination. People in more than one group count once.</span>
       <div className="ma-tabs" role="group" aria-label="Select audience by">
-        {audienceFields.map(key => <button key={key} type="button" aria-pressed={field === key}
-          onClick={() => { setField(key); setSearch(''); }}>
+        {audienceFields.map(key => <button key={key} type="button" aria-pressed={tab === key}
+          onClick={() => { setTab(key); setSearch(''); }}>
           {labels[key]}{value[key].length > 0 && <span>{value[key].length}</span>}
         </button>)}
+        {meeting && <button type="button" aria-label="Distribution lists" aria-pressed={tab === 'lists'}
+          onClick={() => { setTab('lists'); setSearch(''); }}><Mail size={14} aria-hidden />Lists</button>}
       </div>
+      {tab === 'lists' && <DistributionPicker value={value} directory={people} onChange={onChange} />}
       {field === 'teams' && <span className="me-hint">Teams include active members and managers.</span>}
       {field === 'branches' && <button type="button" className="me-secondary" onClick={() => manageBranches(true)}>
         <MapPin size={15} aria-hidden />Manage branches
       </button>}
-      {(field === 'people' || options.length > 12) && <Search value={search} onChange={setSearch}
+      {tab !== 'lists' && (field === 'people' || options.length > 12) && <Search value={search} onChange={setSearch}
         placeholder={'Search ' + labels[field].toLowerCase()} />}
-      <div className={'ma-list' + (field === 'people' ? '' : ' ma-multi')}>
+      {tab !== 'lists' && <div className={'ma-list' + (field === 'people' ? '' : ' ma-multi')}>
         {visible.map(option => <label key={option.id} className="ma-row">
           <input type="checkbox" checked={value[field].includes(option.id)} onChange={() => toggle(option.id)} />
           <span>{option.name}{option.detail && <small>{option.detail}</small>}</span>
@@ -231,7 +319,7 @@ export function MediaAudiencePicker({ meeting, value, onChange, onRecipients, on
         </label>)}
         {!visible.length && <span className="me-hint">{!options.length && field === 'branches'
           ? 'Assign staff to CA, NV or another state to invite a whole branch.' : 'No matching ' + labels[field].toLowerCase() + '.'}</span>}
-      </div>
+      </div>}
       {selected && !stale && <button type="button" onClick={() => onChange(empty)}>Clear audience</button>}
     </div>}
     {managing && <BranchEditor people={people} onClose={updated => {

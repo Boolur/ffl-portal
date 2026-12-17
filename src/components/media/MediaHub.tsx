@@ -322,7 +322,7 @@ export function MediaHub({ items, editor = false, commit, reviewDate }: Props) {
       })}
       {editor && panel.view === 'edit' && <MediaEditor item={panel.item} kind={panel.kind === 'meeting' ? 'event' : panel.kind}
         meeting={panel.kind === 'meeting'} onCancel={close} welcome={panel.item?.id === WELCOME_PANEL_ID}
-        onSave={input => save({action:'save',id:panel.item?.id,updatedAt:panel.item?.updatedAt,input})}/>}
+        onSave={(input, teamsRequestId) => save({action:'save',id:panel.item?.id,updatedAt:panel.item?.updatedAt,input,teamsRequestId})}/>}
       {editor && panel.view === 'responses' && <div className="bm-padding bm-stack">
         <h3>{panel.item.title}</h3>
         {panel.item.responses?.length ? panel.item.responses.map((r,i) =>

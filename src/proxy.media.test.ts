@@ -73,6 +73,19 @@ describe('Media role', () => {
     expect((await run('/', 'POST'))?.status).toBe(307);
   });
 
+  it.each(['/api/media/groups', '/api/media/teams', '/api/media/teams/callback'])(
+    'restricts %s to the active Media workspace and the intended methods', async path => {
+      expect(await run(path)).toBeUndefined();
+      if (path === '/api/media/teams') expect(await run(path, 'POST')).toBeUndefined();
+      else expect((await run(path, 'POST'))?.status).toBe(403);
+      expect((await run(path, 'DELETE'))?.status).toBe(403);
+      expect((await run(path, 'GET', 'LOAN_OFFICER', 'MEDIA'))?.status).toBe(403);
+      expect((await run(path, 'GET', 'ADMIN_III'))?.status).toBe(403);
+      vi.stubEnv('BISU_MEDIA_ENABLED', 'false');
+      expect((await run(path))?.status).toBe(403);
+    }
+  );
+
   it.each(['/leaderboard?preset=monthly', '/lenders', '/team', '/resources'])(
     'allows Media to read %s without granting server actions', async path => {
       expect(await run(path)).toBeUndefined();

@@ -126,7 +126,7 @@ async function fetchWithTimeout(input: string, init: RequestInit, timeoutMs: num
   }
 }
 
-async function getAccessToken() {
+export async function getAccessToken() {
   if (cachedToken && cachedToken.expiresAt > Date.now()) {
     return cachedToken.value;
   }

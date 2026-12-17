@@ -96,6 +96,14 @@
 }
 .media-editor .ma-row select:focus-visible { outline: 3px solid #bfdbfe; }
 .media-editor .ma-error { color: #b91c1c; }
+.media-editor .ma-warning {
+  color: #854d0e;
+  background: #fffbeb;
+  border-radius: 8px;
+  padding: 8px 10px;
+  font-size: 12px;
+}
+.media-editor .ma-picker select { max-width: 100%; }
 .media-editor .ma-actions { display: flex; justify-content: flex-end; align-items: center; gap: 6px; flex-wrap: wrap; }
 .media-editor .ma-preview strong { color: #1d4ed8; }
 .media-editor .ma-preview .ma-list { max-height: 158px; background: #f8fafc; border-radius: 8px; }
@@ -103,5 +111,6 @@
 
 @media (max-width: 515px) {
   .media-editor .ma-tabs { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .media-editor .ma-tabs button:last-child:nth-child(odd) { grid-column: 1 / -1; }
   .media-editor .ma-row select { font-size: 16px; max-width: 46%; }
 }

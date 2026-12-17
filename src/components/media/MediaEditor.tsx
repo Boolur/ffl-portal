@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useCallback, useRef, useState } from 'react';
+import React, { useCallback, useId, useRef, useState } from 'react';
 import { Check, Globe2, Star, Trash2 } from 'lucide-react';
 import { MediaPresetPicker } from './MediaPresets';
 import { MediaAudiencePicker } from './MediaAudiencePicker';
@@ -9,7 +9,7 @@ import { useDiscardUnsavedFiles } from './mediaUploads';
 import { eventTypes, type MediaAudience, type MediaEventType, type MediaFile, safeMediaImage, validateMediaInput, type MediaInput, type MediaItem, type MediaKind } from '@/lib/media';
 import { fromPacificInput, toPacificInput } from './dates';
 import { Highlights } from './Highlights';
-import { Artwork } from './Artwork';
+import { TeamsConnection, useTeamsStatus } from './TeamsConnection';
 import './media-editor.css';
 
 type EditorProps = {
@@ -17,13 +17,18 @@ type EditorProps = {
   kind: MediaKind;
   meeting?: boolean;
   welcome?: boolean;
-  onSave: (input: MediaInput) => Promise<void>;
+  onSave: (input: MediaInput, teamsRequestId?: string) => Promise<void>;
   onCancel: () => void;
 };
 
 export function MediaEditor({ item, kind, meeting, welcome, onSave, onCancel }: EditorProps) {
   const isEvent = kind === 'event';
   const isMeeting = isEvent && (meeting || item?.eventType === 'meeting');
+  const existingLink = !!(isMeeting && item?.url);
+  const [manualLink, setManualLink] = useState(existingLink);
+  const connectFormId = useId();
+  const teams = useTeamsStatus(!!isMeeting && !existingLink);
+  const teamsRequest = useRef<string | undefined>(undefined);
   const [preview, setPreview] = useState(welcome && kind === 'announcement' ? item : undefined);
   const [image, setImage] = useState(item?.image.startsWith('/api/media/files?') ? '' : item?.image ?? '');
   const [files, setFiles] = useState<MediaFile[]>(item?.files ?? []);
@@ -87,13 +92,21 @@ export function MediaEditor({ item, kind, meeting, welcome, onSave, onCancel }: 
       setError('This time does not exist in Pacific time. Check the daylight saving change.');
       return;
     }
-    const problem = validateMediaInput(input);
+    const automatic = isMeeting && published && !manualLink;
+    // A retry after a timeout must reuse the same Microsoft meeting.
+    const teamsRequestId = automatic ? (teamsRequest.current ??= crypto.randomUUID()) : undefined;
+    const problem = validateMediaInput(input, teamsRequestId);
     if (problem) {
       setError(problem);
       return;
     }
     if (isEvent && published && invite && !recipients.emailIds.length) {
       setError('Choose at least one eligible email recipient.');
+      return;
+    }
+    if (automatic && !teams?.connected) {
+      setError(teams === undefined ? 'Checking the Teams connection. Try again in a moment.'
+        : 'Connect Microsoft Teams or use an existing Teams link before publishing.');
       return;
     }
     if (isEvent && ((published && invite) || item?.inviteStatus || (item?.published && item.inviteOnPublish))) {
@@ -105,7 +118,7 @@ export function MediaEditor({ item, kind, meeting, welcome, onSave, onCancel }: 
     setSaving(true);
     setError('');
     try {
-      await onSave(input);
+      await onSave(input, teamsRequestId);
       saved();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Unable to save. Try again.');
@@ -127,7 +140,9 @@ export function MediaEditor({ item, kind, meeting, welcome, onSave, onCancel }: 
     </button>
   );
 
-  return (
+  return <>
+    {isMeeting && !existingLink && <form hidden id={connectFormId} action="/api/media/teams"
+      method="post" target="_blank" rel="noopener" />}
     <form className="media-editor" onSubmit={submit} onInput={() => setError('')} aria-busy={busy}>
       <fieldset className="me-body" disabled={saving}>
         {preview && (
@@ -136,13 +151,9 @@ export function MediaEditor({ item, kind, meeting, welcome, onSave, onCancel }: 
           </div>
         )}
         {isMeeting ? <>
-          <div className="me-teams">
-            <Artwork theme="teams" />
-            <div>
-              <strong>Microsoft Teams</strong>
-              <p>Publishing sends Outlook invitations with RSVP links to eligible invitees.</p>
-            </div>
-          </div>
+          <TeamsConnection status={teams} formId={connectFormId} existing={existingLink} manual={manualLink}
+            onManual={manual => { setManualLink(manual); setError(''); }} />
+          {manualLink && relatedLink}
           <label>Meeting title
             <input name="title" required maxLength={120} defaultValue={item?.title} placeholder="Weekly team meeting" />
           </label>
@@ -199,7 +210,7 @@ export function MediaEditor({ item, kind, meeting, welcome, onSave, onCancel }: 
               <input name="phone" type="tel" maxLength={40} defaultValue={item?.phone} placeholder="(555) 123-4567" />
             </label>
           </div>
-        ) : !preview && relatedLink}
+        ) : !preview && !isMeeting && relatedLink}
 
         <label>{isMeeting ? 'Agenda (optional)' : isContact ? 'How Can You Help?' : kind === 'announcement' ? 'Message' : 'Description'}
           <textarea name="description" rows={isMeeting ? 2 : 3} maxLength={4000} defaultValue={item?.description}
@@ -277,5 +288,5 @@ export function MediaEditor({ item, kind, meeting, welcome, onSave, onCancel }: 
         </div>
       </div>
     </form>
-  );
+  </>;
 }

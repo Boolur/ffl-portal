@@ -8,6 +8,22 @@ const sample: MediaInput = {
 };
 
 describe('media input validation', () => {
+  it('permits a missing join link only with an explicit publication request for a meeting', () => {
+    const requestId = 'cf521ac7-ab31-4371-9280-cd67fe44dfef';
+    const meeting: MediaInput = { ...sample, eventType: 'meeting',
+      audience: { people: ['p1'], roles: [], teams: [], branches: [] } };
+    expect(validateMediaInput(meeting, requestId)).toBeNull();
+    expect(validateMediaInput(meeting, requestId.toUpperCase())).toBeNull();
+    for (const invalid of ['', 'random', requestId.replace('-4', '-0'), [requestId], 123, null]) {
+      expect(validateMediaInput(meeting, invalid as string)).toBeTruthy();
+    }
+    expect(validateMediaInput({ ...meeting, published: false }, requestId)).toBeTruthy();
+    expect(validateMediaInput({ ...meeting, audience: undefined }, requestId)).toContain('Choose who');
+    expect(validateMediaInput({ ...meeting, url: 'https://teams.microsoft.com/meet/1234' }, requestId)).toBeTruthy();
+    expect(validateMediaInput({ ...meeting, end: '' }, requestId)).toBeTruthy();
+    expect(validateMediaInput(sample, requestId)).toBeTruthy();
+  });
+
   it('requires a Teams join link and an audience for publishing meetings only', () => {
     const meeting: MediaInput = { ...sample, eventType: 'meeting',
       audience: { people: ['p1'], roles: [], teams: [], branches: [] } };

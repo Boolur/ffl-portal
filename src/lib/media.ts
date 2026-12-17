@@ -50,7 +50,7 @@ export type MediaItem = MediaInput & {
 
 export type MediaFeed = { items: MediaItem[]; loadedAt?: number };
 export type MediaCommand =
-  | { action: 'save'; id?: string; updatedAt?: string; input: MediaInput }
+  | { action: 'save'; id?: string; updatedAt?: string; input: MediaInput; teamsRequestId?: string }
   | { action: 'delete'; id: string; updatedAt: string }
   | { action: 'rsvp'; id: string; reply: Reply | null };
 
@@ -94,7 +94,7 @@ export function isMediaInstant(value: string): boolean {
 
 // Shared by the editor and the API. The latter receives untrusted JSON, so
 // validate runtime types even when TypeScript checks the client call site.
-export function validateMediaInput(input: MediaInput): string | null {
+export function validateMediaInput(input: MediaInput, teamsRequestId?: string): string | null {
   if (!input || !['event', 'announcement', 'resource', 'contact'].includes(input.kind) ||
       typeof input.published !== 'boolean' || typeof input.featured !== 'boolean') return 'Choose a valid content type.';
   const { title, description, category, image, url, email, location, start, end, published, kind } = input;
@@ -122,8 +122,14 @@ export function validateMediaInput(input: MediaInput): string | null {
   }
   if (published && kind === 'event' && (inviteOnPublish || eventType === 'meeting') &&
       (!audience || !hasMediaAudience(audience))) return 'Choose who should receive calendar invitations.';
-  if (published && kind === 'event' && eventType === 'meeting' && !isTeamsJoinLink(url)) {
-    return 'Paste a Microsoft Teams meeting join link before publishing.';
+  const publishMeeting = published && kind === 'event' && eventType === 'meeting';
+  if (teamsRequestId !== undefined) {
+    if (!publishMeeting || url || typeof teamsRequestId !== 'string' ||
+        !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(teamsRequestId)) {
+      return 'Check the request to create a Teams meeting.';
+    }
+  } else if (publishMeeting && !isTeamsJoinLink(url)) {
+    return 'Choose automatic link creation or enter a valid Microsoft Teams join link.';
   }
   if (email && (email.length > 254 || !/^[\w.+-]+@[\w.-]+\.[a-z]{2,}$/i.test(email))) return 'Enter a valid email address.';
   if (published && kind === 'contact' && !email) return 'Enter a contact email before publishing.';

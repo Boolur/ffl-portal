@@ -5,14 +5,15 @@ const db = vi.hoisted(() => ({
   token: vi.fn(),
   user: { findUnique: vi.fn() },
   mediaPost: {
-    findMany: vi.fn(), findFirst: vi.fn(), create: vi.fn(), updateMany: vi.fn(), deleteMany: vi.fn(),
+    findMany: vi.fn(), findFirst: vi.fn(), findUnique: vi.fn(), create: vi.fn(), createMany: vi.fn(),
+    updateMany: vi.fn(), deleteMany: vi.fn(),
   },
   mediaRsvp: { upsert: vi.fn(), deleteMany: vi.fn(), findMany: vi.fn() },
   mediaInvite: { findMany: vi.fn() },
   mediaAsset: { createMany: vi.fn(), deleteMany: vi.fn() },
   mediaUpload: { createMany: vi.fn() },
   queue: vi.fn(), resolve: vi.fn(), prepare: vi.fn(), claim: vi.fn(), remove: vi.fn(), sender: vi.fn(),
-  $queryRaw: vi.fn(), $transaction: vi.fn(),
+  $queryRaw: vi.fn(), $transaction: vi.fn(), teamsLink: vi.fn(), TeamsError: class extends Error {},
 }));
 vi.mock('next-auth/jwt', async original => ({
   ...await original<typeof import('next-auth/jwt')>(), getToken: db.token,
@@ -29,6 +30,7 @@ vi.mock('@/lib/mediaStorage', () => ({
   prepareMediaFiles: db.prepare, claimMediaFiles: db.claim, removeMediaFiles: db.remove, MediaFileError: class extends Error {},
 }));
 vi.mock('@/lib/mediaInvites', () => ({ queueMediaInvites: db.queue, inviteSenderReady: db.sender }));
+vi.mock('@/lib/mediaTeams', () => ({ createTeamsLink: db.teamsLink, MediaTeamsError: db.TeamsError }));
 import { GET, POST } from './route';
 import { decodePortalSession } from '../../../lib/sessionGeneration';
 import { WELCOME_PANEL_ID } from '../../../lib/media';
@@ -311,7 +313,95 @@ describe('media API', () => {
     db.sender.mockReturnValue(false);
     expect((await post({ action: 'save', input: targeted })).status).toBe(503);
     expect(db.queue).toHaveBeenCalledTimes(1);
+    expect(db.teamsLink).not.toHaveBeenCalled();
     expect((await post({ action: 'rsvp', id, reply: 'going' })).status).toBe(404);
+  });
+
+  describe('automatic Teams meetings', () => {
+    const url = 'https://teams.microsoft.com/l/meetup-join/19%3ameeting_test%40thread.v2/0?context=%7B%7D';
+    const meeting = { ...input, eventType: 'meeting', start: '2099-01-01T19:00:00Z', end: '2099-01-01T20:00:00Z',
+      audience: { roles: [], branches: [], teams: [], people: ['one', 'two'] }, recipientIds: ['one', 'two'], emailIds: ['one'] };
+    const command = { action: 'save', input: meeting, teamsRequestId: 'bb24b352-f123-4953-81d9-b068ec13b986' };
+    const draft = { ...meeting, id, assets: [], published: false };
+
+    beforeEach(() => {
+      login('MEDIA');
+      db.teamsLink.mockResolvedValue(url);
+      db.resolve.mockResolvedValue(['one', 'two']);
+      db.mediaPost.findFirst.mockResolvedValue(draft);
+      db.mediaPost.createMany.mockResolvedValue({ count: 1 });
+      db.mediaPost.updateMany.mockResolvedValue({ count: 1 });
+    });
+
+    it('creates the link before writing and uses it in the saved post and the Outlook outbox', async () => {
+      expect((await post(command)).status).toBe(200);
+      expect(db.teamsLink).toHaveBeenCalledOnce();
+      expect(db.teamsLink.mock.invocationCallOrder[0]).toBeLessThan(db.$transaction.mock.invocationCallOrder[0]);
+      const saved = db.mediaPost.createMany.mock.calls[0][0].data[0];
+      expect(saved.id).toMatch(/^[a-f0-9-]{36}$/);
+      expect(saved.id).not.toEqual(command.teamsRequestId);
+      expect(db.teamsLink).toHaveBeenCalledWith({
+        externalId: 'bisu-media-' + saved.id, subject: meeting.title,
+        startDateTime: '2099-01-01T19:00:00.000Z', endDateTime: '2099-01-01T20:00:00.000Z',
+      });
+      expect(saved).toMatchObject({ url, recipientIds: ['one', 'two'], inviteOnPublish: true, published: true });
+      expect(db.queue).toHaveBeenCalledWith(db, expect.objectContaining({ id: saved.id, url }), ['one'], 'REQUEST');
+      expect(db.mediaPost.create).not.toHaveBeenCalled();
+    });
+
+    it('reuses the Graph key after a failure and prevents duplicate posts and sends on racing or repeated requests', async () => {
+      db.teamsLink.mockRejectedValueOnce(new db.TeamsError('Reconnect Teams.'));
+      const failure = await post(command);
+      expect(failure.status).toBe(503);
+      expect(await failure.json()).toEqual({ error: 'Reconnect Teams.' });
+      expect(db.$transaction).not.toHaveBeenCalled();
+      expect((await post(command)).status).toBe(200);
+      db.mediaPost.createMany.mockResolvedValueOnce({ count: 0 });
+      expect((await post(command)).status).toBe(409);
+      db.mediaPost.findUnique.mockResolvedValueOnce({ id });
+      expect((await post(command)).status).toBe(409);
+      expect(db.teamsLink).toHaveBeenCalledTimes(3);
+      expect(new Set(db.teamsLink.mock.calls.map(([arg]) => arg.externalId)).size).toBe(1);
+      expect(db.queue).toHaveBeenCalledOnce();
+    });
+
+    it('publishes an existing draft only once and keeps its link on a later edit', async () => {
+      expect((await post({ ...command, id, updatedAt })).status).toBe(200);
+      expect(db.teamsLink).toHaveBeenCalledWith(expect.objectContaining({ externalId: 'bisu-media-' + id }));
+      expect(db.mediaPost.updateMany.mock.calls[0][0].data.url).toBe(url);
+      db.mediaPost.findFirst.mockResolvedValue({ ...draft, published: true, url });
+      expect((await post({ ...command, id, updatedAt })).status).toBe(409);
+      expect((await post({ action: 'save', id, updatedAt, input: { ...meeting, url, title: 'Revised' } })).status).toBe(200);
+      expect(db.mediaPost.updateMany.mock.calls[1][0].data.url).toBe(url);
+      expect(db.teamsLink).toHaveBeenCalledOnce();
+      expect(db.mediaPost.createMany).not.toHaveBeenCalled();
+    });
+
+    it('does not contact Microsoft for unauthorized, stale, expired or undeliverable requests', async () => {
+      login('LOAN_OFFICER');
+      expect((await post(command)).status).toBe(403);
+      login('MEDIA');
+      db.mediaPost.findFirst.mockResolvedValueOnce(null);
+      expect((await post({ ...command, id, updatedAt })).status).toBe(409);
+      db.resolve.mockResolvedValueOnce(['one']);
+      expect((await post(command)).status).toBe(409);
+      expect((await post({ ...command, input: { ...meeting, emailIds: ['other'] } })).status).toBe(400);
+      expect((await post({ ...command, input: { ...meeting, start: '2000-01-01T19:00:00Z', end: '2000-01-01T20:00:00Z' } })).status).toBe(400);
+      db.sender.mockReturnValue(false);
+      expect((await post(command)).status).toBe(503);
+      expect(db.teamsLink).not.toHaveBeenCalled();
+      expect(db.$transaction).not.toHaveBeenCalled();
+      expect(db.queue).not.toHaveBeenCalled();
+    });
+
+    it('does not save or send if Graph returns a bad URL or the roster changes during creation', async () => {
+      db.teamsLink.mockResolvedValueOnce('https://invalid.test/meet/1234');
+      expect((await post(command)).status).toBe(503);
+      db.resolve.mockResolvedValueOnce(['one', 'two']).mockResolvedValueOnce(['one']);
+      expect((await post(command)).status).toBe(409);
+      expect(db.mediaPost.createMany).not.toHaveBeenCalled();
+      expect(db.queue).not.toHaveBeenCalled();
+    });
   });
 
   it('cancels previously requested invitations on deletion and never invents recipients', async () => {

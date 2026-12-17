@@ -5,6 +5,7 @@ import { WELCOME_PANEL_ID, type MediaItem } from '../../lib/media';
 import { Details, MediaHub } from './MediaHub';
 import { PortalMedia } from './PortalMedia';
 import { MediaEditor } from './MediaEditor';
+import { TeamsConnection } from './TeamsConnection';
 
 vi.mock('@/lib/media', async () => import('../../lib/media'));
 const panel: MediaItem = {
@@ -55,19 +56,53 @@ describe('Welcome Panel', () => {
     expect(event).not.toContain('value="meeting"');
     expect(event).toContain('Outlook invitations');
     expect(event).toContain('Event audience');
+    expect(event).not.toContain('/api/media/teams');
   });
 
   it('uses a shorter Teams form for both new and existing meetings', () => {
-    for (const item of [undefined, { ...panel, kind: 'event' as const, eventType: 'meeting' as const }]) {
+    const url = 'https://teams.microsoft.com/meet/123456789?p=sample';
+    const existing = { ...panel, kind: 'event' as const, eventType: 'meeting' as const, url };
+    for (const item of [undefined, { ...existing, url: '', published: false }, existing]) {
       const html = renderToStaticMarkup(<MediaEditor kind="event" meeting={!item} item={item} onCancel={vi.fn()} onSave={commit} />);
       expect(html).toContain('Meeting title');
-      expect(html).toContain('Microsoft Teams join link');
+      if (item?.url) {
+        expect(html).toContain('Microsoft Teams join link');
+        expect(html).toContain(url);
+        expect(html).not.toContain('/api/media/teams');
+      } else {
+        expect(html).not.toContain('name="url"');
+        expect(html).toContain('Use an existing Teams link');
+        expect(html).toContain('action="/api/media/teams"');
+        expect(html).toContain('method="post"');
+        expect(html).toContain('target="_blank"');
+        expect(html).toContain('Save Draft');
+        expect(html.indexOf('</form>')).toBeLessThan(html.indexOf('class="media-editor"'));
+      }
       expect(html).toContain('Agenda (optional)');
       expect(html).toContain('Invitees');
       expect(html).toContain('Outlook invitations');
-      expect(html).toContain(item ? 'Save &amp; Update Invites' : 'Publish &amp; Invite');
+      expect(html).toContain(item?.published ? 'Save &amp; Update Invites' : 'Publish &amp; Invite');
       expect(html).not.toMatch(/Event Type|Location|Category|Cover Image|Feature In Highlights|Premade Thumbnails|type="checkbox"/);
     }
+  });
+
+  it('offers one-time Teams sign-in only to authorized editors and explains link creation', () => {
+    const setup = { organizer: 'host@example.org', configured: true, connected: false, canConnect: true };
+    const render = (status: typeof setup | null, manual = false) => renderToStaticMarkup(
+      <TeamsConnection status={status} formId="connect" existing={false} manual={manual} onManual={vi.fn()} />);
+    const admin = render(setup);
+    expect(admin).toContain('Connect Microsoft Teams');
+    expect(admin).toContain('form="connect"');
+    expect(admin).toContain(setup.organizer);
+    for (const status of [{ ...setup, canConnect: false }, { ...setup, configured: false }, null]) {
+      expect(render(status)).not.toContain('Connect Microsoft Teams');
+      expect(render(status)).toContain('Use an existing Teams link');
+    }
+    const connected = render({ ...setup, connected: true });
+    expect(connected).toContain('Publishing creates a Teams link');
+    expect(connected).toContain(setup.organizer);
+    expect(connected).not.toContain('Connect Microsoft Teams');
+    expect(render(setup, true)).toContain('Back to automatic links');
   });
 
   it('splits meetings from events and keeps both on the calendar and personal schedule', () => {
