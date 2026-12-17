@@ -16,7 +16,8 @@ export function TeamProfilesProvider({ feed, children }: {
   const [loaded, setLoaded] = useState<{ source: Promise<Profiles>; profiles: Profiles }>();
   useEffect(() => {
     let disposed = false;
-    feed.then(profiles => {
+    // React Flight thenables do not return a promise from .then().
+    Promise.resolve(feed).then(profiles => {
       if (!disposed) setLoaded({ source: feed, profiles });
     }).catch(() => { /* Keep initials if enrichment fails. */ });
     return () => { disposed = true; };
