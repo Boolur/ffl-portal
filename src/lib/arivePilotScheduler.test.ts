@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { isAbsolute, join } from 'node:path';
 import { Prisma } from '@prisma/client';
 import { describe, expect, it, vi } from 'vitest';
-import { claimExpedited, confirmationDue, finishUnchanged, pilotSource, pilotTiming } from './arivePilotScheduler';
+import { claimExpedited, confirmationDue, finishUnchanged, pilotSource, pilotTiming, scheduledPilotLanes } from './arivePilotScheduler';
 
 vi.mock('server-only', () => ({}));
 
@@ -30,6 +30,11 @@ function mockDb() {
 }
 
 describe('accelerated Pilot scheduler', () => {
+  it.each([[0,8],[1,12],[2,16],[3,22],[4,8]])('bounds level %i and keeps every work class', (level, expected) => {
+    const lanes = scheduledPilotLanes(level);
+    expect(lanes).toHaveLength(expected);
+    expect(lanes).toEqual(expect.arrayContaining(['sweep','priority','admit','quiet']));
+  });
   it('checks a signal once more when the tracker was not yet visible', () => {
     expect(confirmationDue('CHANGE',false,date)).toEqual(offset(15_000));
     expect(confirmationDue('CHANGE',true,date)).toBeNull();

@@ -209,8 +209,12 @@ export async function createAriveTransportSession(options: AriveTransportOptions
           // Wait only for an unreserved slot. Nothing was sent or charged, so
           // this never retries a write or bypasses cooldown/key/budget checks.
           const elapsed = clock().getTime() - waitStarted;
-          if (!(error instanceof AriveTransportError) || error.code !== 'BUSY' || elapsed >= 5000 || attempt >= 12) throw error;
-          await sleep(Math.min(400, Math.max(1, 5000 - elapsed)));
+          const pilotRead = options.leadershipPilot && options.store.reservePilotGet && (kind === 'GET' || kind === 'GET_RETRY');
+          if (!(error instanceof AriveTransportError) || error.code !== 'BUSY' || elapsed >= 5000 || attempt >= (pilotRead ? 36 : 12)) throw error;
+          // Stagger only unissued Pilot GETs. Retries of sent requests and all
+          // provider cooldown rules are independent of this local wait.
+          const delay = pilotRead ? 90 + Math.floor(Math.random() * 100) : 400;
+          await sleep(Math.min(delay, Math.max(1, 5000 - elapsed)));
         }
       }
     };

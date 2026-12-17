@@ -43,6 +43,12 @@ export async function finishUnchanged(db: Tx, job: {
 }
 export type PilotLane = 'quiet' | 'priority' | 'sweep' | 'admit';
 export const pilotLanes: PilotLane[] = ['quiet','sweep','priority','admit','priority','sweep','priority','priority'];
+// These are callers, not permissions. Every file and every request must first
+// get a global lease from the database, including after a live level change.
+export function scheduledPilotLanes(level: number): PilotLane[] {
+  const extra = level === 3 ? 14 : level === 2 ? 8 : level === 1 ? 4 : 0;
+  return [...pilotLanes, ...Array.from({ length: extra }, (_,i): PilotLane => i%2 ? 'priority' : 'sweep')];
+}
 type Tx = Prisma.TransactionClient;
 type Reason = 'MANUAL' | 'CHANGE' | 'WATCH' | 'NEW' | 'ACTIVE' | 'QUIET' | 'FOLLOWUP';
 type Reservation = {

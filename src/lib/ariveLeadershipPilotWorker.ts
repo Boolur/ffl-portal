@@ -22,7 +22,8 @@ import { readPilotPackage } from './submissionPilot';
 import { diagnosticSourceSelect } from './ariveDiagnosticSource';
 import { previousPilotReview, priorPilotDiagnostics } from './ariveLeadershipPilotReview';
 
-import { claimExpedited, confirmationDue, finishUnchanged, pilotLanes, pilotSource, pilotTiming, type PilotLane } from './arivePilotScheduler';
+import { claimExpedited, confirmationDue, finishUnchanged, scheduledPilotLanes, pilotSource, pilotTiming, type PilotLane } from './arivePilotScheduler';
+import { pilotQuery, setPilotPoolCapacity } from './arivePilotDatabase';
 
 const CONNECTION = 'company';
 const MINUTE = 60_000;
@@ -212,7 +213,8 @@ async function discover(db: typeof prisma, now: Date) {
       });
       await tx.pilotAriveControl.update({ where: { id: CONNECTION }, data: { revision: { increment: 1 } } });
     }
-    return control.cohortLimit === null && control.accelerated ? 'accelerated' as const : control.cohortLimit === null;
+    return control.cohortLimit === null && control.accelerated
+      ? { capacity: control.capacityLevel ?? 0 } : control.cohortLimit === null;
   }, transactionOptions);
 }
 
@@ -773,6 +775,15 @@ export async function runLeadershipPilotCollection(options: Options = {}) {
   let stopAdmission = false;
   let fullPipeline = false;
   let accelerated = false;
+  let capacity = 0;
+  // Share the pinned read-only session within this cron invocation. Each GET
+  // independently checks the current generation, credentials, token and limits.
+  let pinned: ReturnType<typeof ariveLeadershipPilotReadSession> | undefined;
+  const openSession = options.session ?? ariveLeadershipPilotReadSession;
+  const sharedSession = () => pinned ??= openSession().catch(error => {
+    pinned = undefined;
+    throw error;
+  });
   let nextHintScanMs = 0;
   const deadlineMs = options.deadlineMs ?? Date.now() + 110_000;
   const handoffUntil = Math.min(deadlineMs - 30_000, Date.now() + 55_000);
@@ -783,7 +794,7 @@ export async function runLeadershipPilotCollection(options: Options = {}) {
     const sampledAt = now();
     nextHintScanMs = +sampledAt + FULL_PILOT_HINT_INTERVAL_MS;
     try {
-      const due = await collectPilotChangeHints(db, sampledAt, options.session ?? ariveLeadershipPilotReadSession);
+      const due = await collectPilotChangeHints(db, sampledAt, capacity ? sharedSession : openSession, capacity > 0);
       if (due) nextHintScanMs = +due;
     } catch {
       /* An unavailable hint feed cannot suppress the fair reconciliation sweep. */
@@ -791,7 +802,9 @@ export async function runLeadershipPilotCollection(options: Options = {}) {
   }
   if (!options.pipelineId) {
     const mode = await discover(db, now());
-    accelerated = mode === 'accelerated';
+    accelerated = typeof mode === 'object' && mode !== null;
+    capacity = typeof mode === 'object' && mode ? mode.capacity : 0;
+    if (db === prisma) setPilotPoolCapacity(capacity);
     fullPipeline = accelerated || mode === true;
     await scanRecentChanges();
   } else {
@@ -840,25 +853,46 @@ export async function runLeadershipPilotCollection(options: Options = {}) {
     }
     return false;
   }
+  // One lightweight standby query per invocation when the previous worker is
+  // full. Do not queue dozens of claim operations behind a busy scheduler.
+  async function waitForScheduledSlot() {
+    for (let sample = 0; sample < 19 && !stopAdmission && Date.now() < handoffUntil; sample++) {
+      await sleep(Math.min(3000,Math.max(1,handoffUntil-Date.now())));
+      const [row] = await pilotQuery<{open: boolean}>(db)`
+        SELECT (SELECT count(*) FROM "PilotAriveProjection"
+          WHERE "leaseToken" IS NOT NULL AND "leaseUntil">timezone('UTC',clock_timestamp()))
+          < CASE c."capacityLevel" WHEN 3 THEN 22 WHEN 2 THEN 16 WHEN 1 THEN 12 ELSE 8 END AS open
+        FROM "PilotAriveControl" c WHERE c.id='company' AND c.enabled AND c.accelerated AND c."cohortLimit" IS NULL`;
+      if (!row) return false;
+      if (row.open) return true;
+    }
+    return false;
+  }
   async function drain(preferWatched: boolean, admissionIndex = 0, lane: PilotLane = 'priority') {
     // The transport checks the saved credentials, current token, generation,
     // global HTTP slots and provider limits at every request. Reuse its session
     // in this sequential lane to avoid starting a new one for each loan.
     let connected: ReturnType<typeof ariveLeadershipPilotReadSession> | undefined;
-    const session = () => connected ??= (options.session ?? ariveLeadershipPilotReadSession)().catch(error => {
+    const session = capacity ? sharedSession : () => connected ??= openSession().catch(error => {
       connected = undefined;
       throw error;
     });
-    while (!stopAdmission && Date.now() < deadlineMs - 30_000 && checked < 500) {
+    const maxChecks = capacity ? 1500 : 500;
+    while (!stopAdmission && Date.now() < deadlineMs - 30_000 && checked < maxChecks) {
       const job = accelerated ? await claimExpedited(db, options.pipelineId, lane)
         : await claim(db, now(), options.pipelineId, preferWatched, admissionTurns[admissionIndex]);
       if (job === 'occupied') {
         if (options.pipelineId || Date.now() >= handoffUntil) break;
-        handoff ??= (accelerated ? sleep(5_000).then(() => true) : waitForHandoff()).finally(() => { handoff = undefined; });
+        handoff ??= (capacity ? waitForScheduledSlot() : accelerated ? sleep(5_000).then(() => true) : waitForHandoff())
+          .finally(() => { handoff = undefined; });
         if (!await handoff) break;
         continue;
       }
       if (!job) {
+        if (capacity && !options.pipelineId && Date.now()<handoffUntil) {
+          handoff ??= waitForScheduledSlot().finally(() => { handoff = undefined; });
+          if (await handoff) continue;
+        }
         if (accelerated || !preferWatched || options.pipelineId) break;
         // A small cohort can finish every due job between cron ticks. Wake
         // once its next verified file is due instead of waiting a full minute.
@@ -899,7 +933,7 @@ export async function runLeadershipPilotCollection(options: Options = {}) {
   }
   // Each cron shares admission with earlier invocations. The database ramps
   // file slots separately from HTTP slots, keeping room for targeted reads.
-  const lanes = accelerated && fullPipeline ? pilotLanes.map(lane => drain(false, 0, lane)) : [drain(true)];
+  const lanes = accelerated && fullPipeline ? scheduledPilotLanes(capacity).map(lane => drain(false, 0, lane)) : [drain(true)];
   if (!accelerated && !options.pipelineId) lanes.push(drain(false));
   if (!accelerated && fullPipeline) lanes.push(drain(true), drain(false, 2));
   const hints = followRecentChanges();

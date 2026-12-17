@@ -1,6 +1,7 @@
 import 'server-only';
 import { Prisma } from '@prisma/client';
 import { prisma } from './prisma';
+import { pilotExecute, pilotQuery } from './arivePilotDatabase';
 import { ariveLeadershipPilotReadSession } from './ariveClient';
 import { parseArivePipelineDate } from './arivePipelineMapping';
 import { jsonRecord } from './ariveSyncState';
@@ -62,12 +63,86 @@ function needsRead(file: {
   return newHint || (!file.hintRequestedAt && (!file.lastAttemptAt || +now - +file.lastAttemptAt >= STAGE_RECHECK_MS));
 }
 
+type ScanClaim = { generation: number; connectionAt: Date; nextScan: Date; fullPipeline: boolean; skipped: false };
+
+// One autocommit statement serializes scanners on the control row. Other
+// file claims share the operator lock; no locks are held during the HTTP GET.
+async function claimListing(db: typeof prisma, now: Date) {
+  const [row] = await pilotQuery<{
+    generation: number; connectionAt: Date; nextScan: Date; skipped: boolean;
+  }>(db)`
+    WITH gate AS MATERIALIZED (
+      SELECT pg_try_advisory_xact_lock_shared(hashtext('arive-leadership-pilot')) AS acquired
+    ), eligible AS MATERIALIZED (
+      SELECT c.id, c.generation, a."updatedAt" AS "connectionAt", c."lastHintScanAt",
+        (CASE WHEN c."webhookEnabled" THEN ${ACCELERATED_HINT_INTERVAL_MS}::int
+              ELSE ${FULL_PILOT_HINT_INTERVAL_MS}::int END) * interval '1 ms' AS cadence
+      FROM gate JOIN "PilotAriveControl" c ON gate.acquired
+      JOIN "AriveIntegrationConfig" a ON a.id=c.id
+      WHERE c.id='company' AND c.enabled AND c.accelerated AND c."cohortLimit" IS NULL
+        AND c."capacityLevel" BETWEEN 1 AND 3
+        AND EXISTS (SELECT FROM "PilotAriveProjection" WHERE "enrollmentStatus"='VERIFIED')
+      FOR NO KEY UPDATE OF c FOR SHARE OF a
+    ), claimed AS (
+      UPDATE "PilotAriveControl" c SET "lastHintScanAt"=${now}::timestamp, "updatedAt"=timezone('UTC',clock_timestamp())
+      FROM eligible e WHERE c.id=e.id AND
+        (c."lastHintScanAt" IS NULL OR c."lastHintScanAt"+e.cadence<=${now}::timestamp)
+      RETURNING c.id, c."lastHintScanAt"
+    )
+    SELECT e.generation,e."connectionAt",b.id IS NULL AS skipped,
+      coalesce(b."lastHintScanAt",e."lastHintScanAt")+e.cadence AS "nextScan"
+    FROM eligible e LEFT JOIN claimed b ON b.id=e.id`;
+  if (!row) return null;
+  if (row.skipped) return { skipped: true as const, nextScan: row.nextScan };
+  return { ...row, skipped: false as const, fullPipeline: true };
+}
+
+// Match needsRead in the update itself. Skip contended projections and let
+// the next scan try again. Only the three hint bookkeeping columns can change.
+async function enqueueListing(db: typeof prisma, now: Date, claim: ScanClaim, hints: Hint[]) {
+  const values = hints.map(h => Prisma.sql`(${h.number}::text,${h.guid}::text,${h.modified}::timestamp,${h.stage}::text)`);
+  await pilotExecute(db)`
+    WITH gate AS MATERIALIZED (
+      SELECT pg_try_advisory_xact_lock_shared(hashtext('arive-leadership-pilot')) AS acquired
+    ), allowed AS MATERIALIZED (
+      SELECT a."updatedAt" AS revision
+      FROM gate JOIN "PilotAriveControl" c ON gate.acquired JOIN "AriveIntegrationConfig" a ON a.id=c.id
+      WHERE c.id='company' AND c.enabled AND c.accelerated AND c."cohortLimit" IS NULL
+        AND c."capacityLevel" BETWEEN 1 AND 3 AND c.generation=${claim.generation}::int
+        AND c."lastHintScanAt"=${now}::timestamp AND a."updatedAt"=${claim.connectionAt}::timestamp
+      FOR SHARE OF c,a
+    ), matches AS MATERIALIZED (
+      SELECT p."pipelineId",h.modified
+      FROM allowed a JOIN "PilotAriveProjection" p ON p."connectionRevision"=a.revision
+      JOIN (VALUES ${Prisma.join(values)}) h(num,guid,modified,stage)
+        ON p."ariveLoanId"=h.num AND p."ariveGuid"=h.guid
+      WHERE p."enrollmentStatus"='VERIFIED' AND p."failureCount"=0
+        AND (p."lastHintModifiedAt" IS NULL OR p."lastHintModifiedAt"<=h.modified)
+        AND (
+          ((p."sourceModifiedAt" IS NULL OR p."sourceModifiedAt"<h.modified)
+            AND (p."lastHintModifiedAt" IS NULL OR p."lastHintModifiedAt"<h.modified))
+          OR (p."sourceModifiedAt"=h.modified AND h.stage IS NOT NULL
+            AND upper(regexp_replace(regexp_replace(p."sourceStage",'^[[:space:]]+|[[:space:]]+$','','g'),
+              '[[:space:]-]+','_','g')) IS DISTINCT FROM h.stage
+            AND (p."lastHintModifiedAt" IS NULL OR p."lastHintModifiedAt"<h.modified
+              OR (p."hintRequestedAt" IS NULL AND
+                (p."lastAttemptAt" IS NULL OR p."lastAttemptAt"<=${new Date(+now-STAGE_RECHECK_MS)}::timestamp))))
+        )
+      FOR UPDATE OF p SKIP LOCKED
+    )
+    UPDATE "PilotAriveProjection" u SET "lastHintModifiedAt"=m.modified,
+      "hintRequestedAt"=coalesce(u."hintRequestedAt",${now}::timestamp),
+      "nextAttemptAt"=least(u."nextAttemptAt",${now}::timestamp)
+    FROM matches m WHERE u."pipelineId"=m."pipelineId"`;
+}
+
 export async function collectPilotChangeHints(
   db: typeof prisma,
   now: Date,
   session: typeof ariveLeadershipPilotReadSession,
+  accelerated = false,
 ) {
-  const claim = await db.$transaction(async (tx) => {
+  const claim = accelerated ? await claimListing(db, now) : await db.$transaction(async (tx) => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('arive-leadership-pilot'))`;
     const control = await tx.pilotAriveControl.findUnique({ where: { id: 'company' } });
     if (!control?.enabled) return null;
@@ -96,6 +171,10 @@ export async function collectPilotChangeHints(
   const api = await session();
   const hints = parsePilotChangeHints(await api('/loans?limit=100&offset=0&orderBy=updatedAt&sort=DESC'));
   if (!hints.length) return claim.nextScan;
+  if (accelerated) {
+    await enqueueListing(db, now, claim, hints);
+    return claim.nextScan;
+  }
   await db.$transaction(async (tx) => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('arive-leadership-pilot'))`;
     const control = await tx.pilotAriveControl.findUnique({ where: { id: 'company' } });

@@ -16,12 +16,12 @@ vi.mock('@/lib/ariveCrypto', async () => import('./ariveCrypto'));
 vi.mock('pg', async original => ({
   ...await original<typeof import('pg')>(),
   Pool: class {
-    constructor(config: unknown) { mock.options(config); }
+    constructor(public options: unknown) { mock.options(options); }
     connect = mock.connect;
     on = mock.on;
   },
 }));
-import { pilotExecute, pilotQuery } from './arivePilotDatabase';
+import { pilotExecute, pilotQuery, setPilotPoolCapacity } from './arivePilotDatabase';
 
 const syntheticUrl = 'postgresql://postgres.abcdefghij1234567890:p%3Aa%2Fb@aws-0-us-east-1.pooler.supabase.com:6543/postgres?pgbouncer=true';
 const key = 'bisuPilotPg';
@@ -37,11 +37,24 @@ beforeEach(() => {
   mock.prisma.$executeRaw.mockResolvedValue(1);
 });
 afterEach(() => {
+  setPilotPoolCapacity(0);
   Reflect.deleteProperty(globalThis, key);
   vi.unstubAllEnvs();
 });
 
 describe('Pilot transaction-pooler statements', () => {
+  it('shares and shrinks one small pool across overlapping scheduled jobs', async () => {
+    setPilotPoolCapacity(1);
+    await pilotQuery(mock.prisma)`SELECT 1`;
+    const config = mock.options.mock.calls[0][0];
+    expect(config.max).toBe(4);
+    for (const [level, expected] of [[2,5],[3,6],[1,4],[0,2],[999,2]]) {
+      setPilotPoolCapacity(level);
+      await pilotQuery(mock.prisma)`SELECT 1`;
+      expect(config.max).toBe(expected);
+    }
+    expect(mock.options).toHaveBeenCalledTimes(1);
+  });
   it('uses one small reusable TLS pool with unnamed statements and UTC database timestamps', async () => {
     vi.stubEnv('DATABASE_URL', syntheticUrl + '&sslmode=no-verify&max=500&host=other.invalid');
     const time = new Date('2026-04-15T01:23:45Z');

@@ -91,6 +91,7 @@ model PilotAriveControl {
   lastHintScanAt DateTime?
   accelerated Boolean @default(false)
   acceleratedAt DateTime?
+  capacityLevel Int @default(0)
   fastScanEnabled Boolean @default(false)
   webhookEnabled Boolean @default(false)
   webhookState Json @default("{}")

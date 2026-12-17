@@ -37,6 +37,15 @@ type QueryClient = Pick<Prisma.TransactionClient, '$queryRaw'>;
 type ExecuteClient = Pick<Prisma.TransactionClient, '$executeRaw'>;
 type State = { pool: Pool; key: string; retryAt: number };
 const globalPool = globalThis as typeof globalThis & { bisuPilotPg?: State };
+let desiredConnections = 2;
+
+// Only the scheduled collector sets this, from the saved operator control.
+// Resize the existing Pilot pool so overlapping runs never stack new pools.
+// A reduction stops new connections immediately, then drains idle clients.
+export function setPilotPoolCapacity(level: number) {
+  desiredConnections = level === 3 ? 6 : level === 2 ? 5 : level === 1 ? 4 : 2;
+  if (globalPool.bisuPilotPg) globalPool.bisuPilotPg.pool.options.max = desiredConnections;
+}
 
 function connectionConfig(raw: string): PoolConfig | null {
   const url = new URL(raw);
@@ -50,7 +59,7 @@ function connectionConfig(raw: string): PoolConfig | null {
     host: url.hostname, port: 6543, database: 'postgres',
     user: decodeURIComponent(url.username), password: decodeURIComponent(url.password),
     ssl: { ca: poolerCertificate, rejectUnauthorized: true, servername: url.hostname },
-    application_name: 'bisu_pilot', max: 2, idleTimeoutMillis: 5000,
+    application_name: 'bisu_pilot', max: desiredConnections, idleTimeoutMillis: 5000,
     connectionTimeoutMillis: 1500, query_timeout: 10000, allowExitOnIdle: true,
     // Match Prisma raw-query values without changing global pg parsers.
     // pg preserves nulls without invoking a parser. Do not use Number for

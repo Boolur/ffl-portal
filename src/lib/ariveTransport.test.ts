@@ -48,6 +48,20 @@ function operatorFixture(limit = 120) {
 }
 
 describe('shared Arive request budget', () => {
+  it('staggers delayed Pilot reservations without sending a request before a slot is available', async () => {
+    const h = operatorFixture();
+    const reserve = vi.fn(async () => { throw new AriveTransportError('BUSY','Waiting'); });
+    h.options.store.reservePilotGet = reserve;
+    const start = h.now;
+    const sleep = vi.fn(async (ms: number) => h.advance(ms));
+    const api = await createAriveTransportSession({...h.options, sleep, leadershipPilot:true, readOnly:true});
+    await expect(api('/loans/example')).rejects.toMatchObject({code:'BUSY'});
+    expect(sleep.mock.calls.length).toBeLessThanOrEqual(36);
+    expect(sleep.mock.calls[0][0]).toBeGreaterThanOrEqual(90);
+    expect(sleep.mock.calls[0][0]).toBeLessThan(190);
+    expect(h.now-start).toBeLessThanOrEqual(5000);
+    expect(h.fetcher).not.toHaveBeenCalled();
+  });
   it('does not count a 200 response with an interrupted body toward Pilot ramp-up', async () => {
     const h = operatorFixture();
     const api = await createAriveTransportSession({ ...h.options, leadershipPilot: true, readOnly: true });
