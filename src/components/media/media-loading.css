@@ -10,18 +10,6 @@
 .bm-loading .bm-head .bm-loading-bar { max-width: 32%; }
 .bm-loading .bm-hero-copy { --bm-placeholder: #dbeaff47; gap: 12px; }
 .bm-loading .bm-hero-copy .bm-loading-bar:last-child { margin-top: 8px; }
-.bm-loading .bm-calendar > .bm-between { min-height: 32px; }
-.bm-loading time {
-  display: grid;
-  place-items: center;
-  justify-self: center;
-  width: 32px;
-  height: 32px;
-  color: #344660;
-  font-weight: 450;
-}
-.bm-loading time.bm-faint { color: #a2afc0; }
-.bm-loading time[aria-current] { color: white; background: #2563eb; border-radius: 50%; }
 .bm-loading .bm-picture { border-radius: 0; --bm-placeholder: #e0eafb; }
 .bm-loading .bm-event:nth-child(2) .bm-picture { --bm-placeholder: #e9e6fa; }
 .bm-loading .bm-event:nth-child(3) .bm-picture { --bm-placeholder: #ddf0f3; }
@@ -41,9 +29,6 @@
   }
 }
 @keyframes bm-shimmer { from { transform: translateX(-100%); } to { transform: translateX(100%); } }
-@container media (max-width: 915px) {
-  .bm-loading time { width: 36px; height: 36px; }
-}
 @container media (max-width: 615px) {
   .bm-loading .bm-event-footer { min-height: 35px; }
   .bm-loading .bm-info { gap: 10px; }

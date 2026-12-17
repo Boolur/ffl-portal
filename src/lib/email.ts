@@ -16,6 +16,7 @@ export type EmailSenderCategory = keyof typeof EMAIL_SENDER_ENV_BY_CATEGORY;
 
 const hasConfiguredSender =
   Boolean(process.env.MS_SENDER_EMAIL?.trim()) ||
+  Boolean(process.env.MS_SENDER_MEDIA_EMAIL?.trim()) ||
   Object.values(EMAIL_SENDER_ENV_BY_CATEGORY).some((name) =>
     Boolean(process.env[name]?.trim())
   );
@@ -162,6 +163,33 @@ async function getAccessToken() {
     expiresAt: Date.now() + (data.expires_in - 60) * 1000,
   };
   return cachedToken.value;
+}
+
+// Graph sendMail has no idempotency key. Distinguish failures before submission
+// from an unknown result after submission, leaving retry decisions to the outbox.
+export async function sendGraphMime(sender: string, mime: Buffer, requestId: string) {
+  const token = await getAccessToken().catch(() => null);
+  if (!token) return { status: 'token' as const };
+  try {
+    const response = await fetchWithTimeout(
+      `https://graph.microsoft.com/v1.0/users/${encodeURIComponent(sender)}/sendMail`,
+      {
+        method: 'POST',
+        redirect: 'error',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'text/plain',
+          'client-request-id': requestId,
+        },
+        body: mime.toString('base64'),
+      },
+      SEND_TIMEOUT_MS,
+    );
+    if (response.status === 401) cachedToken = null;
+    return { status: response.status, retryAfter: Number(response.headers.get('retry-after')) };
+  } catch {
+    return { status: 'unknown' as const };
+  }
 }
 
 export async function sendEmail({

@@ -1,8 +1,15 @@
+import { hasMediaAudience, validMediaAudience } from './mediaAudienceRules';
+
 export type MediaKind = 'event' | 'announcement' | 'resource' | 'contact';
 // A single versioned announcement backs the editable first slide. Its identity
 // stays stable when the Media team changes its headline, artwork or visibility.
 export const WELCOME_PANEL_ID = 'e68b8c4c-6f8e-4634-8449-e072efdeee13';
 export type Reply = 'going' | 'maybe' | 'declined';
+export type MediaFile = { id: string; name: string; mime: string; size: number; cover: boolean };
+export type MediaAudience = { roles: string[]; teams: string[]; branches: string[]; people: string[] };
+export const eventTypes = ['event', 'meeting', 'holiday', 'training', 'social'] as const;
+export type MediaEventType = typeof eventTypes[number];
+export const mediaPresets = ['teams', 'microsoft', 'meeting', 'christmas', 'halloween', 'holiday', 'federal', 'dinner', 'awards', 'gift', 'camera', 'city', 'celebrate'];
 
 export type MediaInput = {
   kind: MediaKind;
@@ -17,6 +24,15 @@ export type MediaInput = {
   end: string;
   published: boolean;
   featured: boolean;
+  phone?: string;
+  preset?: string;
+  eventType?: MediaEventType;
+  audience?: MediaAudience;
+  recipientIds?: string[];
+  emailIds?: string[];
+  inviteOnPublish?: boolean;
+  files?: MediaFile[];
+  coverFile?: MediaFile | null;
 };
 
 export type MediaItem = MediaInput & {
@@ -25,6 +41,7 @@ export type MediaItem = MediaInput & {
   reply: Reply | null;
   going: number;
   responses?: { name: string; reply: Reply }[];
+  inviteStatus?: { pending: number; sent: number; skipped: number; failed: number };
 };
 
 export type MediaFeed = { items: MediaItem[]; loadedAt?: number };
@@ -46,6 +63,7 @@ export function safeMediaLink(value: string): boolean {
 export function safeMediaImage(value: string): boolean {
   if (typeof value !== 'string') return false;
   if (safeMediaLink(value)) return !/\.svgz?$/i.test(new URL(value).pathname);
+  if (/^\/api\/media\/files\?id=[\da-f-]{36}$/.test(value)) return true;
   if (/^\/api\/media\?cover=[\da-f-]{36}&v=\d+$/.test(value)) return true;
   // A 450 KiB upload encoded in base64. Check the container signature too.
   if (value.length > 614423 || !/^data:image\/(jpeg|webp);base64,[a-zA-Z0-9+/]+={0,2}$/.test(value)) return false;
@@ -77,10 +95,25 @@ export function validateMediaInput(input: MediaInput): string | null {
   if (category.length > 60) return 'Keep the category to 60 characters or fewer.';
   if (location.length > 300) return 'Keep the location to 300 characters or fewer.';
   if (url && !safeMediaLink(url)) return 'Use a valid HTTPS link of up to 2,048 characters.';
-  if (image && !safeMediaImage(image)) return 'Use an HTTPS image link or a JPEG or WebP up to 450 KB.';
+  if (image && (!safeMediaImage(image) || image.startsWith('/api/media/files'))) return 'Choose an image or use an HTTPS image link.';
+  const { files = [], coverFile, preset = '', phone = '', audience, eventType = 'event', inviteOnPublish = false } = input;
+  if (!Array.isArray(files) || files.length > 100 || (kind !== 'resource' && files.length) ||
+      files.some(f => f?.cover !== false) || (coverFile != null && coverFile.cover !== true)) return 'Check your cover photo and album files.';
+  if (typeof preset !== 'string' || (preset && !mediaPresets.includes(preset))) return 'Choose a thumbnail.';
+  if (Number(!!image) + Number(!!coverFile) + Number(!!preset) > 1) return 'Choose only one cover.';
+  if (typeof phone !== 'string' || (phone && (phone.length > 40 || !/^\+?[\d(][\d(). -]{5,29}(?: (?:ext\.?|x) ?\d{1,6})?$/i.test(phone) ||
+    phone.replace(/\D/g, '').length < 7))) return 'Enter a valid phone number.';
+  if (!eventTypes.includes(eventType) || typeof inviteOnPublish !== 'boolean') return 'Choose an event type.';
+  if (audience !== undefined && !validMediaAudience(audience)) return 'Check your audience selection.';
+  for (const ids of [input.recipientIds, input.emailIds]) {
+    if (ids !== undefined && (!Array.isArray(ids) || ids.length > 5000 || new Set(ids).size !== ids.length ||
+        ids.some(id => typeof id !== 'string' || !/^[\w-]{1,128}$/.test(id)))) return 'Check your recipients.';
+  }
+  if (published && kind === 'event' && (inviteOnPublish || eventType === 'meeting') &&
+      (!audience || !hasMediaAudience(audience))) return 'Choose who should receive calendar invitations.';
   if (email && (email.length > 254 || !/^[\w.+-]+@[\w.-]+\.[a-z]{2,}$/i.test(email))) return 'Enter a valid email address.';
   if (published && kind === 'contact' && !email) return 'Enter a contact email before publishing.';
-  if (published && kind === 'resource' && !url) return 'Add a resource link before publishing.';
+  if (published && kind === 'resource' && !url && !files.length) return 'Upload photos or videos, or add a resource link before publishing.';
   if (published && kind === 'event' && (!start || !end)) return 'Set an event start and end before publishing.';
   if ((start && !isMediaInstant(start)) || (end && !isMediaInstant(end))) return 'Check the dates and times.';
   if (start && end && Date.parse(start) >= Date.parse(end)) return 'The end must be after the start.';

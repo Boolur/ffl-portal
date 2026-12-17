@@ -1,30 +1,43 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import {
-  ArrowRight, CalendarDays, ChevronLeft, ChevronRight, Clock3, FolderOpen,
+  ArrowRight, CalendarDays, CalendarCheck, ChevronLeft, ChevronRight, Clock3, FolderOpen,
   MapPin, Megaphone, Pause, Play, UsersRound,
 } from 'lucide-react';
-import type { MediaItem, MediaKind, Reply } from '@/lib/media';
-import { safeMediaImage, WELCOME_PANEL_ID } from '@/lib/media';
-import { Artwork } from './Artwork';
+import type { MediaEventType, MediaItem, MediaKind, Reply } from '@/lib/media';
+import { eventTypes, safeMediaImage, WELCOME_PANEL_ID } from '@/lib/media';
+import { Artwork, isTheme } from './Artwork';
 import { dayKey, display, eventDays, shortDate, time } from './dates';
+import './media-visuals.css';
 
 export const names: Record<MediaKind, string> = {
-  event: 'Event', announcement: 'Announcement', resource: 'Media Link', contact: 'Contact',
+  event: 'Event', announcement: 'Announcement', resource: 'Album', contact: 'Contact',
 };
 export const icons = { event: CalendarDays, announcement: Megaphone, resource: FolderOpen, contact: UsersRound };
 export const replies: Record<Reply,string> = { going: 'Going', maybe: 'Maybe', declined: "Can't Go" };
 export type OpenItem = (item: MediaItem) => void;
 export function themeFor(item: MediaItem) {
+  if (isTheme(item.preset)) return item.preset;
   const words = item.title + ' ' + item.category;
+  if (/christmas|xmas/i.test(words)) return 'christmas';
+  if (/halloween/i.test(words)) return 'halloween';
+  if (/federal holiday|independence day|fourth of july|memorial day|veterans day/i.test(words)) return 'federal';
+  if (/awards?|ceremony|recognition/i.test(words)) return 'awards';
+  if (/dinner|banquet|luncheon/i.test(words)) return 'dinner';
   if (/gift|white elephant/i.test(words)) return 'gift';
-  if (/party|celebrat|happy hour|holiday|social/i.test(words)) return 'celebrate';
+  if (/holiday|new year|thanksgiving/i.test(words) || item.eventType === 'holiday') return 'holiday';
+  if (/party|celebrat|happy hour|social/i.test(words)) return 'celebrate';
   if (/camera|photo|headshot|video|portrait/i.test(words)) return 'camera';
+  if (/\bteams\b/i.test(words)) return 'teams';
+  if (/microsoft/i.test(words)) return 'microsoft';
+  if (/meeting|training|workshop|webinar/i.test(words) || item.eventType === 'meeting' || item.eventType === 'training') return 'meeting';
+  if (item.eventType === 'social') return 'celebrate';
   return 'city';
 }
 
-export function Cover({ item, banner = false }: { item: MediaItem; banner?: boolean }) {
+export function Cover({ item, banner = false, preview = false }: { item: MediaItem; banner?: boolean; preview?: boolean }) {
   const [failed, setFailed] = useState('');
-  const image = item.image !== failed && safeMediaImage(item.image) && item.image;
+  const localPreview = preview && item.image.startsWith('blob:');
+  const image = !isTheme(item.preset) && item.image !== failed && (localPreview || safeMediaImage(item.image)) && item.image;
   const theme = themeFor(item);
   return <div aria-hidden="true" className={'bm-cover bm-' + theme + (banner ? ' bm-banner' : '')}>
     {image ?
@@ -67,7 +80,7 @@ export function Highlights({ items, open, suspended, preview = false }: {
   const welcome = item.id === WELCOME_PANEL_ID;
   const label = welcome ? item.category : event ? 'Featured Event' : 'Announcement';
   const content = <span key={item.id} className="bm-slide-content">
-    <Cover item={item} banner />
+    <Cover item={item} banner preview={preview} />
     <span className="bm-hero-copy">
       {label && <span className="bm-kicker"><Icon size={16} /><span>{label}</span></span>}
       <strong className="bm-cut">{item.title || 'Your Headline'}</strong>
@@ -95,10 +108,27 @@ export function Highlights({ items, open, suspended, preview = false }: {
   </section>;
 }
 
+const eventNames: Record<MediaEventType, string> = {
+  event: 'Event', meeting: 'Meeting', holiday: 'Holiday', training: 'Training', social: 'Social',
+};
+
+// Events published before the category selector still have their original text.
+function calendarType(item: MediaItem): MediaEventType {
+  if (item.eventType) return item.eventType;
+  if (/training|workshop|webinar/i.test(item.title + ' ' + item.category)) return 'training';
+  switch (themeFor(item)) {
+    case 'teams': case 'microsoft': case 'meeting': return 'meeting';
+    case 'christmas': case 'halloween': case 'holiday': case 'federal': return 'holiday';
+    case 'dinner': case 'awards': case 'celebrate': return 'social';
+    default: return 'event';
+  }
+}
+
 export function Calendar({ events, today, choose }: {
   events: MediaItem[]; today: string; choose: (day: string, matches: MediaItem[]) => void;
 }) {
   const [offset, setOffset] = useState(0);
+  const legendId = useId();
   const [y,m] = today.split('-').map(Number);
   const first = new Date(Date.UTC(y, m - 1 + offset, 1, 12));
   const firstDay = first.getUTCDay();
@@ -107,27 +137,45 @@ export function Calendar({ events, today, choose }: {
     const day = i - firstDay + 1;
     const date = new Date(Date.UTC(y, m - 1 + offset, day, 12)).toISOString();
     const key = dayKey(date);
-    return { date, key, outside: day < 1 || day > count, matches: events.filter(e => eventDays(e,key)) };
+    const matches = events.filter(e => eventDays(e, key));
+    const types = Array.from(new Set(matches.map(calendarType)));
+    return { date, key, outside: day < 1 || day > count, matches, types };
   });
-  return <section className="bm-box bm-calendar" aria-label="Event Calendar">
-    <div className="bm-between">
+  const visibleTypes = new Set(days.flatMap(day => day.types));
+  return <section className="bm-box bm-calendar bm-month" aria-label="Event Calendar">
+    <div className="bm-month-head">
       <h3 aria-live="polite">{display(first.toISOString(), { month: 'long', year: 'numeric' })}</h3>
-      <div className="bm-pair">
-        {offset !== 0 && <button className="bm-link" onClick={() => setOffset(0)}>Today</button>}
-        <button className="bm-round" aria-label="Previous Month" onClick={() => setOffset(offset - 1)}><ChevronLeft /></button>
-        <button className="bm-round" aria-label="Next Month" onClick={() => setOffset(offset + 1)}><ChevronRight /></button>
+      <div className="bm-month-nav">
+        {offset !== 0 && <button type="button" className="bm-month-reset" aria-label="Today" title="Today" onClick={() => setOffset(0)}>
+          <CalendarCheck size={17} /><span>Today</span>
+        </button>}
+        <button type="button" aria-label="Previous Month" onClick={() => setOffset(offset - 1)}><ChevronLeft size={18} /></button>
+        <button type="button" aria-label="Next Month" onClick={() => setOffset(offset + 1)}><ChevronRight size={18} /></button>
       </div>
     </div>
-    <div className="bm-days">
-      {['Su','Mo','Tu','We','Th','Fr','Sa'].map(d => <span key={d}>{d}</span>)}
-      {days.map(({date,key,outside,matches}) => <button type="button" key={key}
-        className={outside ? 'bm-faint' : ''} aria-current={today === key ? 'date' : undefined}
-        aria-label={shortDate(date) + (matches.length ? ', ' + matches.map(i => i.title).join(', ') : '')}
-        disabled={!matches.length} onClick={() => choose(date, matches)}>
-        <span>{Number(key.slice(-2))}</span>
-      </button>)}
+    <div className="bm-month-grid">
+      {['Sun','Mon','Tue','Wed','Thu','Fri','Sat'].map(d => <span key={d}>{d}</span>)}
+      {days.map(({date,key,outside,matches,types}) => {
+        const details = matches.map(item => eventNames[calendarType(item)] + ' \u00b7 ' + item.title).join('\n');
+        return <button type="button" key={key} data-outside={outside || undefined}
+          data-type={types[0]} aria-current={today === key ? 'date' : undefined}
+          aria-label={shortDate(date) + (matches.length ? ', ' + matches.map(i => i.title).join(', ') : '')}
+          title={details || undefined} aria-describedby={types.map(type => legendId + type).join(' ') || undefined}
+          disabled={!matches.length} onClick={() => choose(date, matches)}>
+          <span className="bm-month-number">{Number(key.slice(-2))}</span>
+          {matches.length > 0 && <span className="bm-month-marks" aria-hidden="true">
+            {types.map(type => <i key={type} data-type={type} />)}
+            {matches.length > 1 && types.length === 1 && <i data-type={types[0]} />}
+          </span>}
+        </button>;
+      })}
     </div>
-    <div className="bm-legend"><span>Today</span><span>Event</span><span>Pacific Time</span></div>
+    <div className="bm-month-key">
+      <span>Today</span>
+      {eventTypes.filter(type => visibleTypes.has(type)).map(type =>
+        <span key={type} id={legendId + type} data-type={type}>{eventNames[type]}</span>)}
+      <span><Clock3 size={13} />Pacific Time</span>
+    </div>
   </section>;
 }
 

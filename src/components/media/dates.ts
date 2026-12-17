@@ -36,6 +36,29 @@ export function eventDays(item: MediaItem, day: string) {
   return dayKey(item.start) <= day && day <= dayKey(new Date(Date.parse(item.end) - 1).toISOString());
 }
 
+export function eventPortalUrl(id: string) {
+  return 'https://bisuportal.com/media-event/' + encodeURIComponent(id);
+}
+
+export function outlookCalendarUrl(item: MediaItem) {
+  const url = new URL('https://outlook.office.com/calendar/deeplink/compose');
+  const params = url.searchParams;
+  params.set('path', '/calendar/action/compose');
+  params.set('rru', 'addevent');
+  params.set('subject', item.title);
+  params.set('startdt', new Date(item.start).toISOString());
+  params.set('enddt', new Date(item.end).toISOString());
+  params.set('location', item.location);
+  const portal = 'Details and RSVP at ' + eventPortalUrl(item.id);
+  params.set('body', [item.description, item.url, portal].filter(Boolean).join('\n\n'));
+  // Keep the portal link usable even for a long description or Teams URL.
+  const href = () => url.href.replace(/\+/g, '%20');
+  if (href().length > 2048) params.set('body', [item.url, portal].filter(Boolean).join('\n\n'));
+  if (href().length > 2048) params.set('body', portal);
+  if (href().length > 2048) params.delete('location');
+  return href();
+}
+
 function escapeText(value: string) {
   return value.replace(/\\/g, '\\\\').replace(/\r\n?|\n/g, '\\n').replace(/[,;]/g, '\\$&');
 }
@@ -53,13 +76,24 @@ function fold(line: string) {
   }
   return result;
 }
-export function eventFile(item: MediaItem) {
+type CalendarEvent = Pick<MediaItem, 'id' | 'title' | 'description' | 'location' | 'start' | 'end' | 'url' | 'updatedAt'>;
+type Invitation = { method: 'REQUEST' | 'CANCEL'; sender: string; attendee: string; revision: number };
+
+export function eventFile(item: CalendarEvent, invitation?: Invitation) {
   const stamp = (iso: string) => new Date(iso).toISOString().replace(/[-:]|\.\d{3}/g, '');
+  const cancel = invitation?.method === 'CANCEL';
   return [
     'BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//BISU Home Loans//Media & Events//EN',
-    'BEGIN:VEVENT', 'UID:' + item.id + '@bisuportal.com',
+    ...(invitation ? ['METHOD:' + invitation.method] : []),
+    'BEGIN:VEVENT', 'UID:' + escapeText(item.id) + '@bisuportal.com',
     'DTSTAMP:' + stamp(item.updatedAt), 'LAST-MODIFIED:' + stamp(item.updatedAt),
     'DTSTART:' + stamp(item.start), 'DTEND:' + stamp(item.end),
+    ...(invitation ? [
+      'SEQUENCE:' + invitation.revision,
+      'ORGANIZER:mailto:' + invitation.sender,
+      'ATTENDEE' + (cancel ? '' : ';RSVP=FALSE') + ':mailto:' + invitation.attendee,
+      'STATUS:' + (cancel ? 'CANCELLED' : 'CONFIRMED'),
+    ] : []),
     'SUMMARY:' + escapeText(item.title), 'LOCATION:' + escapeText(item.location),
     'DESCRIPTION:' + escapeText([item.description, item.url].filter(Boolean).join('\n\n')),
     'END:VEVENT', 'END:VCALENDAR', '',

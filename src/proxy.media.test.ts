@@ -62,7 +62,14 @@ describe('Media role', () => {
     expect(await run('/api/media?cover=example&v=1')).toBeUndefined();
     expect(await run('/api/media', 'POST')).toBeUndefined();
     expect((await run('/api/media', 'DELETE'))?.status).toBe(403);
-    expect((await run('/api/media/private'))?.status).toBe(307);
+    expect((await run('/api/media/private'))?.status).toBe(403);
+    expect(await run('/api/media/files', 'POST')).toBeUndefined();
+    expect(await run('/api/media/files', 'DELETE')).toBeUndefined();
+    expect(await run('/api/media/audience', 'GET')).toBeUndefined();
+    expect((await run('/api/media/audience', 'DELETE'))?.status).toBe(403);
+    const id = 'b77fbb38-7d91-4156-a4d7-ae6735ece725';
+    expect(await run('/media-event/' + id, 'GET', 'PROCESSOR_JR')).toBeUndefined();
+    expect(await run('/api/media?invitation=' + id, 'POST', 'PROCESSOR_JR')).toBeUndefined();
     expect((await run('/', 'POST'))?.status).toBe(307);
   });
 

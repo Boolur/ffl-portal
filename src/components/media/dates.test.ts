@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { MediaItem } from '@/lib/media';
-import { dayKey, eventDays, eventFile, fromPacificInput, toPacificInput } from './dates';
+import { dayKey, eventDays, eventFile, fromPacificInput, outlookCalendarUrl, toPacificInput } from './dates';
 
 const party: MediaItem = {
   kind: 'event', id: 'holiday-party', title: 'Holiday lunch', description: 'Bring a gift.',
@@ -41,6 +41,23 @@ describe('Pacific event scheduling', () => {
 });
 
 describe('calendar download', () => {
+  it('opens a work Outlook draft with UTC instants and safely encoded event details', () => {
+    const title = 'Q&A + Giving 🎁 #1 &to=stranger';
+    const url = new URL(outlookCalendarUrl({ ...party, title }));
+    expect(url.origin + url.pathname).toBe('https://outlook.office.com/calendar/deeplink/compose');
+    expect(Object.fromEntries(url.searchParams)).toEqual({
+      rru: 'addevent', path: '/calendar/action/compose', subject: title,
+      startdt: party.start, enddt: party.end, location: party.location,
+      body: 'Bring a gift.\n\nhttps://example.com/lunch\n\nDetails and RSVP at https://bisuportal.com/media-event/holiday-party',
+    });
+  });
+
+  it('keeps a usable portal link when event details exceed URL limits', () => {
+    const url = outlookCalendarUrl({ ...party, description: '🎁'.repeat(1200), url: 'https://example.com/' + 'a'.repeat(2025) });
+    expect(url.length).toBeLessThanOrEqual(2048);
+    expect(new URL(url).searchParams.get('body')).toBe('Details and RSVP at https://bisuportal.com/media-event/holiday-party');
+  });
+
   it('emits a single UTC event, retaining its UID through edits', () => {
     const lines = eventFile(party).split('\r\n');
     expect(lines[0]).toBe('BEGIN:VCALENDAR');

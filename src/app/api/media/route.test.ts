@@ -7,7 +7,11 @@ const db = vi.hoisted(() => ({
   mediaPost: {
     findMany: vi.fn(), findFirst: vi.fn(), create: vi.fn(), updateMany: vi.fn(), deleteMany: vi.fn(),
   },
-  mediaRsvp: { upsert: vi.fn(), deleteMany: vi.fn() },
+  mediaRsvp: { upsert: vi.fn(), deleteMany: vi.fn(), findMany: vi.fn() },
+  mediaInvite: { findMany: vi.fn() },
+  mediaAsset: { createMany: vi.fn(), deleteMany: vi.fn() },
+  mediaUpload: { createMany: vi.fn() },
+  queue: vi.fn(), resolve: vi.fn(), prepare: vi.fn(), claim: vi.fn(), remove: vi.fn(), sender: vi.fn(),
   $queryRaw: vi.fn(), $transaction: vi.fn(),
 }));
 vi.mock('next-auth/jwt', async original => ({
@@ -19,6 +23,12 @@ vi.mock('@/lib/media', async () => import('../../../lib/media'));
 vi.mock('@/lib/mediaFeed', async () => import('../../../lib/mediaFeed'));
 vi.mock('@/lib/mediaFeature', async () => import('../../../lib/mediaFeature'));
 vi.mock('@/lib/mediaPilot', async () => import('../../../lib/mediaPilot'));
+vi.mock('@/lib/mediaAuth', async () => import('../../../lib/mediaAuth'));
+vi.mock('@/lib/mediaAudience', () => ({ resolveMediaAudience: db.resolve, MediaAudienceError: class extends Error {} }));
+vi.mock('@/lib/mediaStorage', () => ({
+  prepareMediaFiles: db.prepare, claimMediaFiles: db.claim, removeMediaFiles: db.remove, MediaFileError: class extends Error {},
+}));
+vi.mock('@/lib/mediaInvites', () => ({ queueMediaInvites: db.queue, inviteSenderReady: db.sender }));
 import { GET, POST } from './route';
 import { decodePortalSession } from '../../../lib/sessionGeneration';
 import { WELCOME_PANEL_ID } from '../../../lib/media';
@@ -52,10 +62,18 @@ describe('media API', () => {
     vi.stubEnv('PILOT_VIEW_ENABLED', 'true');
     login();
     db.$transaction.mockImplementation(fn => fn(db));
-    db.$queryRaw.mockResolvedValue([{ id }]);
+    db.$queryRaw.mockResolvedValue([{ ...input, id }]);
+    db.sender.mockReturnValue(true);
+    db.prepare.mockResolvedValue([]);
+    db.remove.mockResolvedValue(undefined);
+    db.resolve.mockResolvedValue([]);
+    db.mediaInvite.findMany.mockResolvedValue([]);
+    db.mediaRsvp.findMany.mockResolvedValue([]);
+    db.mediaPost.create.mockResolvedValue({ id });
+    db.mediaPost.findFirst.mockResolvedValue({ ...input, id, recipientIds: [], assets: [], eventType: 'event' });
     db.mediaPost.findMany.mockResolvedValue([{
       ...input, id, updatedAt: new Date(updatedAt), start: new Date(input.start), end: new Date(input.end),
-      imageType: 'image/jpeg', imageUrl: '', _count: { responses: 3 },
+      imageType: 'image/jpeg', imageUrl: '', assets: [], _count: { responses: 3 },
       responses: [{ userId: 'viewer', reply: 'maybe', user: { name: 'Preview user' } }],
     }]);
   });
@@ -224,5 +242,80 @@ describe('media API', () => {
     });
     expect((await post({ ...command, reply: null })).status).toBe(200);
     expect(db.mediaRsvp.deleteMany).toHaveBeenCalledWith({ where: key });
+    expect(db.queue).toHaveBeenNthCalledWith(1, db, expect.objectContaining({ id }), ['viewer'], 'REQUEST');
+    expect(db.queue).toHaveBeenNthCalledWith(2, db, expect.objectContaining({ id }), ['viewer'], 'CANCEL');
+    expect(db.$queryRaw.mock.calls[1][0].join('')).toContain('ANY("recipientIds")');
+  });
+
+  it('scopes invitation links to one event even for employees outside Pilot', async () => {
+    login('PROCESSOR_JR', ['PROCESSOR_JR']);
+    const url = endpoint + '?invitation=' + id;
+    expect((await read('?invitation=' + id)).status).toBe(200);
+    expect(db.mediaPost.findMany.mock.calls[0][0].where).toMatchObject({
+      id, kind: 'event', published: true, OR: [
+        { recipientIds: { has: 'viewer' } },
+        { recipientIds: { isEmpty: true }, responses: { some: { userId: 'viewer' } } },
+      ],
+    });
+    expect((await read('?invitation=' + id + '&cover=' + WELCOME_PANEL_ID)).status).toBe(404);
+    const respond = (eventId: string) => POST(new NextRequest(url, {
+      method: 'POST', headers: { origin, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'rsvp', id: eventId, reply: 'going' }),
+    }));
+    expect((await respond(WELCOME_PANEL_ID)).status).toBe(404);
+    expect(db.queue).not.toHaveBeenCalled();
+    expect((await respond(id)).status).toBe(200);
+    expect(db.queue).toHaveBeenCalledWith(db, expect.anything(), ['viewer'], 'REQUEST');
+    login('ONBOARDING', ['ONBOARDING']);
+    expect((await read('?invitation=' + id)).status).toBe(404);
+  });
+
+  it('checks recipient snapshots and queues meeting invitations only on intentional publication', async () => {
+    login('MEDIA');
+    const meeting = { ...input, eventType: 'meeting', start: '2099-01-01T19:00:00Z', end: '2099-01-01T20:00:00Z' };
+    expect((await post({ action: 'save', input: meeting })).status).toBe(400);
+    const targeted = { ...meeting, audience: { roles: ['LOAN_OFFICER'], branches: [], teams: [], people: [] },
+      recipientIds: ['one', 'two'], emailIds: ['one'] };
+    db.resolve.mockResolvedValueOnce(['three', 'one']).mockResolvedValue(['one', 'two']);
+    expect((await post({ action: 'save', input: targeted })).status).toBe(409);
+    expect((await post({ action: 'save', input: { ...targeted, emailIds: ['three'] } })).status).toBe(400);
+    expect(db.mediaPost.create).not.toHaveBeenCalled();
+    expect((await post({ action: 'save', input: { ...targeted, published: false } })).status).toBe(200);
+    expect(db.queue).not.toHaveBeenCalled();
+    expect((await post({ action: 'save', input: targeted })).status).toBe(200);
+    expect(db.queue).toHaveBeenCalledWith(db, expect.objectContaining({ id, inviteOnPublish: true }), ['one'], 'REQUEST');
+    db.sender.mockReturnValue(false);
+    expect((await post({ action: 'save', input: targeted })).status).toBe(503);
+    expect(db.queue).toHaveBeenCalledTimes(1);
+    expect((await post({ action: 'rsvp', id, reply: 'going' })).status).toBe(404);
+  });
+
+  it('cancels previously requested invitations on deletion and never invents recipients', async () => {
+    login('MEDIA');
+    db.mediaInvite.findMany.mockResolvedValue([{ userId: 'one', method: 'REQUEST' }, { userId: 'two', method: 'CANCEL' }]);
+    db.mediaPost.deleteMany.mockResolvedValue({ count: 1 });
+    expect((await post({ action: 'delete', id, updatedAt })).status).toBe(200);
+    expect(db.queue).toHaveBeenCalledWith(db, expect.objectContaining({ id }), ['one'], 'CANCEL');
+  });
+
+  it('claims private originals without a link, preserves the first photo and hides internal fields', async () => {
+    login('MEDIA');
+    const photo = { id, name: 'album.png', size: 8290070, mime: 'image/png', cover: false };
+    const prepared = [{ ...photo, path: 'private/object', position: 0 }];
+    db.prepare.mockResolvedValue(prepared);
+    const album = { ...input, kind: 'resource', start: '', end: '', files: [photo] };
+    expect((await post({ action: 'save', input: album })).status).toBe(200);
+    expect(db.claim).toHaveBeenCalledWith(db, prepared, 'viewer', undefined);
+    expect(db.mediaAsset.createMany).toHaveBeenCalledWith({ data: [{ ...prepared[0], postId: id }] });
+    login();
+    db.mediaPost.findMany.mockResolvedValue([{
+      ...album, start: null, end: null, id, updatedAt: new Date(updatedAt), assets: [photo], imageUrl: '',
+      recipientIds: ['private'], audience: { people: ['private'] }, responses: [], _count: { responses: 0 },
+    }]);
+    const result = (await (await read()).json()).items[0];
+    expect(result.image).toBe('/api/media/files?id=' + id);
+    expect(result.files).toEqual([photo]);
+    expect(result).not.toHaveProperty('recipientIds');
+    expect(result).not.toHaveProperty('audience');
   });
 });

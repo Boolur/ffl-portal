@@ -120,9 +120,17 @@ const authProxy = withAuth({
       const effectiveRole = (token.activeRole as string) || (token.role as string);
       const normalizedRole = normalizeRole(effectiveRole);
       const pageRead = req.method === 'GET' || req.method === 'HEAD';
-      if (req.nextUrl.pathname === '/api/media') {
+      if (/^\/media-event\/[\da-f-]{36}\/?$/.test(req.nextUrl.pathname)) {
+        return mediaWorkspaceAvailable() && pageRead && canViewTeamDirectory(effectiveRole);
+      }
+      if (req.nextUrl.pathname === '/api/media' && req.nextUrl.searchParams.has('invitation')) {
+        return mediaWorkspaceAvailable() && canViewTeamDirectory(effectiveRole) &&
+          (req.method === 'GET' || req.method === 'POST');
+      }
+      if (['/api/media', '/api/media/files', '/api/media/audience'].includes(req.nextUrl.pathname)) {
         return mediaWorkspaceAvailable() &&
-          (req.method === 'GET' || req.method === 'POST') &&
+          (req.method === 'GET' || req.method === 'POST' ||
+            (req.nextUrl.pathname === '/api/media/files' && req.method === 'DELETE')) &&
           normalizedRole !== UserRole.ONBOARDING && isAllowed('/', effectiveRole);
       }
       // Only the media handler accepts writes. Check page reads before the
@@ -180,7 +188,7 @@ export const proxy: typeof authProxy = async (request, event) => {
     return NextResponse.next();
   }
   const response = await authProxy(request, event);
-  if (pathname === '/api/media' && response?.headers.has('Location')) {
+  if ((pathname === '/api/media' || pathname.startsWith('/api/media/')) && response?.headers.has('Location')) {
     return NextResponse.json({ error: 'Media access unavailable.' }, {
       status: 403, headers: { 'Cache-Control': 'private, no-store' },
     });
@@ -207,6 +215,6 @@ export const config = {
     '/login',
     '/auth/:path*',
     '/admin/users/onboarding/:caseId',
-    '/((?!api/auth|api/internal/arive/sync(?:/|$)|api/internal/arive/leadership-pilot/?$|api/internal/loan-officers|api/internal/notifications|api/internal/onboarding|api/internal/leads|api/webhooks/arive-pilot/?$|api/webhooks/shape|api/webhooks/esign|api/webhooks/lead-mailbox|api/webhooks/leads|login|auth|_next|favicon.ico|.*\\..*).*)',
+    '/((?!api/auth|api/internal/arive/sync(?:/|$)|api/internal/arive/leadership-pilot/?$|api/internal/loan-officers|api/internal/notifications|api/internal/media/invites/?$|api/internal/onboarding|api/internal/leads|api/webhooks/arive-pilot/?$|api/webhooks/shape|api/webhooks/esign|api/webhooks/lead-mailbox|api/webhooks/leads|login|auth|_next|favicon.ico|.*\\..*).*)',
   ],
 };

@@ -44,7 +44,7 @@
   font-weight: 600;
 }
 
-.media-editor input:not([type="file"], [type="checkbox"]), .media-editor textarea {
+.media-editor input:not([type="file"], [type="checkbox"]), .media-editor textarea, .media-editor select {
   box-sizing: border-box;
   display: block;
   min-height: 40px;
@@ -103,11 +103,6 @@
 
 .media-editor button:disabled { cursor: wait; opacity: .6; }
 .media-editor button:hover:not(:disabled) { background: #f1f5f9; }
-.media-editor .me-upload-btn {
-  color: #1d4ed8;
-  border: 1px dashed #93bafa;
-  background: #f5f9ff;
-}
 .media-editor .me-remove { color: #b91c1c; }
 .media-editor .me-upload img {
   width: 74px;
@@ -149,3 +144,6 @@
   .media-editor .me-primary svg { display: none; }
   .media-editor input:not([type="file"], [type="checkbox"]), .media-editor textarea { font-size: 16px; }
 }
+.media-editor .me-presets { min-width: 0; border: 0; padding: 0; margin: 0; }
+.media-editor .me-body { grid-template-columns: minmax(0, 1fr); }
+.media-editor .me-feature input { flex-shrink: 0; }

@@ -83,6 +83,21 @@ async function readContacts() {
   return new Map<string, Listing>();
 }
 
+// Use only the verified private Microsoft roster for legacy mailbox changes.
+// A public profile match or replacing a domain alone cannot establish ownership.
+export async function verifiedTeamAliases(members: Contact[]) {
+  const legacy = members.filter(member => normalize(member.email).endsWith('@federalfirstlending.com'));
+  const aliases = new Map<string, string>();
+  if (!legacy.length) return aliases;
+  const contacts = await readContacts();
+  for (const member of legacy) {
+    const original = normalize(member.email);
+    const row = contacts.get(toBisuPublicEmail(original));
+    if (row && samePerson(member, row)) aliases.set(original, row.email);
+  }
+  return aliases;
+}
+
 export async function importTeamContacts(members: Contact[], text: string) {
   if (Buffer.byteLength(text) > importLimit) throw Error('Directory too large');
   const rows = parseListings(text);

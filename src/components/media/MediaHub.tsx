@@ -3,12 +3,13 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import {
   ArrowRight, ArrowUpRight, CalendarCheck, CalendarDays, CalendarPlus, Check, ChevronRight,
-  Clock3, Eye, FolderOpen, Mail, MapPin, Pencil, Plus, Settings2, Star, Trash2, UsersRound, X,
+  Clock3, Eye, FolderOpen, Mail, MapPin, Pencil, Phone, Plus, Settings2, Star, Trash2, UsersRound, X,
 } from 'lucide-react';
 import type { MediaCommand, MediaItem, MediaKind, Reply } from '@/lib/media';
 import { safeMediaImage, safeMediaLink, WELCOME_PANEL_ID } from '@/lib/media';
 import { Calendar, Cover, EventCard, Highlights, icons, names, replies, type OpenItem } from './Highlights';
-import { dayKey, display, eventFile, shortDate, time } from './dates';
+import { dayKey, display, eventFile, outlookCalendarUrl, shortDate, time } from './dates';
+import { MediaGallery } from './MediaFiles';
 import { MediaEditor } from './MediaEditor';
 import './media.css';
 
@@ -26,7 +27,7 @@ type Panel =
 const kinds = Object.keys(names) as MediaKind[];
 const explanations: Record<MediaKind,string> = {
   event: 'Calendar invite and RSVPs', announcement: 'Staff news and highlights',
-  resource: 'Album, video or shared folder', contact: 'Team member and email',
+  resource: 'Album, video or shared folder', contact: 'Name, email and phone',
 };
 
 function Dialog({ children, title, close, busy }: {
@@ -51,28 +52,32 @@ function Dialog({ children, title, close, busy }: {
   </dialog>;
 }
 
+const albumLabel = (item: MediaItem) => item.files?.length ?
+  item.files.length + (item.files.length === 1 ? ' file' : ' files') : item.category || 'Shared Folder';
+
 function ItemList({ entries, open }: {entries: MediaItem[]; open: OpenItem}) {
   return <div className="bm-list">
     {entries.map(item => {
       const Icon = icons[item.kind];
       return <button key={item.id} className="bm-row" onClick={() => open(item)}>
-        <span className="bm-symbol"><Icon size={18} /></span>
+        {item.kind === 'resource' ? <span className="bm-thumb"><Cover item={item}/></span> :
+          <span className="bm-symbol"><Icon size={18} /></span>}
         <span className="bm-grow"><b>{item.title}</b><small>{item.kind === 'event' ?
           shortDate(item.start) + ' · ' + time(item.start) + ' PT' + (item.reply ? ' · ' + replies[item.reply] : '') :
-          item.category || names[item.kind]}</small></span>
+          item.files?.length ? albumLabel(item) : item.category || names[item.kind]}</small></span>
         <ChevronRight size={17} />
       </button>;
     })}
   </div>;
 }
 
-function Details({ item, respond, busy, review }: {
+export function Details({ item, respond, busy, review }: {
   item: MediaItem; respond: (reply: Reply | null) => void; busy: boolean; review: boolean;
 }) {
   const event = item.kind === 'event';
   const isSampleLink = review && item.url.startsWith('https://example.org/');
   return <>
-    {item.kind !== 'contact' && <div className="bm-detail-cover"><Cover item={item} /></div>}
+    {item.kind !== 'contact' && !item.files?.length && <div className="bm-detail-cover"><Cover item={item} /></div>}
     <div className="bm-padding bm-stack">
       <div>
         {item.category && <div className="bm-overline">{item.category}</div>}
@@ -84,11 +89,14 @@ function Details({ item, respond, busy, review }: {
         <div className="bm-line"><MapPin />{item.location || 'Location to follow'}</div>
       </div>}
       {item.description && <p className="bm-description">{item.description}</p>}
+      {!!item.files?.length && <MediaGallery files={item.files} />}
       {safeMediaLink(item.url) && (isSampleLink ?
         <p className="bm-note">This sample album has no live link. Media can attach a shared folder or gallery here.</p> :
         <a className="bm-link" target="_blank" rel="noreferrer" href={item.url}>{event ? 'Open Event Link' : 'Open Link'} <ArrowUpRight size={16} /></a>)}
       {item.email && (review ? <span className="bm-line"><Mail />{item.email}</span> :
         <a className="bm-link" href={'mailto:' + item.email}><Mail size={16}/>{item.email}</a>)}
+      {item.phone && <a className="bm-link" href={'tel:' + item.phone.replace(/ (?:ext\.?|x) ?/i, ';ext=').replace(/[() .-]/g, '')}>
+        <Phone size={16}/>{item.phone}</a>}
       {event && <>
         <div className="bm-rsvp">
           <div className="bm-between"><h3>Will You Attend?</h3><span className="bm-line"><UsersRound size={16} />{item.going} going</span></div>
@@ -98,12 +106,18 @@ function Details({ item, respond, busy, review }: {
                 onClick={() => respond(r)}>{item.reply === r && <Check size={16} />}{replies[r]}</button>)}
           </div>
           <div className="bm-between" aria-live="polite">
-            <small>{busy ? 'Saving…' : item.reply ? 'Your RSVP is saved' + (review ? ' in this demo.' : '.') : 'Choose a response to RSVP.'}</small>
+            <small>{review && busy ? 'RSVP is disabled in Staff Preview.' : busy ? 'Saving…' :
+              item.reply ? 'Your RSVP is saved' + (review ? ' in this demo.' : '.') : 'Choose a response to RSVP.'}</small>
             {item.reply && <button className="bm-link" disabled={busy} onClick={() => respond(null)}>Clear RSVP</button>}
           </div>
         </div>
-        <a className="bm-btn bm-primary" href={'data:text/calendar;charset=utf-8,' + encodeURIComponent(eventFile(item))}
-          download={'BISU-' + dayKey(item.start) + '.ics'}><CalendarPlus size={17}/> Add To Calendar</a>
+        {!review && <small>Going requests an Outlook invitation if email notifications are enabled.</small>}
+        <div className="bm-calendar-actions">
+          <a className="bm-btn bm-primary" href={outlookCalendarUrl(item)} target="_blank" rel="noreferrer">
+            <CalendarPlus size={17}/> Add to Outlook</a>
+          <a className="bm-link" href={'data:text/calendar;charset=utf-8,' + encodeURIComponent(eventFile(item))}
+            download={'BISU-' + dayKey(item.start) + '.ics'}>Download .ics</a>
+        </div>
       </>}
     </div>
   </>;
@@ -127,6 +141,9 @@ function Management({ items, show }: { items: MediaItem[]; show: (panel: Panel) 
           {item.featured && <Star size={14} fill="currentColor" aria-label="Featured"/>}
         </div>
         <b>{item.title}</b>
+        {item.inviteStatus && <small>Outlook · {item.inviteStatus.sent} sent · {item.inviteStatus.pending} pending
+          {!!item.inviteStatus.failed && ' · ' + item.inviteStatus.failed + ' need review'}
+          {!!item.inviteStatus.skipped && ' · ' + item.inviteStatus.skipped + ' skipped'}</small>}
         {item.start && <small>{display(item.start, {dateStyle:'medium'})} · {time(item.start)} PT</small>}
       </div>
       <div className="bm-pair">
@@ -178,23 +195,19 @@ export function MediaHub({ items, editor = false, commit, reviewDate }: Props) {
     } finally { setBusy(false); }
   }
   const selected = panel && 'item' in panel ? items.find(i => i.id === panel.item?.id) : undefined;
-  const updates = news.length > 0 && <section>
-    <div className="bm-between bm-subhead"><h3>Company Updates</h3>
-      {news.length > 3 && <button className="bm-link" onClick={() => list('Company Updates',news)}>See All <ArrowRight size={15}/></button>}
-    </div>
-    <div className="bm-box"><ItemList entries={news.slice(0,3)} open={open}/></div>
-  </section>;
-  const sidebarContent = links.length > 0 || contacts.length > 0;
   return <section className="bisu-media" aria-label="BISU Media And Events">
     <div className="bm-head bm-between">
       <h2>{manage ? 'Media & Events' : 'Announcements'}</h2>
+      <div className="bm-pair">
+      {!manage && news.length > 0 && <button className="bm-link" onClick={() => list('Announcements',news)}>All News <ArrowRight size={15}/></button>}
       {editor ? <button className="bm-btn" onClick={() => setManage(!manage)}>
         {manage ? <><Eye size={16}/> Staff Preview</> : <><Settings2 size={16}/> Manage Content</>}
       </button> : <button className="bm-btn" onClick={() => list('My Events',mine)}>
         <CalendarCheck size={16}/> My Events{mine.length ? ' (' + mine.length + ')' : ''}</button>}
+      </div>
     </div>
     {editor && !reviewDate && <p className="bm-note bm-pilot-note">
-      <b>Dashboard Pilot</b> · Published updates are visible to Media and staff with Pilot On. Only Media can see drafts.
+      <b>Dashboard Pilot</b> · Staff with Pilot On see published posts for their audience. Invitees can also RSVP from Outlook. Only Media can see drafts.
     </p>}
     {manage && editor ? <>
       {welcome && <section className="bm-box bm-welcome-admin">
@@ -226,29 +239,28 @@ export function MediaHub({ items, editor = false, commit, reviewDate }: Props) {
             {events.length ? <div className="bm-cards">{events.slice(0,3).map(i => <EventCard key={i.id} item={i} open={open}/>)}</div> :
               <div className="bm-box bm-empty">No upcoming events.</div>}
           </section>
-          {sidebarContent && updates}
         </div>
         <div className="bm-column">
-          {!sidebarContent && updates}
           {!!links.length && <section>
             <div className="bm-between bm-subhead"><h3>Media & Content</h3>
-              {links.length > 3 && <button className="bm-link" onClick={() => list('Media & Content',links)}>See All <ArrowRight size={15}/></button>}
+              <button className="bm-link" onClick={() => list('Media & Content',links)}>See All <ArrowRight size={15}/></button>
             </div>
             <div className="bm-box">{links.slice(0,3).map(i => <button className="bm-row bm-resource" key={i.id} onClick={() => open(i)}>
               <div className="bm-thumb"><Cover item={i}/></div>
-              <span className="bm-grow"><b>{i.title}</b><small><FolderOpen size={14}/>{i.category || 'Shared Folder'}</small></span>
+              <span className="bm-grow"><b>{i.title}</b><small><FolderOpen size={14}/>{albumLabel(i)}</small></span>
               <ChevronRight size={17} />
             </button>)}</div>
           </section>}
           {!!contacts.length && <section>
-            <div className="bm-between bm-subhead"><h3>Media Team</h3>
-              {contacts.length > 3 && <button className="bm-link" onClick={() => list('Media Team',contacts)}>See All <ArrowRight size={15}/></button>}
+            <div className="bm-between bm-subhead"><h3>Media Contacts</h3>
+              {contacts.length > 3 && <button className="bm-link" onClick={() => list('Media Contacts',contacts)}>See All <ArrowRight size={15}/></button>}
             </div>
             <div className="bm-box">{contacts.slice(0,3).map(i => <button className="bm-row" key={i.id} onClick={() => open(i)}>
               <span className="bm-avatar">{safeMediaImage(i.image) ?
                 // eslint-disable-next-line @next/next/no-img-element
                 <img referrerPolicy="no-referrer" src={i.image} alt="" /> : i.title.split(/\s+/).slice(0,2).map(w => w[0]).join('')}</span>
-              <span className="bm-grow"><b>{i.title}</b><small>{i.category || 'Media Team'}</small></span>
+              <span className="bm-grow"><b>{i.title}</b><small>{i.category || 'Media Contact'}</small>
+                {i.phone && <small><Phone size={13}/>{i.phone}</small>}</span>
               <span className="bm-symbol"><Mail size={17}/></span>
             </button>)}</div>
           </section>}
@@ -261,7 +273,7 @@ export function MediaHub({ items, editor = false, commit, reviewDate }: Props) {
       panel.view === 'responses' ? 'Event Responses' : 'Delete Post?'}>
       {panel.view === 'list' && (panel.entries.length ? <ItemList entries={panel.entries} open={open}/> :
         <p className="bm-empty">Events you mark Going or Maybe will appear here.</p>)}
-      {panel.view === 'detail' && selected && <Details item={selected} respond={reply => save({action:'rsvp',id:selected.id,reply})} busy={busy} review={!!reviewDate}/>}
+      {panel.view === 'detail' && selected && <Details item={selected} respond={reply => save({action:'rsvp',id:selected.id,reply})} busy={busy || (editor && !reviewDate)} review={!!reviewDate || editor}/>}
       {editor && panel.view === 'create' && kinds.map(kind => {
         const Icon = icons[kind];
         return <button className="bm-row" key={kind} onClick={() => show({view:'edit',kind})}>
@@ -279,6 +291,8 @@ export function MediaHub({ items, editor = false, commit, reviewDate }: Props) {
       </div>}
       {editor && panel.view === 'delete' && <div className="bm-padding bm-stack">
         <p>Delete “{panel.item.title}”{panel.item.kind === 'event' && ' and its RSVPs'}? This cannot be undone.</p>
+        {panel.item.kind === 'event' && panel.item.inviteStatus && <p>Existing invitations will be canceled.</p>}
+        {!!panel.item.files?.length && <p>This removes {albumLabel(panel.item)} from the album.</p>}
         <div className="bm-pair"><button className="bm-btn" disabled={busy} onClick={close}>Cancel</button>
           <button className="bm-btn bm-danger" disabled={busy} onClick={() => save({action:'delete', id:panel.item.id, updatedAt:panel.item.updatedAt})}>Delete</button></div>
       </div>}

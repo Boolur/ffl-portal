@@ -1,8 +1,12 @@
 'use client';
 
-import React, { useRef, useState } from 'react';
-import { Check, Globe2, ImagePlus, Star, Trash2 } from 'lucide-react';
-import { safeMediaImage, validateMediaInput, type MediaInput, type MediaItem, type MediaKind } from '@/lib/media';
+import React, { useCallback, useRef, useState } from 'react';
+import { Check, Globe2, Star, Trash2 } from 'lucide-react';
+import { MediaPresetPicker } from './MediaPresets';
+import { MediaAudiencePicker } from './MediaAudiencePicker';
+import { MediaFileEditor } from './MediaFiles';
+import { useDiscardUnsavedFiles } from './mediaUploads';
+import { eventTypes, type MediaAudience, type MediaEventType, type MediaFile, safeMediaImage, validateMediaInput, type MediaInput, type MediaItem, type MediaKind } from '@/lib/media';
 import { fromPacificInput, toPacificInput } from './dates';
 import { Highlights } from './Highlights';
 import './media-editor.css';
@@ -15,45 +19,30 @@ type EditorProps = {
   onCancel: () => void;
 };
 
-// Re-encode local photos to remove metadata and keep the upload within the API limit.
-async function preparePhoto(file: File, portrait: boolean) {
-  if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type)) {
-    throw new Error('Choose a JPG, PNG or WebP image.');
-  }
-  const bitmap = await createImageBitmap(file).catch(() => null);
-  if (!bitmap) throw new Error('This image could not be opened. Try another file.');
-  try {
-    const canvas = document.createElement('canvas');
-    const context = canvas.getContext('2d');
-    if (!context) throw new Error('This browser cannot resize photos. Use an image link instead.');
-    for (const limit of portrait ? [640, 480] : [1600, 1200, 900, 640]) {
-      const scale = Math.min(1, limit / Math.max(bitmap.width, bitmap.height));
-      canvas.width = Math.max(1, Math.round(bitmap.width * scale));
-      canvas.height = Math.max(1, Math.round(bitmap.height * scale));
-      context.fillStyle = '#fff';
-      context.fillRect(0, 0, canvas.width, canvas.height);
-      context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-      const photo = canvas.toDataURL('image/jpeg', 0.85);
-      if (photo.length < 450 * 1024 && safeMediaImage(photo)) return photo;
-    }
-    throw new Error('Choose a smaller image or use an image link.');
-  } finally {
-    bitmap.close();
-  }
-}
-
 export function MediaEditor({ item, kind, welcome, onSave, onCancel }: EditorProps) {
   const [preview, setPreview] = useState(welcome && kind === 'announcement' ? item : undefined);
-  const [image, setImage] = useState(item?.image ?? '');
-  const [processing, setProcessing] = useState(false);
+  const [image, setImage] = useState(item?.image.startsWith('/api/media/files?') ? '' : item?.image ?? '');
+  const [files, setFiles] = useState<MediaFile[]>(item?.files ?? []);
+  const [covers, setCovers] = useState<MediaFile[]>(item?.coverFile ? [item.coverFile] : []);
+  const [preset, setPreset] = useState(item?.preset || '');
+  const [coverBusy, setCoverBusy] = useState(false);
+  const [albumBusy, setAlbumBusy] = useState(false);
+  const [branchBusy, setBranchBusy] = useState(false);
+  const processing = coverBusy || albumBusy;
+  const saved = useDiscardUnsavedFiles([...(item?.files ?? []), ...(item?.coverFile ? [item.coverFile] : [])], [...files, ...covers]);
+  const [eventType, setEventType] = useState<MediaEventType>(item?.eventType || 'event');
+  const [notify, setNotify] = useState(!!item?.inviteOnPublish && item?.eventType !== 'meeting');
+  const invite = eventType === 'meeting' || notify;
+  const [audience, setAudience] = useState<MediaAudience>(item?.audience ?? { roles: [], teams: [], branches: [], people: [] });
+  const [recipients, setRecipients] = useState<{ ids: string[]; emailIds: string[] }>({ ids: [], emailIds: [] });
+  const onRecipients = useCallback((ids: string[], emailIds: string[]) => setRecipients({ ids, emailIds }), []);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
-  const fileInput = useRef<HTMLInputElement>(null);
   const endInput = useRef<HTMLInputElement>(null);
   const isEvent = kind === 'event';
   const isContact = kind === 'contact';
   const isResource = kind === 'resource';
-  const busy = saving || processing;
+  const busy = saving || processing || branchBusy;
   const uploaded = image.startsWith('data:') || image.startsWith('/');
   const imageLabel = preview ? 'Background Image' : isContact ? 'Profile Photo' : 'Cover Image';
 
@@ -64,18 +53,6 @@ export function MediaEditor({ item, kind, welcome, onSave, onCancel }: EditorPro
   function replaceImage(value: string) {
     setImage(value);
     updatePreview('image', value);
-  }
-
-  async function upload(file: File) {
-    setError('');
-    setProcessing(true);
-    try {
-      replaceImage(await preparePhoto(file, isContact));
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Unable to prepare this photo.');
-    } finally {
-      setProcessing(false);
-    }
   }
 
   function suggestEnd(start: string) {
@@ -93,7 +70,9 @@ export function MediaEditor({ item, kind, welcome, onSave, onCancel }: EditorPro
     const data = new FormData(event.currentTarget);
     const value = (field: string) => String(data.get(field) ?? '').trim();
     const input: MediaInput = {
-      kind, published, image: image.trim(), featured: !preview && data.has('featured'),
+      kind, published, image: image.trim(), phone: value('phone'), preset, files, coverFile: covers[0] ?? null,
+      ...(isEvent && { eventType, audience, recipientIds: recipients.ids, emailIds: recipients.emailIds, inviteOnPublish: invite }),
+      featured: !preview && data.has('featured'),
       title: value('title'), category: value('category'), description: value('description'),
       location: value('location'), url: value('url'), email: value('email'),
       start: value('start') && fromPacificInput(value('start')),
@@ -108,10 +87,21 @@ export function MediaEditor({ item, kind, welcome, onSave, onCancel }: EditorPro
       setError(problem);
       return;
     }
+    if (isEvent && published && invite && !recipients.emailIds.length) {
+      setError('Choose at least one eligible email recipient.');
+      return;
+    }
+    if (isEvent && ((published && invite) || item?.inviteStatus || (item?.published && item.inviteOnPublish))) {
+      const action = published && invite
+        ? 'Send new or updated Outlook invitations for “' + input.title + '” to up to ' + recipients.emailIds.length + ' people?'
+        : published ? 'Update existing Outlook invitations for this event?' : 'Unpublish and cancel existing Outlook invitations?';
+      if (!window.confirm(action + ' Removed invitees will receive cancellations.')) return;
+    }
     setSaving(true);
     setError('');
     try {
       await onSave(input);
+      saved();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Unable to save. Try again.');
     } finally {
@@ -120,8 +110,8 @@ export function MediaEditor({ item, kind, welcome, onSave, onCancel }: EditorPro
   }
 
   const relatedLink = (
-    <label>{isResource ? 'Resource Link' : isEvent ? 'Meeting Or Event Link (Optional)' : 'Related Link (Optional)'}
-      <input name="url" type="url" required={isResource} maxLength={2048} defaultValue={item?.url}
+    <label>{isResource ? 'Shared Link (Optional)' : isEvent ? 'Meeting Or Event Link (Optional)' : 'Related Link (Optional)'}
+      <input name="url" type="url" maxLength={2048} defaultValue={item?.url}
         onChange={event => updatePreview('url', event.target.value)} placeholder="https://" />
     </label>
   );
@@ -136,7 +126,7 @@ export function MediaEditor({ item, kind, welcome, onSave, onCancel }: EditorPro
       <fieldset className="me-body" disabled={saving}>
         {preview && (
           <div className="me-preview">
-            <Highlights items={[preview]} suspended open={() => {}} preview />
+            <Highlights items={[{ ...preview, preset }]} suspended open={() => {}} preview />
           </div>
         )}
         <div className="me-row me-title">
@@ -154,6 +144,11 @@ export function MediaEditor({ item, kind, welcome, onSave, onCancel }: EditorPro
 
         {isEvent && (
           <>
+            <label>Event Type
+              <select value={eventType} onChange={e => setEventType(e.target.value as MediaEventType)}>
+                {eventTypes.map(type => <option key={type} value={type}>{type[0].toUpperCase() + type.slice(1)}</option>)}
+              </select>
+            </label>
             <div className="me-dates">
               <div className="me-row">
                 <label>Starts
@@ -172,10 +167,20 @@ export function MediaEditor({ item, kind, welcome, onSave, onCancel }: EditorPro
           </>
         )}
 
+        {isResource && <div className="me-photo">
+          <span>Album Photos &amp; Videos</span>
+          <MediaFileEditor files={files} onChange={setFiles} onBusy={setAlbumBusy} disabled={saving} />
+        </div>}
+
         {isContact ? (
-          <label>Email
-            <input name="email" type="email" required maxLength={254} defaultValue={item?.email} placeholder="name@bisuhomeloans.com" />
-          </label>
+          <div className="me-row">
+            <label>Email
+              <input name="email" type="email" required maxLength={254} defaultValue={item?.email} placeholder="name@bisuhomeloans.com" />
+            </label>
+            <label>Phone Number (Optional)
+              <input name="phone" type="tel" maxLength={40} defaultValue={item?.phone} placeholder="(555) 123-4567" />
+            </label>
+          </div>
         ) : !preview && relatedLink}
 
         <label>{isContact ? 'How Can You Help?' : kind === 'announcement' ? 'Message' : 'Description'}
@@ -184,26 +189,26 @@ export function MediaEditor({ item, kind, welcome, onSave, onCancel }: EditorPro
             placeholder={isContact ? 'What should people contact you about?' : isEvent ? 'What should attendees know?' : 'Add details for the team'} />
         </label>
 
+        {!isContact && <fieldset disabled={coverBusy} className="me-presets">
+          <MediaPresetPicker value={preset} onChange={value => {
+            setPreset(value);
+            if (value) { setCovers([]); replaceImage(''); }
+          }} />
+        </fieldset>}
         <div className="me-photo" role="group" aria-label={imageLabel}>
           <span>{imageLabel}</span>
-          <div className="me-upload">
+          <MediaFileEditor files={covers} cover onBusy={setCoverBusy} disabled={saving}
+            onChange={next => { setCovers(next); setImage(''); if (next.length) setPreset(''); }}
+            onPreview={url => updatePreview('image', url)} />
+          {!covers.length && <div className="me-upload">
             {!preview && image && (uploaded || image === item?.image) && safeMediaImage(image) && (
               // Local previews and authenticated cover URLs must be loaded directly by the browser.
               // eslint-disable-next-line @next/next/no-img-element
               <img src={image} alt={imageLabel} referrerPolicy="no-referrer" className={isContact ? 'me-avatar' : ''} />
             )}
-            <input type="file" hidden ref={fileInput} accept="image/jpeg,image/png,image/webp" aria-label={imageLabel}
-              onChange={event => {
-                const file = event.target.files?.[0];
-                event.target.value = '';
-                if (file) void upload(file);
-              }} />
-            <button type="button" className="me-upload-btn" disabled={busy} onClick={() => fileInput.current?.click()}>
-              <ImagePlus size={17} aria-hidden /> {processing ? 'Resizing…' : image ? 'Replace' : 'Upload Image'}
-            </button>
             {!uploaded && (
               <input type="url" aria-label="Image URL" disabled={processing} maxLength={2048} value={image}
-                onChange={event => setImage(event.target.value)}
+                onChange={event => { setImage(event.target.value); if (event.target.value) setPreset(''); }}
                 onBlur={() => {
                   // Do not request a remote image while someone is still typing its URL.
                   if (preview) updatePreview('image', safeMediaImage(image.trim()) ? image : '');
@@ -215,10 +220,21 @@ export function MediaEditor({ item, kind, welcome, onSave, onCancel }: EditorPro
                 <Trash2 size={15} aria-hidden /> Remove
               </button>
             )}
-          </div>
+          </div>}
           {preview && <span className="me-hint">Use a wide image with the subject on the right. Remove it to restore the artwork.</span>}
         </div>
         {preview && relatedLink}
+        {isEvent && <>
+          <MediaAudiencePicker value={audience} onChange={setAudience} onRecipients={onRecipients} onBusy={setBranchBusy} />
+          <div>
+            <label className="me-feature">
+              <input type="checkbox" checked={invite} disabled={eventType === 'meeting'} onChange={e => setNotify(e.target.checked)} />
+              Send Outlook invitations with RSVP links on publish
+            </label>
+            <p className="me-hint">{eventType === 'meeting' ? 'Meetings require recipients and send invitations automatically.' :
+              'Choosing Going also requests an Outlook invite.'} Email preferences apply.</p>
+          </div>
+        </>}
         {!preview && (isEvent || kind === 'announcement') && (
           <label className="me-feature">
             <input type="checkbox" name="featured" defaultChecked={item?.featured} />
@@ -236,7 +252,9 @@ export function MediaEditor({ item, kind, welcome, onSave, onCancel }: EditorPro
           <button type="button" disabled={saving} onClick={onCancel}>Cancel</button>
           {!item?.published && draft}
           <button type="submit" value="publish" disabled={busy} className="me-primary">
-            <Check size={16} aria-hidden /> {saving ? 'Saving…' : item?.published ? 'Save Changes' : 'Publish'}
+            <Check size={16} aria-hidden /> {saving ? 'Saving…' : isEvent && invite ?
+              (item?.published ? 'Save & Update Invites' : 'Publish & Invite ' + recipients.emailIds.length) :
+              item?.published ? 'Save Changes' : 'Publish'}
           </button>
           {item?.published && draft}
         </div>

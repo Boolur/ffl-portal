@@ -345,9 +345,69 @@ model MediaPost {
   updatedById String?
   updatedBy   User?        @relation(fields: [updatedById], references: [id], onDelete: SetNull)
   responses   MediaRsvp[]
+  phone           String       @default("")
+  preset          String       @default("")
+  eventType       String       @default("event")
+  audience        Json         @default("{}")
+  recipientIds    String[]     @default([])
+  inviteOnPublish Boolean      @default(false)
+  assets          MediaAsset[]
 
   @@index([published, kind, end])
   @@index([updatedById])
+}
+
+model MediaAsset {
+  id       String    @id
+  postId   String
+  post     MediaPost @relation(fields: [postId], references: [id], onDelete: Cascade)
+  path     String    @unique
+  name     String
+  mime     String
+  size     Int
+  cover    Boolean
+  position Int
+
+  @@index([postId, position])
+}
+
+model MediaUpload {
+  id        String   @id
+  editorId  String
+  path      String   @unique
+  name      String
+  mime      String
+  size      Int
+  cover     Boolean
+  cancelled Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  @@index([createdAt])
+}
+
+model MediaBranchMember {
+  userId    String   @id
+  branch    String
+  updatedAt DateTime @updatedAt
+}
+
+// Calendar cancellations must survive deletion of their event.
+model MediaInvite {
+  id            String   @id @default(uuid())
+  postId        String
+  userId        String
+  revision      Int
+  state         String   @default("queued")
+  method        String
+  payload       Json
+  attempts      Int      @default(0)
+  nextAttemptAt DateTime @default(now())
+  lastError     String?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  @@unique([postId, userId, revision])
+  @@index([state, nextAttemptAt])
 }
 
 model MediaRsvp {

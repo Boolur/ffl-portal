@@ -2,7 +2,7 @@ import React from 'react';
 import { renderToStaticMarkup, renderToReadableStream } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import { WELCOME_PANEL_ID, type MediaItem } from '../../lib/media';
-import { MediaHub } from './MediaHub';
+import { Details, MediaHub } from './MediaHub';
 import { PortalMedia } from './PortalMedia';
 import { MediaEditor } from './MediaEditor';
 
@@ -18,12 +18,38 @@ const items = [news, panel];
 const commit = vi.fn();
 
 describe('Welcome Panel', () => {
-  it('shows the panel first, once, and retains featured posts and company updates', () => {
+  it('limits the album list and keeps contact numbers visible and callable', () => {
+    const contact = { ...panel, id: 'person', kind: 'contact' as const, phone: '(555) 123-4567', email: 'test@example.org' };
+    const resources = [1,2,3,4].map(n => ({ ...panel, id: String(n), kind: 'resource' as const, title: 'Album ' + n }));
+    const html = renderToStaticMarkup(<MediaHub items={[contact, ...resources]} commit={commit}/>);
+    expect(html).toContain('Media Contacts');
+    expect(html).toContain(contact.phone);
+    expect(html).toContain('See All');
+    expect(html).toContain('Album 3');
+    expect(html).not.toContain('Album 4');
+    const details = renderToStaticMarkup(<Details item={contact} review={false} busy={false} respond={vi.fn()} />);
+    expect(details).toContain('tel:5551234567');
+  });
+
+  it('offers direct album uploads, premade thumbnails, phone fields and event targeting', () => {
+    const render = (kind: MediaItem['kind']) => renderToStaticMarkup(
+      <MediaEditor kind={kind} onCancel={vi.fn()} onSave={commit} />);
+    expect(render('resource')).toContain('Album Photos');
+    expect(render('contact')).toContain('Phone Number');
+    const event = render('event');
+    expect(event).toContain('Premade Thumbnails');
+    expect(event).toContain('Meeting');
+    expect(event).toContain('Outlook invitations');
+    expect(event).toContain('Event audience');
+  });
+
+  it('shows the panel first, retains featured news and removes the duplicate updates panel', () => {
     const html = renderToStaticMarkup(<MediaHub items={items} commit={commit} />);
     expect(html).toContain('snow.jpg');
     expect(html).toContain('View Message');
     expect(html).toContain('Show Team News');
-    expect(html.split('Company Updates')[1]).not.toContain(panel.title);
+    expect(html).not.toContain('Company Updates');
+    expect(html).toContain('All News');
   });
 
   it('supports hiding the panel even with no other slides', () => {

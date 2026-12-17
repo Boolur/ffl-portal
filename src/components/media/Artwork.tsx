@@ -1,11 +1,22 @@
 import { useId } from 'react';
+import { occasionArt, occasionPalettes } from './OccasionArt';
 
-type Theme = 'gift' | 'camera' | 'city' | 'celebrate';
+export const themeNames = {
+  teams: 'Microsoft Teams', microsoft: 'Microsoft', meeting: 'Meeting',
+  christmas: 'Christmas Party', halloween: 'Halloween', holiday: 'Holiday Party',
+  federal: 'Federal Holiday', dinner: 'Dinner', awards: 'Awards',
+  gift: 'Gifts', camera: 'Photography', city: 'City', celebrate: 'Celebration',
+};
+export type Theme = keyof typeof themeNames;
+export function isTheme(value?: string): value is Theme {
+  return Boolean(value && Object.hasOwn(themeNames, value));
+}
 type Paint = (name: string) => string;
 
 const gold = ['#b45a11', '#f6ab37', '#fff3b6', '#ffcb53', '#e48b16', '#ffe392'];
 const silver = ['#97bbcf', '#f6ffff', '#b8d5e0', '#e4fcff', '#7794a8'];
 const palettes: Record<Theme, Record<string, string[]>> = {
+  ...occasionPalettes,
   gift: {
     blueTop: ['#98deff', '#4988ff', '#2656da'],
     blueFront: ['#3c97ff', '#1149ce', '#092a9f'],
@@ -36,7 +47,7 @@ const palettes: Record<Theme, Record<string, string[]>> = {
 };
 
 function Paints({ prefix, theme }: { prefix: string; theme: Theme }) {
-  const gradients: Record<string, string[]> = { gold, ...palettes[theme] };
+  const gradients: Record<string, string[]> = { gold, ...(theme === 'dinner' ? { silver } : {}), ...palettes[theme] };
   if (theme === 'gift' || theme === 'celebrate') {
     gradients.edge = ['#ffefaa', '#ffbd36', '#cd6810', '#fff0a0', '#f09309'];
     gradients.inside = ['#7d300a', '#ec8e1f', '#ffdc66', '#95400b'];
@@ -281,7 +292,7 @@ function Balloons({ p }: { p: Paint }) {
   );
 }
 
-const art = { gift: Presents, camera: Camera, city: Waterfront, celebrate: Balloons };
+const art = { ...occasionArt, gift: Presents, camera: Camera, city: Waterfront, celebrate: Balloons };
 
 export function Artwork({ theme }: { theme: Theme }) {
   // A highlight and an event card can show the same art on the same page.
@@ -291,6 +302,10 @@ export function Artwork({ theme }: { theme: Theme }) {
     <svg viewBox="0 0 600 400" width="100%" height="100%" preserveAspectRatio="xMidYMid meet"
       aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg">
       <Paints prefix={prefix} theme={theme} />
+      {Object.hasOwn(occasionArt, theme) && <>
+        <ellipse cx="300" cy="350" rx="220" ry="28" fill={'url(#' + prefix + 'shadow)'} />
+        <Sparkles festive={theme === 'awards' || theme === 'holiday' || theme === 'christmas'} />
+      </>}
       <Picture p={name => `url(#${prefix}${name})`} />
     </svg>
   );

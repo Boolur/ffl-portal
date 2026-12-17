@@ -1,5 +1,6 @@
 import { Artwork } from './Artwork';
-import { dayKey, display } from './dates';
+import { Calendar } from './Highlights';
+import { dayKey } from './dates';
 import './media.css';
 import './media-loading.css';
 
@@ -21,33 +22,6 @@ function LoadingHighlight({ compact = false }: { compact?: boolean }) {
   </div>;
 }
 
-function LoadingCalendar() {
-  // Resolve today in Pacific time before calculating the Sunday-first grid.
-  const today = dayKey(new Date().toISOString());
-  const [year, month] = today.split('-').map(Number);
-  const first = new Date(Date.UTC(year, month - 1, 1, 12));
-  const offset = first.getUTCDay();
-  const count = new Date(Date.UTC(year, month, 0)).getUTCDate();
-  const cells = Math.ceil((offset + count) / 7) * 7;
-  return <div className="bm-box bm-calendar" aria-label="Event Calendar">
-    <div className="bm-between">
-      <h3>{display(first.toISOString(), { month: 'long', year: 'numeric' })}</h3>
-      <Bar width="54px" height={16} />
-    </div>
-    <div className="bm-days">
-      {['Su','Mo','Tu','We','Th','Fr','Sa'].map(day => <span key={day}>{day}</span>)}
-      {Array.from({ length: cells }, (_, index) => {
-        const day = index - offset + 1;
-        const date = new Date(Date.UTC(year, month - 1, day));
-        const key = date.toISOString().slice(0, 10);
-        return <time key={key} dateTime={key} aria-current={key === today ? 'date' : undefined}
-          className={day < 1 || day > count ? 'bm-faint' : undefined}>{date.getUTCDate()}</time>;
-      })}
-    </div>
-    <div className="bm-legend"><span>Today</span><span>Event</span><span>Pacific Time</span></div>
-  </div>;
-}
-
 function LoadingRow() {
   return <div className="bm-row">
     <div className="bm-thumb bm-loading-bar" />
@@ -61,7 +35,7 @@ function LoadingRow() {
 function LoadingFeed() {
   return <div className="bm-grid">
     <LoadingHighlight />
-    <LoadingCalendar />
+    <Calendar events={[]} today={dayKey(new Date().toISOString())} choose={() => {}} />
     <div className="bm-column">
       <section>
         <div className="bm-between bm-subhead"><h3>Upcoming Events</h3></div>
@@ -110,7 +84,7 @@ function LoadingConsole() {
 export function MediaLoading({ editor = false }: { editor?: boolean }) {
   return <>
     <span className="sr-only" role="status">{editor ? 'Opening Media & Events' : 'Loading announcements'}</span>
-    <section className="bisu-media bm-loading" aria-hidden="true" aria-busy="true">
+    <section className="bisu-media bm-loading" inert aria-hidden="true" aria-busy="true">
       <div className="bm-head bm-between">
         <h2>{editor ? 'Media & Events' : 'Announcements'}</h2>
         <Bar width={editor ? '134px' : '116px'} height={38} />

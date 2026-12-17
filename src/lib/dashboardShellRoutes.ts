@@ -1,6 +1,6 @@
 const PORTAL_ROUTE_ROOTS = [
   '/tasks', '/pipeline', '/leads', '/lenders', '/leaderboard',
-  '/payroll', '/resources', '/reports', '/team', '/admin',
+  '/payroll', '/resources', '/reports', '/team', '/admin', '/media-event',
 ];
 
 /** UI layout selection only; proxy and server actions still enforce access. */

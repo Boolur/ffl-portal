@@ -2,6 +2,10 @@
   "buildCommand": "npm run release:vercel",
   "crons": [
     {
+      "path": "/api/internal/media/invites",
+      "schedule": "* * * * *"
+    },
+    {
       "path": "/api/internal/arive/leadership-pilot",
       "schedule": "* * * * *"
     },

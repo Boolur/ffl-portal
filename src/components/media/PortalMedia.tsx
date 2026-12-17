@@ -11,7 +11,7 @@ async function request(command?: MediaCommand): Promise<MediaFeed> {
     method: command ? 'POST' : 'GET',
     headers: command ? { 'Content-Type': 'application/json' } : undefined,
     body: command ? JSON.stringify(command) : undefined,
-    signal: AbortSignal.timeout(20000),
+    signal: AbortSignal.timeout(command?.action === 'save' ? 90000 : 20000),
   });
   const data = await result.json().catch(() => null);
   if (result.status === 401 || result.status === 403 || result.status === 404) {
