@@ -3,6 +3,7 @@ import { NextResponse } from 'next/server';
 import { runLeadershipPilotCollection } from '@/lib/ariveLeadershipPilotWorker';
 import { runPilotFastScan } from '@/lib/arivePilotFastScan';
 import { coordinatePilotWebhooks } from '@/lib/arivePilotWebhooks';
+import { compactPilotRequestLogs } from '@/lib/arivePilotLogCompaction';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 240;
@@ -16,13 +17,15 @@ export async function GET(request: Request) {
   }
   if (process.env.VERCEL_ENV !== 'production') return NextResponse.json({ skipped: true });
   const deadlineMs = Date.now() + 180_000;
-  // Keep the three jobs independent, but await them all before Vercel can
+  // Keep the jobs independent, but await them all before Vercel can
   // freeze this invocation. Never expose provider or side-job output here.
-  const [collection] = await Promise.allSettled([
+  const [collection, , , maintenance] = await Promise.allSettled([
     Promise.resolve().then(() => runLeadershipPilotCollection({ deadlineMs })),
     Promise.resolve().then(() => runPilotFastScan({ deadlineMs })),
     Promise.resolve().then(() => coordinatePilotWebhooks()),
+    Promise.resolve().then(() => compactPilotRequestLogs()),
   ]);
+  if (maintenance.status === 'rejected') console.warn('Pilot request log maintenance deferred to next tick.');
   if (collection.status === 'rejected') {
     return NextResponse.json({ error: 'Pilot collection could not run.' }, { status: 503 });
   }

@@ -19,7 +19,7 @@ export type AriveTransportTransaction = {
   pilotAdmission?(now: Date): Promise<{ runtime: AriveRuntime | null; generation: number | null; active: number }>;
   runtime(): Promise<AriveRuntime | null>;
   updateRuntime(patch: Partial<AriveRuntime>): Promise<void>;
-  recentRequests(key: string, since: Date, localOperatorOnly?: boolean): Promise<{ count: number; oldest: Date | null }>;
+  recentRequests(key: string, since: Date, localOperatorOnly?: boolean, windowSeconds?: number): Promise<{ count: number; oldest: Date | null }>;
   activeRequests(now: Date): Promise<number>;
   createRequest(request: AriveRequestReservation): Promise<void>;
 };
@@ -197,7 +197,7 @@ export async function createAriveTransportSession(options: AriveTransportOptions
         // Only the local operator ceiling has a separate Pilot lane. Every
         // provider-confirmed or header-reported window includes both lanes.
         const local = rollingQuota === quota && runtime!.allowanceSource === 'OPERATOR_AUTHORIZED';
-        const recent = await tx.recentRequests(key, new Date(now.getTime() - rollingQuota.seconds * 1000), local);
+        const recent = await tx.recentRequests(key, new Date(now.getTime() - rollingQuota.seconds * 1000), local, rollingQuota.seconds);
         if (recent.count >= rollingQuota.allowance) throw new AriveTransportError('BUDGET_EXHAUSTED', 'The reserved Arive request allowance has been reached. Please retry after the window resets.', new Date((recent.oldest?.getTime() ?? now.getTime()) + rollingQuota.seconds * 1000 + 1));
       }
       let reservedToken: string | null = null;

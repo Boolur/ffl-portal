@@ -3,6 +3,8 @@ const { worker, fastScan, webhooks } = vi.hoisted(() => ({ worker: vi.fn(), fast
 vi.mock('@/lib/ariveLeadershipPilotWorker', () => ({ runLeadershipPilotCollection: worker }));
 vi.mock('@/lib/arivePilotFastScan', () => ({ runPilotFastScan: fastScan }));
 vi.mock('@/lib/arivePilotWebhooks', () => ({ coordinatePilotWebhooks: webhooks }));
+const compact = vi.hoisted(() => vi.fn());
+vi.mock('@/lib/arivePilotLogCompaction', () => ({ compactPilotRequestLogs: compact }));
 import { GET } from './route';
 
 const url = 'https://example.test/api/internal/arive/leadership-pilot';
@@ -13,12 +15,12 @@ describe('leadership collection route', () => {
     vi.stubEnv('CRON_SECRET', 'fixture-scheduler');
     const response = await GET(new Request(url, { headers: { authorization } }));
     expect(response.status).toBe(401);
-    for (const job of [worker, fastScan, webhooks]) expect(job).not.toHaveBeenCalled();
+    for (const job of [worker, fastScan, webhooks, compact]) expect(job).not.toHaveBeenCalled();
   });
   it('never runs any jobs outside production', async () => {
     vi.stubEnv('CRON_SECRET', 'fixture-scheduler'); vi.stubEnv('VERCEL_ENV', 'preview');
     expect(await (await tick()).json()).toEqual({ skipped: true });
-    for (const job of [worker, fastScan, webhooks]) expect(job).not.toHaveBeenCalled();
+    for (const job of [worker, fastScan, webhooks, compact]) expect(job).not.toHaveBeenCalled();
   });
   it('runs collection on an authenticated production tick', async () => {
     vi.stubEnv('CRON_SECRET', 'fixture-scheduler'); vi.stubEnv('VERCEL_ENV', 'production');
@@ -27,7 +29,7 @@ describe('leadership collection route', () => {
     webhooks.mockResolvedValue({ internal: 2 });
     const response = await tick();
     expect(await response.json()).toEqual({ verified: 1 });
-    for (const job of [worker, fastScan, webhooks]) expect(job).toHaveBeenCalledOnce();
+    for (const job of [worker, fastScan, webhooks, compact]) expect(job).toHaveBeenCalledOnce();
     expect(fastScan).toHaveBeenCalledWith({ deadlineMs: worker.mock.calls[0][0].deadlineMs });
     expect(worker.mock.calls[0][0].deadlineMs).toBeGreaterThan(Date.now());
     expect(webhooks).toHaveBeenCalledWith();
@@ -41,6 +43,18 @@ describe('leadership collection route', () => {
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ verified: 2 });
     for (const job of [worker, fastScan, webhooks]) expect(job).toHaveBeenCalledOnce();
+  });
+  it('keeps collecting after a failed cleanup and logs no sensitive error data', async () => {
+    vi.stubEnv('CRON_SECRET', 'fixture-scheduler'); vi.stubEnv('VERCEL_ENV', 'production');
+    worker.mockResolvedValue({ verified: 3 });
+    compact.mockRejectedValue(new Error('sensitive private data'));
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      expect(await (await tick()).json()).toEqual({ verified: 3 });
+      expect(warn.mock.calls).toEqual([['Pilot request log maintenance deferred to next tick.']]);
+      expect(fastScan).toHaveBeenCalledOnce();
+      expect(webhooks).toHaveBeenCalledOnce();
+    } finally { warn.mockRestore(); }
   });
   it('still runs the independent jobs when collection fails and returns a generic error', async () => {
     vi.stubEnv('CRON_SECRET', 'fixture-scheduler'); vi.stubEnv('VERCEL_ENV', 'production');

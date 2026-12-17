@@ -16,6 +16,35 @@ const REQUEST_CLEANUP_BATCH = 1000;
 type Database = typeof prisma;
 export function sharedAriveTransportEnabled() { return process.env.ARIVE_SHARED_TRANSPORT_ENABLED === 'true'; }
 
+// The collector keeps at least five minutes of individual Pilot requests.
+// Short windows have a safety margin for clock drift. Only true provider
+// budgets span both lanes. An unspecified window must include all history.
+async function requestUsage(db: Pick<Database, 'ariveTransportRequest' | '$queryRaw'>, key: string, since: Date,
+  localOperatorOnly?: boolean, windowSeconds?: number) {
+  if (localOperatorOnly || (windowSeconds !== undefined && windowSeconds > 0 && windowSeconds <= 180)) {
+    const result = await db.ariveTransportRequest.aggregate({
+      where: { connectionId: CONNECTION, keyFingerprint: key, startedAt: { gt: since }, ...(localOperatorOnly && STANDARD_LANE) },
+      _count: { _all: true }, _min: { startedAt: true },
+    });
+    return { count: result._count._all, oldest: result._min.startedAt };
+  }
+  // Read the two representations in the same database snapshot. Falling
+  // back to a raw-only count after a migration or query failure is unsafe.
+  try {
+    const rows = await db.$queryRaw<Array<{ used: bigint; oldest: Date | null }>>`
+      SELECT used, oldest FROM bisu_pilot_private.request_usage(${CONNECTION}::text, ${key}::text, ${since.toISOString()}::timestamp)`;
+    if (rows.length === 1) {
+      const { used, oldest } = rows[0];
+      const count = Number(used);
+      if (typeof used === 'bigint' && Number.isSafeInteger(count) && count >= 0 &&
+          (count === 0 ? oldest === null : oldest instanceof Date && oldest > since)) {
+        return { count, oldest };
+      }
+    }
+  } catch { /* Never expose the database error or API key fingerprint. */ }
+  throw new AriveTransportError('USAGE_UNAVAILABLE', 'Arive request usage could not be verified. Please retry later.');
+}
+
 export function createPrismaAriveTransportStore(db: Database = prisma, pinnedRevision?: () => Date | undefined): AriveTransportStore {
   return {
     reservePilotGet: pinnedRevision ? async ({ id, key, credentialFingerprint, generation, retry }) => {
@@ -72,10 +101,8 @@ export function createPrismaAriveTransportStore(db: Database = prisma, pinnedRev
         },
         runtime: () => tx.ariveConnectionRuntime.findUnique({ where: { id: CONNECTION } }),
         updateRuntime: async patch => { await tx.ariveConnectionRuntime.update({ where: { id: CONNECTION }, data: patch }); },
-        recentRequests: async (key, since, localOperatorOnly) => {
-          const result = await tx.ariveTransportRequest.aggregate({ where: { connectionId: CONNECTION, keyFingerprint: key, startedAt: { gt: since }, ...(localOperatorOnly && STANDARD_LANE) }, _count: { _all: true }, _min: { startedAt: true } });
-          return { count: result._count._all, oldest: result._min.startedAt };
-        },
+        recentRequests: (key, since, localOperatorOnly, windowSeconds) =>
+          requestUsage(tx, key, since, localOperatorOnly, windowSeconds),
         activeRequests: now => tx.ariveTransportRequest.count({ where: { connectionId: CONNECTION, finishedAt: null, leaseUntil: { gt: now }, ...STANDARD_LANE } }),
         createRequest: async request => {
           const cutoff = new Date(request.startedAt.getTime() - REQUEST_RETENTION_MS);
@@ -171,12 +198,12 @@ export async function getAriveTransportMetrics(deps: { db?: Database; now?: () =
     try { quota = assertAriveTransportReady(runtime, key, now); }
     catch (error) { return { ...base, reason: error instanceof AriveTransportError ? error.message : 'Arive request controls are unavailable.' }; }
     const [recent, activeRequests] = await Promise.all([
-      db.ariveTransportRequest.aggregate({ where: { connectionId: CONNECTION, keyFingerprint: key, startedAt: { gt: new Date(now.getTime() - quota.seconds * 1000) }, ...(runtime!.allowanceSource === 'OPERATOR_AUTHORIZED' && STANDARD_LANE) }, _count: { _all: true }, _min: { startedAt: true } }),
+      requestUsage(db, key, new Date(now.getTime() - quota.seconds * 1000), runtime!.allowanceSource === 'OPERATOR_AUTHORIZED', quota.seconds),
       db.ariveTransportRequest.count({ where: { connectionId: CONNECTION, finishedAt: null, leaseUntil: { gt: now }, ...STANDARD_LANE } }),
     ]);
-    const used = recent._count._all;
+    const used = recent.count;
     const cooldown = runtime!.cooldownUntil && runtime!.cooldownUntil > now ? runtime!.cooldownUntil.getTime() : 0;
-    const reset = used >= quota.allowance ? (recent._min.startedAt?.getTime() ?? now.getTime()) + quota.seconds * 1000 + 1 : 0;
+    const reset = used >= quota.allowance ? (recent.oldest?.getTime() ?? now.getTime()) + quota.seconds * 1000 + 1 : 0;
     const busy = activeRequests >= 2 ? now.getTime() + 1000 : 0;
     const next = Math.max(cooldown, reset, busy);
     return { ...base, windowSeconds: quota.seconds, allowance: quota.allowance,

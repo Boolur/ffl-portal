@@ -24,7 +24,7 @@ beforeEach(() => {
   mock.session.mockResolvedValue(async () => ({ ok: true }));
   mock.aggregate.mockResolvedValue({ _count: { _all: 10 }, _min: { startedAt: new Date('2026-11-12T19:00:00Z') } });
   mock.count.mockResolvedValue(1); mock.expired.mockResolvedValue([]);
-  mock.transaction.mockImplementation(async work => work({ $executeRaw: mock.lock, ariveConnectionRuntime: { findUnique: mock.runtime, upsert: mock.upsert },
+  mock.transaction.mockImplementation(async work => work({ $executeRaw: mock.lock, $queryRaw: mock.reserve, ariveConnectionRuntime: { findUnique: mock.runtime, upsert: mock.upsert },
     ariveTransportRequest: { aggregate: mock.aggregate, count: mock.count, findMany: mock.expired, deleteMany: mock.remove, create: mock.create, updateMany: mock.finish } }));
 });
 afterEach(() => vi.unstubAllEnvs());
@@ -51,13 +51,65 @@ describe('shared transport deployment and quota gates', () => {
     const at = new Date('2026-11-12T19:00:00Z');
     await createPrismaAriveTransportStore().transaction(async tx => {
       await tx.activeRequests(at);
-      await tx.recentRequests('test', at, true);
-      await tx.recentRequests('test', at, false);
+      await tx.recentRequests('test', at, true, 60);
+      await tx.recentRequests('test', at, false, 180);
     });
     const separate = { notIn: ['PILOT_FAST_GET','PILOT_FAST_GET_RETRY'] };
     expect(mock.count.mock.calls[0][0].where.kind).toEqual(separate);
     expect(mock.aggregate.mock.calls[0][0].where.kind).toEqual(separate);
     expect(mock.aggregate.mock.calls[1][0].where).not.toHaveProperty('kind');
+    expect(mock.reserve).not.toHaveBeenCalled();
+  });
+  it('counts compact and recent reads together in long provider windows before issuing requests and in metrics', async () => {
+    const now = new Date('2026-11-12T19:00:30.123Z');
+    const oldest = new Date('2026-11-11T19:00:30.125Z');
+    const runtime = await mock.runtime();
+    mock.runtime.mockResolvedValue({ ...runtime, providerWindowSeconds: 86400 });
+    mock.reserve.mockResolvedValue([{ used: BigInt(80), oldest }]);
+    const { createAriveTransportSession } = await vi.importActual<typeof import('./ariveTransport')>('./ariveTransport');
+    const fetcher = vi.fn();
+    const retryAt = new Date(+now + 3);
+    await expect(createAriveTransportSession({
+      store: createPrismaAriveTransportStore(), credentials: async () => credentials, encryptionSecret: secret,
+      encrypt: value => value, decrypt: value => value, parseJson: response => response.json(),
+      now: () => now, freshAuthentication: true, fetch: fetcher,
+    })).rejects.toMatchObject({ code: 'BUDGET_EXHAUSTED', retryAt });
+    expect(fetcher).not.toHaveBeenCalled();
+    expect(mock.lock).toHaveBeenCalledTimes(1);
+    const usage = await getAriveTransportMetrics({ now: () => now });
+    expect(usage).toMatchObject({ ready: false, used: 80, remaining: 0, nextAvailableAt: retryAt.toISOString() });
+    expect(mock.reserve).toHaveBeenCalledTimes(2);
+    for (const [sql, ...args] of mock.reserve.mock.calls) {
+      expect(sql.join('?')).toContain('bisu_pilot_private.request_usage(?::text, ?::text, ?::timestamp)');
+      expect(args).toEqual(['company', runtime.quotaKeyFingerprint, '2026-11-11T19:00:30.123Z']);
+    }
+    expect(mock.aggregate).not.toHaveBeenCalled();
+  });
+  it('uses the combined ledger for a 181-second or unspecified provider window and accepts an empty ledger', async () => {
+    mock.reserve.mockResolvedValue([{ used: BigInt(0), oldest: null }]);
+    const txStore = createPrismaAriveTransportStore();
+    for (const seconds of [181, undefined]) {
+      expect(await txStore.transaction(tx => tx.recentRequests('test', new Date(), false, seconds)))
+        .toEqual({ count: 0, oldest: null });
+    }
+    expect(mock.reserve).toHaveBeenCalledTimes(2);
+    expect(mock.aggregate).not.toHaveBeenCalled();
+  });
+  it('fails closed without raw fallback when the combined ledger is unavailable or inconsistent', async () => {
+    const at = new Date('2026-11-12T19:00:00Z');
+    const txStore = createPrismaAriveTransportStore();
+    for (const rows of [[], [{ used: null, oldest: null }], [{ used: BigInt(2), oldest: null }],
+      [{ used: BigInt(1), oldest: at }], [{ used: BigInt(0), oldest: new Date(+at + 1) }]]) {
+      mock.reserve.mockResolvedValueOnce(rows);
+      await expect(txStore.transaction(tx => tx.recentRequests('test', at, false, 600)))
+        .rejects.toMatchObject({ code: 'USAGE_UNAVAILABLE' });
+    }
+    mock.runtime.mockResolvedValue({ ...await mock.runtime(), providerWindowSeconds: 86400 });
+    mock.reserve.mockRejectedValueOnce(new Error('synthetic-sensitive-database-error'));
+    const result = await getAriveTransportMetrics();
+    expect(result).toMatchObject({ ready: false, used: null, remaining: null });
+    expect(JSON.stringify(result)).not.toContain('synthetic');
+    expect(mock.aggregate).not.toHaveBeenCalled();
   });
   it('only binds the database admission function to saved read-only Pilot sessions', async () => {
     const revision = new Date('2026-11-12T19:00:00Z');
