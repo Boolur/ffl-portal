@@ -34,6 +34,17 @@ function setup(limit: number | null = null) {
 }
 
 describe('modified-loan hints', () => {
+  it('shares faster fallback checks across accelerated Pilot workers without duplicating a hint', async () => {
+    const h = setup();
+    Object.assign(h.control, { accelerated: true, webhookEnabled: true });
+    await Promise.all([h.scan(start), h.scan(new Date(+start + 7999))]);
+    expect(h.api).toHaveBeenCalledTimes(1);
+    h.file.hintRequestedAt = start;
+    h.file.lastHintModifiedAt = modified;
+    await Promise.all([h.scan(new Date(+start + 8000)), h.scan(new Date(+start + 8000))]);
+    expect(h.api).toHaveBeenCalledTimes(2);
+    expect(h.queued()).toBe(1);
+  });
   it('rejects conflicting stage signals for the same identity and source time', () => {
     expect(parsePilotChangeHints({ count: 2, rows: [row, { ...row, currentLoanStatus: { status: 'SUSPENDED' } }] })).toEqual([]);
     expect(parsePilotChangeHints({ count: 1, rows: [row] })[0].stage).toBe('DOCS_OUT');

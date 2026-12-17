@@ -1,4 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createRequire } from 'node:module';
+import { isAbsolute, join } from 'node:path';
+import { readFile } from 'node:fs/promises';
+import { Prisma } from '@prisma/client';
 import { coordinatePilotWebhooks, decodeSubscriptions } from './arivePilotWebhooks';
 import { parsePilotSignal, pilotHookEvents, pilotHookUrl, receivePilotWebhook } from './arivePilotWebhookReceiver';
 import { sharedAriveSessionIfEnabled } from './ariveTransportPrisma';
@@ -97,6 +101,57 @@ describe('Pilot ARIVE subscription coordinator', () => {
 });
 
 describe('Pilot webhook receiver', () => {
+  const pgPath = process.env.PILOT_PGLITE_PATH;
+  if (pgPath) it('queues only unique verified UUIDs and refuses conflicting, duplicated and paused events in Postgres', async () => {
+    expect(isAbsolute(pgPath)).toBe(true);
+    expect(JSON.parse(await readFile(join(pgPath, 'package.json'), 'utf8')).name).toBe('@electric-sql/pglite');
+    const { PGlite } = createRequire(import.meta.url)(pgPath);
+    const pg = new PGlite();
+    const db = { $executeRaw: async (parts: TemplateStringsArray, ...args: Prisma.Sql['values']) => {
+      const sql = Prisma.sql(parts, ...args);
+      return (await pg.query(sql.text, sql.values)).affectedRows;
+    } } as unknown as Db;
+    const guid = '01234567-89ab-cdef-0123-456789abcdef';
+    const signal = { sysGUID: guid.toUpperCase().replaceAll('-', '') };
+    try {
+      await pg.exec(`
+        CREATE TABLE "PilotAriveControl"(id text, enabled boolean, "webhookEnabled" boolean, "webhookState" jsonb, "webhookDelivery" jsonb);
+        CREATE TABLE "AriveIntegrationConfig"(id text, "updatedAt" timestamp);
+        CREATE TABLE "ProcessingPipelineLoan"(id text, sheet text, "archivedAt" timestamp, "fundedAt" timestamp);
+        CREATE TABLE "PilotAriveProjection"("pipelineId" text, "failureCount" int, "connectionRevision" timestamp,
+          "enrollmentStatus" text, "ariveGuid" text, "ariveLoanId" text, "collectedAt" timestamp,
+          "lastWebhookAt" timestamp, "hintRequestedAt" timestamp, "nextAttemptAt" timestamp);
+        INSERT INTO "PilotAriveControl" VALUES ('company',true,true,
+          '{"connection":"${revision.toISOString()}","events":{"${stage}":{"state":"CONFIRMED"}}}', '{}');
+        INSERT INTO "AriveIntegrationConfig" VALUES ('company','2026-01-01');
+        INSERT INTO "ProcessingPipelineLoan" VALUES ('a','PIPELINE',null,null),('b','PIPELINE',null,null);
+        INSERT INTO "PilotAriveProjection" VALUES ('a',0,'2026-01-01','VERIFIED','${guid}','42',now(),null,null,now());
+      `);
+      const deliver = async (body: object = signal) => {
+        expect((await receivePilotWebhook(send(callback, body), db)).status).toBe(200);
+        return (await pg.query(`SELECT "webhookDelivery"->'${stage}'->>'lastOutcome' AS outcome,
+          (SELECT count(*)::int FROM "PilotAriveProjection" WHERE "hintRequestedAt" IS NOT NULL) AS queued
+          FROM "PilotAriveControl"`)).rows[0];
+      };
+      expect(await deliver({ ...signal, LoanId: 43 })).toEqual({ outcome:'NO_MATCH', queued:0 });
+      expect(await deliver()).toEqual({ outcome:'QUEUED', queued:1 });
+      expect(await deliver()).toEqual({ outcome:'COALESCED', queued:1 });
+      await pg.exec(`UPDATE "PilotAriveProjection" SET "lastWebhookAt"=NULL,"hintRequestedAt"=NULL;
+        INSERT INTO "PilotAriveProjection" VALUES ('b',0,'2026-01-01','VERIFIED','${guid.toUpperCase()}','43',now(),null,null,now());`);
+      expect(await deliver()).toEqual({ outcome:'MULTIPLE_MATCHES', queued:0 });
+      await pg.exec(`DELETE FROM "PilotAriveProjection" WHERE "pipelineId"='b';
+        UPDATE "PilotAriveControl" SET enabled=false,"webhookDelivery"='{}';`);
+      expect(await deliver()).toEqual({ outcome:null, queued:0 });
+    } finally { await pg.close(); }
+  }, 30000);
+  it('canonicalizes only UUIDs in tracker signals without accepting ambiguous identities', () => {
+    const guid = '01234567-89ab-cdef-0123-456789abcdef';
+    const compact = guid.replaceAll('-', '').toUpperCase();
+    expect(parsePilotSignal({ sysGUID: compact, loan: { guid } }, tracker)).toEqual({ number: null, guid });
+    expect(parsePilotSignal({ sysGUID: guid.toUpperCase() }, stage)).toEqual({ number: null, guid });
+    expect(parsePilotSignal({ sysGUID: 'Case-Sensitive' }, tracker)?.guid).toBe('Case-Sensitive');
+    expect(parsePilotSignal({ sysGUID: compact, loan: { guid: 'different' } }, tracker)).toBeNull();
+  });
   it('never queries on invalid proof and counts only authenticated malformed deliveries', async () => {
     const write = vi.fn();
     const db = { $executeRaw: write } as unknown as Db;
@@ -134,7 +189,7 @@ describe('Pilot webhook receiver', () => {
     const diagnostic = JSON.parse(call.at(-1));
     expect(diagnostic).toEqual({
       numeric: true, guid: true, unknown: true, object: true, nested: true, array: false, encoded: false,
-      fields: ['data', 'event', 'id', 'loan', 'number', 'type'],
+      fields: ['data', 'event', 'id', 'loan', 'number', 'type'], format: 'OPAQUE',
     });
     expect(JSON.stringify(call)).not.toMatch(/sensitiveKey|privateValue|proof=/);
     expect(call[0].join('?')).toContain('UPDATE "PilotAriveControl" c SET "webhookDelivery"');

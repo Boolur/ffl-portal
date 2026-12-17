@@ -40,6 +40,13 @@ const containers = new Set(['data', 'loan', 'body', 'payload', 'eventdata', 'det
 const idKeys = new Set(['loanid', 'ariveloanid', 'loannumber', 'ariveloannumber']);
 const guidKeys = new Set(['sysguid', 'loanguid', 'ariveloanguid', 'loansysguid']);
 const contextKeys = new Set(['id', 'number', 'guid', 'type', 'event', 'eventname', 'eventtype', 'resourceid', 'entityid', 'objectid']);
+// Only standard UUID spellings are interchangeable. Opaque vendor identifiers
+// remain exact, and the collection worker still verifies its original identity.
+function canonicalUuid(id: string) {
+  if (!/^(?:[a-f0-9]{32}|[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12})$/i.test(id)) return null;
+  const digits = id.replaceAll('-', '').toLowerCase();
+  return [digits.slice(0,8),digits.slice(8,12),digits.slice(12,16),digits.slice(16,20),digits.slice(20)].join('-');
+}
 
 // The subscription docs don't define an envelope. Traverse only known wrappers;
 // in particular, a generic delivery "id" outside a loan object isn't a loan ID.
@@ -81,7 +88,8 @@ function inspectSignal(data: unknown, event: PilotHookEvent) {
       if (typeof raw !== 'string' && !Number.isSafeInteger(raw)) { invalid = true; continue; }
       const id = String(raw).trim();
       if (!guid && /^[1-9]\d{0,14}$/.test(id)) numbers.add(id);
-      else if ((guid || name.endsWith('id')) && /^[a-zA-Z0-9-]{1,100}$/.test(id) && (guid || /[a-zA-Z-]/.test(id))) guids.add(id);
+      else if ((guid || name.endsWith('id')) && /^[a-zA-Z0-9-]{1,100}$/.test(id) && (guid || /[a-zA-Z-]/.test(id)))
+        guids.add(canonicalUuid(id) ?? id);
       else invalid = true;
     }
   }
@@ -121,6 +129,8 @@ export async function receivePilotWebhook(request: Request, db = prisma) {
   const { event, revision } = signed;
   const { signal, shape, issue } = inspectSignal(await readPayload(request), event);
   const number = signal?.number ?? null, guid = signal?.guid ?? null;
+  const uuid = guid && canonicalUuid(guid);
+  const format = !guid ? 'NONE' : uuid ? 'UUID' : /^[0-9]+$/.test(guid) ? 'NUMERIC' : 'OPAQUE';
   // Never perform a provider read here. Keep one pending hint even if a current
   // read is in flight. Replays cannot accumulate work or override backoff.
   try {
@@ -134,12 +144,13 @@ export async function receivePilotWebhook(request: Request, db = prisma) {
           AND c."webhookState"->'events'->${event}::text->>'state' IN ('SENDING','ACCEPTED','CONFIRMED','UNCONFIRMED')
         FOR NO KEY UPDATE OF c FOR SHARE OF a
       ), candidates AS (
-        SELECT p."pipelineId", p."failureCount" FROM "PilotAriveProjection" p
+        SELECT p."pipelineId", p."failureCount", p."ariveLoanId", p."ariveGuid" FROM "PilotAriveProjection" p
         JOIN "ProcessingPipelineLoan" l ON l.id=p."pipelineId"
         JOIN allowed ON allowed.revision=p."connectionRevision"
         WHERE ${Boolean(signal)}::boolean AND p."enrollmentStatus"='VERIFIED' AND p."ariveGuid" IS NOT NULL AND p."collectedAt" IS NOT NULL
           AND (${number}::text IS NULL OR p."ariveLoanId"=${number})
-          AND (${guid}::text IS NULL OR p."ariveGuid"=${guid})
+          AND (${guid}::text IS NULL OR p."ariveGuid"=${guid} OR
+            (${uuid}::text IS NOT NULL AND lower(p."ariveGuid") IN (${uuid}, ${uuid?.replaceAll('-', '') ?? null})))
           AND l."archivedAt" IS NULL AND (l.sheet<>'FUNDING' OR l."fundedAt">=CURRENT_TIMESTAMP - INTERVAL '90 days')
         LIMIT 2
       ), queued AS (
@@ -148,8 +159,7 @@ export async function receivePilotWebhook(request: Request, db = prisma) {
           "nextAttemptAt"=LEAST(p."nextAttemptAt",CURRENT_TIMESTAMP)
         WHERE p."pipelineId"=(SELECT min("pipelineId") FROM candidates HAVING count(*)=1)
           AND p."connectionRevision"=${revision} AND p."enrollmentStatus"='VERIFIED' AND p."failureCount"=0
-          AND (${number}::text IS NULL OR p."ariveLoanId"=${number})
-          AND (${guid}::text IS NULL OR p."ariveGuid"=${guid})
+          AND (p."ariveLoanId",p."ariveGuid") IN (SELECT "ariveLoanId","ariveGuid" FROM candidates)
           AND (p."lastWebhookAt" IS NULL OR p."lastWebhookAt"<=CURRENT_TIMESTAMP - INTERVAL '5 seconds')
         RETURNING 1
       ), delivery AS (
@@ -164,7 +174,7 @@ export async function receivePilotWebhook(request: Request, db = prisma) {
       UPDATE "PilotAriveControl" c SET "webhookDelivery"=jsonb_set(
         c."webhookDelivery", ARRAY[d.topic], d.counters || jsonb_build_object(
           d.outcome, COALESCE((d.counters->>d.outcome)::bigint,0)+1,
-          'lastAt', CURRENT_TIMESTAMP, 'lastOutcome', d.outcome, 'lastShape', ${JSON.stringify(shape)}::jsonb
+          'lastAt', CURRENT_TIMESTAMP, 'lastOutcome', d.outcome, 'lastShape', ${JSON.stringify({...shape, format})}::jsonb
         ), true)
       FROM delivery d WHERE c.id=d.id
     `;

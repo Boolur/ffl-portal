@@ -6,6 +6,9 @@ import { parseArivePipelineDate } from './arivePipelineMapping';
 import { jsonRecord } from './ariveSyncState';
 
 export const FULL_PILOT_HINT_INTERVAL_MS = 20_000;
+// Some notifications identify an event without a usable loan reference.
+// Independently check the changed-loan list using the branch's verified IDs.
+const ACCELERATED_HINT_INTERVAL_MS = 8_000;
 const STAGE_RECHECK_MS = 5 * 60_000;
 function stageCode(value: unknown) {
   if (typeof value !== 'string') return null;
@@ -69,7 +72,8 @@ export async function collectPilotChangeHints(
     const control = await tx.pilotAriveControl.findUnique({ where: { id: 'company' } });
     if (!control?.enabled) return null;
     const fullPipeline = control.cohortLimit === null;
-    const interval = fullPipeline ? FULL_PILOT_HINT_INTERVAL_MS : 60_000;
+    const interval = !fullPipeline ? 60_000 : control.accelerated && control.webhookEnabled
+      ? ACCELERATED_HINT_INTERVAL_MS : FULL_PILOT_HINT_INTERVAL_MS;
     if (control.lastHintScanAt && +now - +control.lastHintScanAt < interval)
       return { skipped: true as const, nextScan: new Date(+control.lastHintScanAt + interval) };
     if (
