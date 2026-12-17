@@ -4,14 +4,14 @@ import { dashboardRequestWhere, dashboardTaskWhere, summarizeDashboardGroups, ty
 
 const actor = { id: 'me', role: UserRole.ADMIN_III, name: 'Current user' };
 // Exercise every enum combination so new statuses cannot accidentally become
-// completed/active in the optimized counts. Compare to the pre-change UI rules.
+// completed/active in the optimized counts.
 const rows = Object.values(TaskKind).flatMap(kind => Object.values(TaskStatus).flatMap(status =>
   Object.values(TaskWorkflowState).flatMap(workflowState => [null, 'me', 'colleague'].map(assignedUserId =>
     ({ kind, status, workflowState, assignedUserId })))));
 const groups: DashboardTaskGroup[] = rows.map(row => ({ ...row, _count: { _all: 3 } }));
 
-describe('dashboard summary preserves the existing cards', () => {
-  it.each([UserRole.ADMIN_III, UserRole.MANAGER, UserRole.PROCESSOR_JR])('matches the previous array counts for %s', role => {
+describe('dashboard summary counts by desk', () => {
+  it.each([UserRole.ADMIN_III, UserRole.MANAGER, UserRole.PROCESSOR_JR, UserRole.LOAN_OFFICER, UserRole.LOA])('counts the visible statuses for %s', role => {
     const summary = summarizeDashboardGroups(groups, { ...actor, role });
     const disclosure = rows.filter(row => row.kind === TaskKind.SUBMIT_DISCLOSURES);
     const processing = rows.filter(row => row.kind === TaskKind.SUBMIT_PROCESSING);
@@ -26,7 +26,9 @@ describe('dashboard summary preserves the existing cards', () => {
     });
     expect(summary.processing).toEqual({
       newCount: processing.filter(row => row.status === TaskStatus.PENDING && row.workflowState === TaskWorkflowState.NONE && !row.assignedUserId).length * 3,
-      startedCount: processing.filter(row => active(row) && row.workflowState === TaskWorkflowState.NONE && row.assignedUserId && (role !== UserRole.PROCESSOR_JR || row.assignedUserId === actor.id)).length * 3,
+      startedCount: processing.filter(row => active(row) && row.workflowState === TaskWorkflowState.NONE &&
+        (role === UserRole.PROCESSOR_JR ? row.assignedUserId === actor.id :
+          row.status !== TaskStatus.PENDING || row.assignedUserId !== null)).length * 3,
       waitingMissingCount: processing.filter(row => active(row) && (row.workflowState === TaskWorkflowState.WAITING_ON_LO || row.workflowState === TaskWorkflowState.WAITING_ON_LO_APPROVAL)).length * 3,
       waitingApprovalCount: 0,
       loRespondedCount: processing.filter(row => active(row) && row.workflowState === TaskWorkflowState.READY_TO_COMPLETE).length * 3,
@@ -38,6 +40,16 @@ describe('dashboard summary preserves the existing cards', () => {
       inProgressCount: [...disclosure, ...processing].filter(row => row.status === TaskStatus.IN_PROGRESS).length * 3,
       completedCount: [...disclosure, ...processing].filter(row => row.status === TaskStatus.COMPLETED).length * 3,
     });
+  });
+  it('keeps unassigned work in the processing totals during a handoff without claiming it for a junior processor', () => {
+    const tasks = [TaskStatus.IN_PROGRESS, TaskStatus.BLOCKED].map(status => ({
+      kind: TaskKind.SUBMIT_PROCESSING, status, workflowState: TaskWorkflowState.NONE,
+      assignedUserId: null, _count: { _all: 1 },
+    }));
+    const team = summarizeDashboardGroups(tasks, actor);
+    expect(team.processing.newCount).toBe(0);
+    expect(team.processing.startedCount).toBe(team.requests.total);
+    expect(summarizeDashboardGroups(tasks, { ...actor, role: UserRole.PROCESSOR_JR }).processing.startedCount).toBe(0);
   });
   it('never counts pilot document tasks as processing requests', () => {
     expect(summarizeDashboardGroups([{ kind: null, status: TaskStatus.PENDING, workflowState: TaskWorkflowState.NONE, assignedUserId: 'me', _count: { _all: 100 } }], actor).requests.total).toBe(0);

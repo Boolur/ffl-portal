@@ -48,7 +48,7 @@ function CompactRequests({
   ] as const;
 
   return (
-    <div className={styles.requests}>
+    <div className={`${styles.requests} ${styles.actions}`} role="group" aria-label="Submit a request">
       <div className={styles.grid}>
         {actions.map(({ type, title, hint, enabled, icon, color }) => {
           // Only ordinary helper text may collapse on small screens.

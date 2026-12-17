@@ -23,6 +23,8 @@ type Props = {
 export function AdminDesk({ title, active, completed }: Props) {
   const [expanded, setExpanded] = useState(false);
   const id = useId();
+  // Compare status counts against the largest visible queue within this desk.
+  const largest = Math.max(1, ...active.map(card => card.count));
   const disclosure = title === 'Disclosure Desk';
   const Icon = disclosure ? FileCheck2 : FolderOpen;
   const details = expanded ? 'Hide status details' : 'Show status details';
@@ -43,12 +45,15 @@ export function AdminDesk({ title, active, completed }: Props) {
         </Link>
       </div>
       <ul className={expanded ? styles.expanded : styles.active} id={id + '-active'}>
-        {active.map(card => <li key={card.href}>
+        {active.map(card => <li key={card.id}>
           <Link href={card.href} title={card.title + '. ' + card.subtitle}
             aria-label={card.deskLabel + ', ' + card.count + ', ' + title}
             aria-describedby={expanded ? id + '-' + card.id : undefined}>
             <span className={styles.symbol + ' ' + card.iconClassName}><card.icon size={17} aria-hidden /></span>
             <span>{card.deskLabel}{expanded && <small id={id + '-' + card.id}>{card.subtitle}</small>}</span>
+            {!expanded && <span className={styles.meter} aria-hidden="true">
+              <span style={{ width: `${100 * card.count / largest}%` }} />
+            </span>}
             <strong>{card.count.toLocaleString('en-US')}</strong>
             <ChevronRight size={15} aria-hidden />
           </Link>

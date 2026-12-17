@@ -1,4 +1,5 @@
 import React from 'react';
+import { DomUtils, parseDocument } from 'htmlparser2';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -12,17 +13,24 @@ vi.mock('@/components/layout/PortalLoadingState', () => ({ PortalLoadingState: (
 vi.mock('@/components/loanOfficer/NewTaskModal', () => ({ NewTaskModal: () => null }));
 vi.mock('./RecentDashboardRequests', () => ({ RecentDashboardRequests: () => <p>Recent Task Requests</p> }));
 vi.mock('@/components/dashboard/LoanOfficerDashboard', async () => import('./LoanOfficerDashboard'));
-type DeskProps = { compact?: boolean; adminDesk?: boolean; personalStarted?: boolean };
-vi.mock('@/components/dashboard/DisclosureOverview', () => ({
-  DisclosureOverview: ({compact, adminDesk}: DeskProps) => <div data-compact={compact} data-desk={adminDesk}>Disclosure data</div>,
-}));
-vi.mock('@/components/dashboard/QcOverview', () => ({
-  QcOverview: ({compact, adminDesk, personalStarted}: DeskProps) => <div data-compact={compact} data-desk={adminDesk} data-personal={personalStarted}>Processing data</div>,
-}));
+vi.mock('@/components/dashboard/DisclosureOverview', async () => import('./DisclosureOverview'));
+vi.mock('@/components/dashboard/QcOverview', async () => import('./QcOverview'));
 vi.mock('@/components/dashboard/ProcessorPipelineOverview', () => ({ ProcessorPipelineOverview: ({compact}: {compact?:boolean}) => <div data-compact={compact}>Pipeline data</div> }));
 vi.mock('@/components/media/PortalMedia', () => ({ PortalMedia: ({editor}: {editor?: boolean}) => <div>{editor ? 'Editor' : 'Announcements'}</div> }));
 import { DashboardWrapper } from './DashboardWrapper';
 import { OpenRequests } from './AdminDashboard';
+
+function submissionButtons(html: string) {
+  const groups = DomUtils.findAll(
+    node => node.attribs.role === 'group' && node.attribs['aria-label'] === 'Submit a request',
+    parseDocument(html).children,
+  );
+  expect(groups).toHaveLength(1);
+  return DomUtils.getElementsByTagName('button', groups[0].children).map(button => ({
+    text: DomUtils.textContent(button),
+    disabled: 'disabled' in button.attribs,
+  }));
+}
 
 function render(
   role: string,
@@ -57,7 +65,7 @@ describe('dashboard rollout', () => {
     'keeps %s on the Dashboard without admin tools', role => {
       const html = render(role,true);
       expect(html).toContain('<h1>Dashboard</h1>');
-      expect(html).not.toMatch(/Admin shortcuts|Open requests|href="\/admin\//);
+      expect(html).not.toMatch(/Admin shortcuts|href="\/admin\//);
     },
   );
   it('counts blocked files in the open total and excludes completed work', () => {
@@ -85,7 +93,7 @@ describe('dashboard rollout', () => {
     expect(render('MEDIA', true, 'LOAN_OFFICER')).not.toContain('Editor');
   });
 
-  it.each(['LOAN_OFFICER', 'LOA'])('moves %s counts into the header when the staff feed is enabled', role => {
+  it.each(['LOAN_OFFICER', 'LOA'])('places the %s submission row between the desks and announcements', role => {
     const before = render(role, false);
     expect(before).toContain('Recent Task Requests');
     expect(before).toContain('Pending Requests');
@@ -94,18 +102,29 @@ describe('dashboard rollout', () => {
     expect(before.match(/Start Request/g)).toHaveLength(3);
     expect(before).not.toContain('Log a new client');
     expect(before).not.toContain('aria-label="Request Status"');
+    expect(before).not.toContain('aria-label="Request overview"');
     expect(before).not.toContain('Announcements');
     const after = render(role, true);
     expect(after).not.toMatch(/Recent Task Requests|Pending Requests|Currently being processed|Finished requests/);
-    expect(after.match(/<button /g)).toHaveLength(3);
+    expect(submissionButtons(after)).toHaveLength(3);
     expect(after).not.toMatch(/Start Request|>Active<|app-page-subtitle/);
     expect(after).toContain('Log a new client');
     expect(after).toContain('Send initial documents');
     expect(after).toContain('Send a complete file');
-    const header = after.slice(0, after.indexOf('Submit +1'));
-    expect(header).toContain('aria-label="Request Status"');
+    const header = after.slice(0, after.indexOf('aria-label="Submit a request"'));
+    expect(after).not.toContain('aria-label="Request Status"');
+    expect(header).toContain('aria-label="Request overview"');
+    expect(header).toContain('Open requests');
+    expect(header).toContain('>Disclosure Desk</h2>');
+    expect(header).toContain('>Jr Processing Desk</h2>');
     expect(header).toContain('href="/tasks"');
-    expect(header.replace(/<[^>]+>/g, ' ')).toMatch(/0\s+Pending\s+1\s+In Progress\s+90\s+Completed/);
+    const taskLinks = Array.from(after.matchAll(/href="(\/tasks[^"]*)"/g), match => match[1]);
+    const buckets = [
+      'submitted-disclosures', 'action-required', 'action-required', 'returned-to-disclosure', 'disclosures-sent-completed',
+      'submitted-qc', 'submitted-qc', 'action-required-qc', 'returned-to-qc', 'qc-completed',
+    ];
+    expect(taskLinks.sort()).toEqual(['/tasks', ...buckets.map(bucket => '/tasks?bucket=' + bucket)].sort());
+    expect(after.match(/Announcements/g)).toHaveLength(1);
     expect(after.indexOf('Announcements')).toBeGreaterThan(after.lastIndexOf('</button>'));
   });
   it.each(['LOAN_OFFICER', 'LOA'])('respects %s submission permissions on each compact card', role => {
@@ -115,16 +134,17 @@ describe('dashboard rollout', () => {
           loDisclosureSubmissionEnabled: disclosures,
           loQcSubmissionEnabled: processing,
         });
-        const buttons = html.match(/<button .*?<\/button>/g) ?? [];
+        const buttons = submissionButtons(html);
         expect(buttons).toHaveLength(3);
-        expect(buttons[0]).toContain('Submit +1');
-        expect(buttons[0]).not.toMatch(/disabled=|Disabled by Admin/);
-        expect(buttons[1]).toContain('Submit for Disclosures');
-        expect(buttons[2]).toContain('Submit for Processing');
-        expect(buttons[1].includes('disabled=')).toBe(!disclosures);
-        expect(buttons[2].includes('disabled=')).toBe(!processing);
-        expect(buttons[1].includes('Disabled by Admin')).toBe(!disclosures);
-        expect(buttons[2].includes('Disabled by Admin')).toBe(!processing);
+        expect(buttons[0].text).toContain('Submit +1');
+        expect(buttons[0].disabled).toBe(false);
+        expect(buttons[0].text).not.toContain('Disabled by Admin');
+        expect(buttons[1].text).toContain('Submit for Disclosures');
+        expect(buttons[2].text).toContain('Submit for Processing');
+        expect(buttons[1].disabled).toBe(!disclosures);
+        expect(buttons[2].disabled).toBe(!processing);
+        expect(buttons[1].text.includes('Disabled by Admin')).toBe(!disclosures);
+        expect(buttons[2].text.includes('Disabled by Admin')).toBe(!processing);
       }
     }
   });
@@ -134,28 +154,41 @@ describe('dashboard rollout', () => {
     expect(render('LOA', true, 'LOA', flags)).toContain('Send a complete file');
   });
   it.each([
-    ['PROCESSOR_SR','Pipeline data'], ['PROCESSING_MANAGER','Pipeline data'],
-    ['PROCESSOR_JR','Processing data'], ['DISCLOSURE_SPECIALIST','Disclosure data'],
-    ['ADMIN','Processing data'], ['ADMIN_I','Processing data'], ['ADMIN_II','Processing data'],
-    ['ADMIN_III','Processing data'], ['MANAGER','Processing data'],
-  ])('keeps the existing %s workspace above the staff feed', (role, existing) => {
-    const after = render(role,true);
-    expect(after).toContain(existing);
+    'PROCESSOR_JR', 'DISCLOSURE_SPECIALIST', 'ADMIN', 'ADMIN_I', 'ADMIN_II', 'ADMIN_III', 'MANAGER',
+  ])('shows only the desks for %s above the staff feed', role => {
+    const after = render(role, true);
+    const before = render(role, false);
     const admin = role.startsWith('ADMIN');
     const leadership = role === 'MANAGER' || admin;
-    expect(after.match(/data-compact="true"/g) ?? []).toHaveLength(admin ? 0 : leadership ? 2 : 1);
-    for (const view of [after, render(role, false)]) {
-      expect(view.match(/data-desk="true"/g) ?? []).toHaveLength(admin ? 2 : 0);
-    }
-    expect(after.includes('data-personal="true"')).toBe(role === 'PROCESSOR_JR');
-    expect(after.includes('Disclosure data')).toBe(leadership || role === 'DISCLOSURE_SPECIALIST');
+    const header = after.split('Announcements')[0];
+    expect(header).toContain('Open requests');
+    expect(header.includes('>Disclosure Desk</h2>')).toBe(leadership || role === 'DISCLOSURE_SPECIALIST');
+    expect(header.includes('>Jr Processing Desk</h2>')).toBe(leadership || role === 'PROCESSOR_JR');
+    expect(header.includes('Files you already started')).toBe(role === 'PROCESSOR_JR');
+    expect(header.includes('href="/tasks?bucket=new-disclosure"')).toBe(role !== 'PROCESSOR_JR');
+    expect(header.includes('href="/tasks?bucket=qc-started"')).toBe(role !== 'DISCLOSURE_SPECIALIST');
+    expect(header.match(/href="\/tasks\?bucket=/g)).toHaveLength(leadership ? 10 : 5);
     expect(after.match(/Announcements/g)).toHaveLength(1);
     expect(after).not.toContain('app-page-subtitle');
-    expect(render(role,false)).not.toContain('data-compact="true"');
-    expect(after).not.toContain('Log a new client');
-    expect(after).not.toContain('aria-label="Request Status"');
-    expect(after.indexOf('Announcements')).toBeGreaterThan(after.indexOf(existing));
-    expect(after).not.toContain('Editor');
-    expect(render(role,false)).not.toContain('Announcements');
+    expect(after).not.toMatch(/Submit a request|Request Status|Pipeline data|Editor/);
+    expect(before).not.toContain('Announcements');
+    expect(before.includes('aria-label="Request overview"')).toBe(admin);
+    if (!admin) {
+      expect(before.includes('New Processing Requests in Queue')).toBe(role !== 'DISCLOSURE_SPECIALIST');
+      expect(before.includes('My Started Processing Requests')).toBe(role === 'PROCESSOR_JR');
+      expect(before.includes('New Requests in Queue')).toBe(role !== 'PROCESSOR_JR');
+    }
+  });
+
+  it.each(['PROCESSOR_SR', 'PROCESSING_MANAGER'])('keeps %s pipeline totals above announcements without desk links', role => {
+    const after = render(role, true);
+    expect(after).toContain('data-compact="true"');
+    expect(after).toContain('Pipeline data');
+    expect(after.match(/Announcements/g)).toHaveLength(1);
+    expect(after.indexOf('Announcements')).toBeGreaterThan(after.indexOf('Pipeline data'));
+    expect(after).not.toMatch(/Open requests|href="\/tasks|Submit a request|Request Status|Editor|app-page-subtitle/);
+    const before = render(role, false);
+    expect(before).toContain('data-compact="false"');
+    expect(before).not.toContain('Announcements');
   });
 });

@@ -7,6 +7,7 @@ import { PortalLoadingState } from '@/components/layout/PortalLoadingState';
 import { ProcessingPipelineSheet } from '@prisma/client';
 import { getProcessingPipelineSheetCounts } from '@/app/actions/processingPipelineActions';
 import { usePortalRefresh } from '@/lib/usePortalRefresh';
+import { WorkloadRing } from './AdminDashboard';
 import overview from './CompactOverview.module.css';
 import styles from './ProcessorPipelineOverview.module.css';
 
@@ -18,21 +19,18 @@ const cards = [
     label: 'Active Pipeline',
     helper: 'Files currently in Processing',
     icon: FileSpreadsheet,
-    color: overview.blue,
   },
   {
     sheet: ProcessingPipelineSheet.RESTRUCTURE,
     label: 'Restructures',
     helper: 'Files moved for restructuring',
     icon: RefreshCw,
-    color: overview.violet,
   },
   {
     sheet: ProcessingPipelineSheet.FUNDING,
     label: 'Fundings',
     helper: 'Funded and signing records',
     icon: Landmark,
-    color: overview.mint,
   },
 ] as const;
 
@@ -43,6 +41,12 @@ export function CompactPipelineTotals({ counts, loading, error, refresh }: {
   refresh: () => void;
 }) {
   const pending = loading && !error;
+  // Grouped results omit empty sheets. Only show zeroes after a successful read.
+  const totals = loading ? null : [
+    counts[ProcessingPipelineSheet.PIPELINE] ?? 0,
+    counts[ProcessingPipelineSheet.RESTRUCTURE] ?? 0,
+    counts[ProcessingPipelineSheet.FUNDING] ?? 0,
+  ] satisfies [number, number, number];
   return (
     <section className={overview.requests} aria-label="Processing pipeline totals">
       {pending && <span className="sr-only" role="status">Loading pipeline totals</span>}
@@ -52,18 +56,23 @@ export function CompactPipelineTotals({ counts, loading, error, refresh }: {
           <button type="button" onClick={refresh}><RefreshCw size={14} aria-hidden /> Retry</button>
         </div>
       )}
-      <div className={overview.grid} aria-busy={pending}>
-        {cards.map(({ sheet, label, helper, color, icon: Icon }) => (
-          <Link key={sheet} href="/pipeline" className={overview.tile + ' ' + styles.link}>
-            <span className={overview.icon + ' ' + color} aria-hidden="true"><Icon size={22} /></span>
-            <div className={overview.copy}>
-              <h2 className={styles.label}>{label}</h2>
-              <span className={styles.helper}>{helper}</span>
+      <div className={styles.grid} aria-busy={pending}>
+        <div className={styles.overview}>
+          <h2>Pipeline files</h2>
+          <WorkloadRing counts={totals} />
+        </div>
+        {cards.map(({ sheet, label, helper, icon: Icon }, index) => (
+          <Link key={sheet} href="/pipeline" className={styles.link}>
+            <div className={styles.header}>
+              <span><Icon size={20} aria-hidden /></span>
+              <h2>{label}</h2>
+              <ArrowUpRight size={17} aria-hidden />
             </div>
-            <span className={styles.total}>
-              {pending ? <span className={styles.placeholder} aria-hidden="true" /> : counts[sheet] ?? '-'}
-              <ArrowUpRight className={overview.arrow} size={17} aria-hidden />
-            </span>
+            <div className={styles.details}>
+              <strong>{pending ? <span className={styles.placeholder} aria-hidden /> :
+                totals ? totals[index].toLocaleString('en-US') : '–'}</strong>
+              <span>{helper}</span>
+            </div>
           </Link>
         ))}
       </div>

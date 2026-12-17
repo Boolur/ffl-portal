@@ -274,7 +274,7 @@ export function MediaHub({ items, editor = false, commit, reviewDate }: Props) {
             <div className="bm-between bm-subhead"><h3>Upcoming Events</h3>
               {!!events.length && <button className="bm-link" onClick={() => list('Upcoming Events',events)}>See All <ArrowRight size={15}/></button>}
             </div>
-            {events.length ? <div className="bm-cards">{events.slice(0,3).map(i => <EventCard key={i.id} item={i} open={open}/>)}</div> :
+            {events.length ? <div className="bm-cards">{events.slice(0,4).map(i => <EventCard key={i.id} item={i} open={open}/>)}</div> :
               <div className="bm-box bm-empty">No upcoming events.</div>}
           </section>}
         </div>

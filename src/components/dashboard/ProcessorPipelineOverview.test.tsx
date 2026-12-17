@@ -34,7 +34,20 @@ describe('processor pipeline overview', () => {
     expect(labels[1]).toMatch(/Restructures.*\b0\b/);
     expect(labels[2]).toMatch(/Fundings.*\b18\b/);
     expect(html).toContain('aria-busy="false"');
+    expect(html).toContain('Pipeline files');
+    expect(html).toContain('<span>152</span>');
+    expect(html).toContain('conic-gradient');
     expect(html).not.toContain('Retry');
+  });
+
+  it('distinguishes empty sheets from failed or pending reads', () => {
+    const empty = renderToStaticMarkup(<CompactPipelineTotals counts={{}} loading={false} error="" refresh={vi.fn()} />);
+    expect(empty).toContain('<span>0</span>');
+    expect(empty.match(/<strong>0<\/strong>/g)).toHaveLength(3);
+    expect(empty).not.toMatch(/NaN|Infinity|conic-gradient/);
+    const failed = renderToStaticMarkup(<CompactPipelineTotals counts={{}} loading error="Unavailable" refresh={vi.fn()} />);
+    expect(failed).not.toMatch(/>0<|NaN|Infinity|conic-gradient/);
+    expect(failed).toContain('Retry');
   });
 
   it('keeps the last known totals and retry available after a refresh failure', () => {
@@ -44,7 +57,8 @@ describe('processor pipeline overview', () => {
     expect(html).toContain('This view could not be updated.');
     expect(html).toContain('Retry');
     expect(html).toContain('>23<');
-    expect(html.match(/>-</g)).toHaveLength(2);
+    expect(html).toContain('<span>23</span>');
+    expect(html.match(/<strong>0<\/strong>/g)).toHaveLength(2);
     expect(html).not.toContain('Loading pipeline totals');
   });
 });

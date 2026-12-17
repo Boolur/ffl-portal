@@ -40,7 +40,7 @@ function LoadingFeed() {
       <section>
         <div className="bm-between bm-subhead"><h3>Upcoming Events</h3></div>
         <div className="bm-cards">
-          {[0, 1, 2].map(index => <div className="bm-box bm-event" key={index}>
+          {[0, 1, 2, 3].map(index => <div className="bm-box bm-event" key={index}>
             <div className="bm-picture bm-loading-bar" />
             <div className="bm-info">
               <Bar width="36%" height={10} />

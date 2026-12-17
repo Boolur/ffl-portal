@@ -134,6 +134,20 @@ describe('Welcome Panel', () => {
     expect(details('')).not.toContain('Join Microsoft Teams');
   });
 
+  it.each([1, 2, 3, 4, 5])('reserves up to four upcoming event cards in date order for %i events', count => {
+    const events: MediaItem[] = Array.from({ length: count }, (_, i) => ({
+      ...panel, id: 'event-' + i, kind: 'event', title: 'Team event ' + i,
+      start: `2026-12-${18 + i}T17:00:00Z`, end: `2026-12-${18 + i}T18:00:00Z`,
+    }));
+    const html = renderToStaticMarkup(<MediaHub items={[panel, ...events.reverse()]} commit={commit}
+      reviewDate="2026-12-17T17:00:00Z" />);
+    const section = html.split('Upcoming Events</h3>')[1].split('</section>')[0];
+    expect(section).toContain('See All');
+    expect(section.match(/Team event \d/g)).toEqual(
+      Array.from({ length: Math.min(count, 4) }, (_, index) => 'Team event ' + index)
+    );
+  });
+
   it('shows the panel first, retains featured news and removes the duplicate updates panel', () => {
     const html = renderToStaticMarkup(<MediaHub items={items} commit={commit} />);
     expect(html).toContain('snow.jpg');
@@ -170,6 +184,7 @@ describe('Welcome Panel', () => {
     const html = renderToStaticMarkup(<PortalMedia />);
     expect(html).toContain('Event Calendar');
     expect(html).toContain('Upcoming Events');
+    expect(html.match(/class="bm-box bm-event"/g)).toHaveLength(4);
     expect(html).toContain('aria-busy="true"');
     expect(html).not.toContain('No upcoming events');
   });

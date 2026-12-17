@@ -22,9 +22,9 @@
 .tools a:hover, .workload:hover { border-color: #a9c3ed; background-color: #f8fbff; }
 .tools a:focus-visible, .workload:focus-visible { outline: 2px solid #235de1; outline-offset: 2px; }
 .workload {
-  --pending: #eda433;
-  --active: #3679ee;
-  --blocked: #db6065;
+  --segment-one: #eda433;
+  --segment-two: #3679ee;
+  --segment-three: #db6065;
   align-self: start;
   padding: 16px 19px;
   background: #fff;
@@ -72,9 +72,9 @@
 .workload dl { flex: 1; display: grid; gap: 5px; }
 .workload dl > div { gap: 8px; }
 .workload dt { justify-content: flex-start; gap: 7px; color: #53647b; font-size: 13px; }
-.workload dt::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: var(--pending); }
-.workload dl > div:nth-child(2) dt::before { background: var(--active); }
-.workload dl > div:nth-child(3) dt::before { background: var(--blocked); }
+.workload dt::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: var(--segment-one); }
+.workload dl > div:nth-child(2) dt::before { background: var(--segment-two); }
+.workload dl > div:nth-child(3) dt::before { background: var(--segment-three); }
 .workload dd { font-size: 14px; line-height: 20px; font-weight: 625; }
 
 @container (width > 1220px) {
@@ -105,4 +105,10 @@
   .tools svg { display: none; }
   .workload { padding-inline: 12px; }
   .ring { width: 76px; height: 76px; }
+}
+
+.ring[data-large=true] span { font-size: .76em; }
+@container (max-width: 520px) {
+  .workload { padding-block: 12px; }
+  .workload h2 { margin-bottom: 8px; }
 }

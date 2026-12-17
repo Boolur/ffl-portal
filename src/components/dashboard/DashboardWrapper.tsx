@@ -3,7 +3,6 @@
 import { PortalLoadingState } from '@/components/layout/PortalLoadingState';
 
 import React from 'react';
-import Link from 'next/link';
 import { DashboardShell } from '@/components/layout/DashboardShell';
 import { LoanOfficerDashboard } from '@/components/dashboard/LoanOfficerDashboard';
 import { DisclosureOverview } from '@/components/dashboard/DisclosureOverview';
@@ -18,7 +17,8 @@ import { usePortalRefresh } from '@/lib/usePortalRefresh';
 import { PortalMedia } from '@/components/media/PortalMedia';
 import type { MediaFeed } from '@/lib/media';
 import styles from './CompactOverview.module.css';
-import { AdminShortcuts, OpenRequests } from './AdminDashboard';
+import { AdminShortcuts } from './AdminDashboard';
+import { CompactQueue } from './CompactQueue';
 
 type DashboardWrapperProps = {
   mediaEnabled?: boolean;
@@ -44,27 +44,6 @@ type DashboardWrapperProps = {
     loQcSubmissionEnabled?: boolean;
   };
 };
-
-function RequestStatus({ requests }: { requests: DashboardSummary['requests'] }) {
-  const statuses = [
-    { label: 'Pending', count: requests.pendingCount, dot: '#eaa023' },
-    { label: 'In Progress', count: requests.inProgressCount, dot: '#3879f4' },
-    { label: 'Completed', count: requests.completedCount, dot: '#12aa7d' },
-  ];
-  return (
-    <Link className={styles.status} href="/tasks" title="View Tasks">
-      <span className="sr-only">View Tasks</span>
-      <ul aria-label="Request Status">
-        {statuses.map(({ label, count, dot }) => (
-          <li key={label}>
-            <b><span aria-hidden="true" style={{ backgroundColor: dot }} />{count}</b>
-            {label}
-          </li>
-        ))}
-      </ul>
-    </Link>
-  );
-}
 
 function DashboardContent({
   mediaEnabled,
@@ -161,6 +140,9 @@ function DashboardContent({
   const compactRequests = isLoanDashboard && mediaEnabled;
   const admin = isAdmin(activeRole);
   const manager = activeRole === UserRole.MANAGER;
+  const junior = activeRole === UserRole.PROCESSOR_JR;
+  const specialist = activeRole === UserRole.DISCLOSURE_SPECIALIST;
+  const showDesks = admin || (mediaEnabled && (manager || isLoanDashboard || junior || specialist));
   const heading = (
     <>
       <h1 className="app-page-title">{currentRoleContent.title}</h1>
@@ -173,10 +155,14 @@ function DashboardContent({
         <div className={styles.heading}>
           <h1>Dashboard</h1>
           {admin && <AdminShortcuts role={activeRole} />}
-          {isLoanDashboard && <RequestStatus requests={summary.requests} />}
         </div>
       ) : <div className="app-page-header">{heading}</div>}
       {error && <p role="status" className="text-xs text-muted-foreground">{error} <button type="button" className="app-btn-secondary" onClick={refresh}>Retry</button></p>}
+
+      {showDesks && <CompactQueue
+        summary={summary}
+        scope={junior ? 'processing' : specialist ? 'disclosure' : isLoanDashboard ? 'officer' : 'team'}
+      />}
 
       {isLoanDashboard && (
         <LoanOfficerDashboard
@@ -192,16 +178,6 @@ function DashboardContent({
           disclosureEnabled={user.loDisclosureSubmissionEnabled ?? true}
           qcEnabled={user.loQcSubmissionEnabled ?? true}
         />
-      )}
-
-      {(admin || (manager && mediaEnabled)) && (
-        <div className={styles.deskArea}>
-          <div className={admin ? styles.adminDesks : styles.desks}>
-            {admin && <OpenRequests requests={summary.requests} />}
-            <DisclosureOverview summary={summary.disclosure} adminDesk={admin} compact={manager} />
-            <QcOverview summary={summary.processing} adminDesk={admin} compact={manager} />
-          </div>
-        </div>
       )}
 
       {manager && !mediaEnabled && (
@@ -223,8 +199,8 @@ function DashboardContent({
         </div>
       )}
 
-      {activeRole === UserRole.PROCESSOR_JR && (
-        <QcOverview summary={summary.processing} personalStarted compact={mediaEnabled} />
+      {junior && !showDesks && (
+        <QcOverview summary={summary.processing} personalStarted />
       )}
 
       {(activeRole === UserRole.PROCESSOR_SR ||
@@ -232,8 +208,8 @@ function DashboardContent({
         <ProcessorPipelineOverview compact={mediaEnabled} />
       )}
 
-      {activeRole === UserRole.DISCLOSURE_SPECIALIST && (
-        <DisclosureOverview summary={summary.disclosure} compact={mediaEnabled} />
+      {specialist && !showDesks && (
+        <DisclosureOverview summary={summary.disclosure} />
       )}
 
       {activeRole === UserRole.QC && <QcOverview summary={summary.processing} />}

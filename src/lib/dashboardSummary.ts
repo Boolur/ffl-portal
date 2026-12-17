@@ -81,8 +81,13 @@ export function summarizeDashboardGroups(groups: DashboardTaskGroup[], actor: Da
     const desk = isDisclosure ? summary.disclosure : summary.processing;
     if (group.status === TaskStatus.COMPLETED) { desk.completedCount += n; continue; }
     if (group.workflowState === TaskWorkflowState.NONE) {
-      if (isDisclosure || (group.status === TaskStatus.PENDING && !group.assignedUserId)) desk.newCount += n;
-      if (!isDisclosure && group.assignedUserId && (actor.role !== UserRole.PROCESSOR_JR || group.assignedUserId === actor.id)) desk.startedCount += n;
+      // As in Tasks, an unassigned processing file only counts as new while
+      // pending. A started file can be temporarily unassigned during handoff.
+      if (isDisclosure || (group.status === TaskStatus.PENDING && !group.assignedUserId)) {
+        desk.newCount += n;
+      } else if (actor.role !== UserRole.PROCESSOR_JR || group.assignedUserId === actor.id) {
+        desk.startedCount += n;
+      }
     }
     if (group.workflowState === TaskWorkflowState.WAITING_ON_LO || (!isDisclosure && group.workflowState === TaskWorkflowState.WAITING_ON_LO_APPROVAL)) desk.waitingMissingCount += n;
     if (isDisclosure && group.workflowState === TaskWorkflowState.WAITING_ON_LO_APPROVAL) desk.waitingApprovalCount += n;

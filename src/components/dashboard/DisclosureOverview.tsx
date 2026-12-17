@@ -2,7 +2,6 @@
 
 import Link from 'next/link';
 import type { DeskSummary } from '@/lib/dashboardSummary';
-import { CompactQueue } from './CompactQueue';
 import { AdminDesk } from './AdminDesk';
 import {
   Inbox,
@@ -14,29 +13,29 @@ import {
   BellRing
 } from 'lucide-react';
 
-export function DisclosureOverview({ summary, compact = false, adminDesk = false }: {
+export function DisclosureOverview({ summary, deskView }: {
   summary: DeskSummary;
-  compact?: boolean;
-  adminDesk?: boolean;
+  deskView?: 'team' | 'officer';
 }) {
   const { newCount, waitingMissingCount, waitingApprovalCount, loRespondedCount, completedCount } = summary;
 
+  const officer = deskView === 'officer';
   const active = [
     {
       id: 'new-disclosure',
-      deskLabel: 'New requests',
-      title: 'New Disclosure Requests',
+      deskLabel: officer ? 'Submitted' : 'New requests',
+      title: officer ? 'Submitted for Disclosures' : 'New Disclosure Requests',
       chipLabel: 'New',
       chipClassName: 'border-blue-200 bg-blue-50 text-blue-700 shadow-sm',
       icon: Inbox,
       iconClassName: 'bg-blue-100 text-blue-600',
       subtitle: 'Newly submitted files ready for first review.',
       count: newCount,
-      href: '/tasks?bucket=new-disclosure',
+      href: officer ? '/tasks?bucket=submitted-disclosures' : '/tasks?bucket=new-disclosure',
     },
     {
       id: 'waiting-missing',
-      deskLabel: 'Waiting on LO',
+      deskLabel: officer ? 'Missing items' : 'Waiting on LO',
       title: 'Waiting for Missing/Incomplete Items',
       chipLabel: 'Pending LO',
       chipClassName: 'border-amber-200 bg-amber-50 text-amber-700 shadow-sm',
@@ -44,33 +43,31 @@ export function DisclosureOverview({ summary, compact = false, adminDesk = false
       iconClassName: 'bg-amber-100 text-amber-600',
       subtitle: 'Files waiting on LO follow-up before review can continue.',
       count: waitingMissingCount,
-      href: '/tasks?bucket=waiting-missing',
+      href: officer ? '/tasks?bucket=action-required' : '/tasks?bucket=waiting-missing',
     },
     {
       id: 'lo-responded',
-      deskLabel: 'LO replied',
-      title: 'LO Responded (Needs Review)',
-      shortLabel: 'LO replied',
+      deskLabel: officer ? 'Returned to desk' : 'LO replied',
+      title: officer ? 'Returned to Disclosure' : 'LO Responded (Needs Review)',
       chipLabel: 'Needs Review',
       chipClassName: 'border-sky-200 bg-sky-50 text-sky-700 shadow-sm',
       icon: MessageSquareWarning,
       iconClassName: 'bg-sky-100 text-sky-600',
       subtitle: 'LO has replied and disclosure desk review is required.',
       count: loRespondedCount,
-      href: '/tasks?bucket=lo-responded',
+      href: officer ? '/tasks?bucket=returned-to-disclosure' : '/tasks?bucket=lo-responded',
     },
     {
       id: 'waiting-approval',
       deskLabel: 'Awaiting approval',
       title: 'Waiting for Approval',
-      shortLabel: 'Approval',
       chipLabel: 'Awaiting Approval',
       chipClassName: 'border-indigo-200 bg-indigo-50 text-indigo-700 shadow-sm',
       icon: Hourglass,
       iconClassName: 'bg-indigo-100 text-indigo-600',
       subtitle: 'Initial figures sent to LO and pending approval/revision.',
       count: waitingApprovalCount,
-      href: '/tasks?bucket=waiting-approval',
+      href: officer ? '/tasks?bucket=action-required' : '/tasks?bucket=waiting-approval',
     },
   ];
   const completed = {
@@ -82,12 +79,11 @@ export function DisclosureOverview({ summary, compact = false, adminDesk = false
     iconClassName: 'bg-emerald-100 text-emerald-600',
     subtitle: 'Disclosure flow finished and marked complete.',
     count: completedCount,
-    href: '/tasks?bucket=completed-disclosure',
+    href: officer ? '/tasks?bucket=disclosures-sent-completed' : '/tasks?bucket=completed-disclosure',
   };
 
-  if (adminDesk) return <AdminDesk title="Disclosure Desk" active={active} completed={completed} />;
+  if (deskView) return <AdminDesk title="Disclosure Desk" active={active} completed={completed} />;
   const cards = [...active, completed];
-  if (compact) return <CompactQueue title="Disclosures" cards={cards} primary={cards[0]} />;
 
   return (
     <div className="space-y-6">

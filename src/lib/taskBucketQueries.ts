@@ -4,6 +4,7 @@ import { initialTaskBucketSort } from './taskBucketClientState';
 import { isAdmin } from '@/lib/adminTiers';
 import { buildLoanOfficerTaskWhere } from '@/lib/loanOfficerVisibility';
 import { normalizeProcessingAssignmentGroups } from '@/lib/processingRouting';
+import { jrNewProcessingWhere } from './jrProcessingVisibility';
 import { ConcurrencyKeys, withConcurrencyLimit } from '@/lib/concurrencyLimit';
 import {
   DisclosureDecisionReason,
@@ -207,26 +208,10 @@ const noOpenLoChildWhere = {
 } satisfies Prisma.TaskWhereInput;
 
 async function getVisibleJrNewProcessingTaskIds(processingAssignmentGroups: string[]) {
-  const groups = normalizeProcessingAssignmentGroups(processingAssignmentGroups);
-  const routeClause =
-    groups.length > 0
-      ? Prisma.sql`(("submissionData"->>'processingAssignmentGroup') IS NULL OR ("submissionData"->>'processingAssignmentGroup') IN (${Prisma.join(groups)}))`
-      : Prisma.sql`("submissionData"->>'processingAssignmentGroup') IS NULL`;
   const rows = await prisma.$queryRaw<Array<{ id: string }>>`
     SELECT "id"
     FROM "Task"
-    WHERE "kind" = 'SUBMIT_PROCESSING'
-      AND "status" = 'PENDING'
-      AND "workflowState" = 'NONE'
-      AND "assignedUserId" IS NULL
-      AND ${routeClause}
-      AND NOT EXISTS (
-        SELECT 1
-        FROM "Task" child
-        WHERE child."parentTaskId" = "Task"."id"
-          AND child."kind" = 'LO_NEEDS_INFO'
-          AND child."status" <> 'COMPLETED'
-      )
+    WHERE ${jrNewProcessingWhere(processingAssignmentGroups)}
   `;
   return rows.map((row) => row.id);
 }

@@ -20,30 +20,7 @@
   letter-spacing: -.042em;
 }
 
-.status {
-  max-width: 100%;
-  padding: 7px 0;
-  border-radius: 6px;
-  font-size: 12.5px;
-  font-weight: 475;
-  line-height: 18px;
-  letter-spacing: -.008em;
-  color: #5e6d82;
-}
-
-.status ul, .status li, .status b {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.status ul { gap: 16px; }
-.status li + li { padding-left: 16px; border-left: 1px solid #d7dfeb; }
-.status b { font-size: 14px; font-weight: 630; color: #182942; font-variant-numeric: tabular-nums; }
-.status b span { width: 7px; height: 7px; border-radius: 50%; }
-.status:hover, .status:hover b { color: #235de1; }
-
-.status:focus-visible, .tile:focus-visible { outline: 2px solid #235de1; outline-offset: 3px; }
+.tile:focus-visible { outline: 2px solid #235de1; outline-offset: 3px; }
 
 .grid {
   display: grid;
@@ -104,21 +81,8 @@
 .tile:hover .arrow { color: #235de1; }
 .feed { margin-top: 30px; }
 
-.deskArea { container-type: inline-size; }
-.desks, .adminDesks {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 480px), 1fr));
-  align-items: start;
-  gap: clamp(14px, 1.45vw, 23px);
-}
-
-@container (min-width: 670px) and (max-width: 1220px) {
-  .adminDesks { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-}
-
-@container (width > 1220px) {
-  .adminDesks { grid-template-columns: clamp(275px, 22cqi, 340px) repeat(2, minmax(0, 1fr)); }
-}
+/* Keep the three submission actions directly below the desk overview. */
+.actions { margin-top: clamp(14px, 1.45vw, 22px); }
 
 @media (prefers-reduced-motion: no-preference) {
   .tile { transition: transform .2s, box-shadow .2s, border-color .2s; }
@@ -136,23 +100,22 @@
 }
 
 @container (max-width: 820px) {
-  .grid { grid-template-columns: 1fr; gap: 9px; }
-  .tile { padding: 13px 16px; gap: 13px; }
-  .arrow { display: block; }
+  .grid { gap: 9px; }
+  .tile { padding: 12px; gap: 9px; }
+  .copy strong { font-size: 15px; }
   .copy .hint { display: none; }
 }
 
-@container (max-width: 520px) {
+@container (max-width: 600px) {
   .heading h1 { font-size: 25px; }
-  .status { font-size: 11.5px; }
-  .status ul { gap: 7px; }
-  .status li + li { padding-left: 7px; }
+  .tile { flex-direction: column; text-align: center; padding: 11px 5px; gap: 7px; }
+  .copy strong { font-size: 13px; text-wrap: balance; }
+  .copy > span { font-size: 12px; line-height: 1.25; }
 }
 
-@container (max-width: 365px) {
-  .status { width: 100%; }
-  .status ul { display: grid; grid-template-columns: repeat(3, 1fr); }
-  .status li { flex-direction: column; gap: 1px; text-align: center; }
-  .tile { padding: 12px 10px; gap: 9px; }
+@container (max-width: 299px) {
+  .grid { grid-template-columns: 1fr; }
+  .tile { flex-direction: row; text-align: left; padding: 8px 10px; gap: 9px; }
   .copy strong { font-size: 14px; }
+  .arrow { display: block; }
 }

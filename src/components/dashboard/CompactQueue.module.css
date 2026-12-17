@@ -1,118 +1,16 @@
-.queue {
-  container-type: inline-size;
-  width: 100%;
-  min-width: 0;
-  align-self: start;
-  font-family: var(--font-geist-sans, system-ui), sans-serif;
-  font-variant-numeric: tabular-nums;
-  color: #13233c;
-  border: 1px solid #dfe6f0;
-  border-radius: 16px;
-  background: white;
-  box-shadow: 0 1px 2px #1c355807, 0 3px 7px #17294e02;
-}
-
-.header, .title, .open, .queue strong, .details a {
-  display: flex;
-  align-items: center;
-}
-
-.header {
-  padding: 15px 18px 13px;
-  gap: 12px;
-  border-bottom: 1px solid #edf1f6;
-}
-
-.blue, .violet, .title button {
+.area { container-type: inline-size; }
+.desks, .single {
   display: grid;
-  place-items: center;
-  flex: none;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+  gap: clamp(14px, 1.45cqi, 23px);
 }
 
-.blue, .violet { width: 40px; height: 40px; border-radius: 12px; }
-.blue { background: #eaf1ff; color: #245fdf; }
-.violet { background: #f0ebff; color: #7241da; }
-
-.title { gap: 3px; }
-.title h2 { font-size: 16px; line-height: 1.3; font-weight: 645; letter-spacing: -.028em; }
-.title button { width: 25px; height: 25px; color: #70829b; border-radius: 50%; }
-.title button:hover, .title button[aria-expanded=true] { color: #235de1; background: #eef4ff; }
-.header p { font-size: 13px; font-weight: 420; line-height: 1.45; color: #5e6d82; }
-.open {
-  margin-left: auto;
-  padding: 8px 0;
-  border-radius: 5px;
-  color: #2359c6;
-  font-size: 13px;
-  font-weight: 570;
-  white-space: nowrap;
-}
-.open span { margin-right: .25em; }
-.open svg { margin-left: 4px; }
-.open:hover { color: #133b91; }
-
-.metrics {
-  display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
-  padding: 11px 6px 13px;
+@container (min-width: 670px) {
+  .desks { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
-.metrics li + li { border-left: 1px solid #e7edf5; }
-.metrics a, .details a { border-radius: 9px; }
-.metrics a {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex-direction: column;
-  gap: 4px;
-  padding: 4px 2px;
-  text-align: center;
-  font-size: 12.5px;
-  font-weight: 475;
-  color: #5e6d82;
-  line-height: 1.4;
-}
-.queue strong {
-  gap: 6px;
-  font-size: 22px;
-  font-weight: 630;
-  letter-spacing: -.035em;
-  line-height: 1.2;
-  color: #182942;
-}
-.queue .dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; flex: none; }
-.details { padding: 5px 9px; }
-.details li + li { border-top: 1px solid #edf1f6; }
-.details a { padding: 10px 8px; gap: 12px; }
-.details strong { min-width: 48px; font-size: 19px; }
-.details svg { flex: none; margin-left: auto; color: #70829b; }
-.description { font-size: 14px; font-weight: 600; line-height: 1.4; overflow-wrap: anywhere; }
-.description small { display: block; font-weight: 420; color: #5e6d82; font-size: 12.5px; margin-top: 2px; }
-.metrics a:hover, .details a:hover { background: #f6f9ff; color: #235de1; }
-.queue a:hover strong { color: #235de1; }
-.queue :is(a, button):focus-visible { outline: 2px solid #235de1; outline-offset: 2px; }
-
-@container (max-width: 470px) {
-  .header { gap: 9px; padding: 12px 14px; }
-  .blue, .violet { width: 36px; height: 36px; border-radius: 11px; }
-  .metrics a { font-size: 12px; }
-  .queue strong { font-size: 19px; }
-}
-
-@container (max-width: 410px) {
-  .open span { display: none; }
-  .metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1px 8px; padding: 6px 9px; }
-  .metrics li:first-child { grid-column: 1 / -1; border-bottom: 1px solid #edf1f6; }
-  .metrics li:nth-child(even) { border: 0; }
-  .metrics a { flex-direction: row-reverse; justify-content: space-between; padding: 9px 6px; text-align: left; }
-  .metrics strong { font-size: 16px; gap: 5px; }
-  .details a { gap: 6px; }
-  .details strong { min-width: 36px; }
-}
-
-@container (max-width: 318px) {
-  .blue, .violet { display: none; }
-  .header p { font-size: 12px; }
-  .metrics { column-gap: 0; }
-  .metrics a { flex-wrap: wrap; }
+@container (width > 1220px) {
+  .desks { grid-template-columns: clamp(275px, 22cqi, 340px) repeat(2, minmax(0, 1fr)); }
+  .single { grid-template-columns: clamp(300px, 25cqi, 380px) minmax(0, 1fr); }
 }

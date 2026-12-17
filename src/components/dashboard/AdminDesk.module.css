@@ -96,19 +96,35 @@
   .desk li strong { font-size: 18px; }
   .symbol { width: 27px; height: 27px; border-radius: 8px; }
 }
-@container (max-width: 400px) {
-  .header { flex-wrap: wrap; }
-  .history { font-size: 12px; padding: 6px; }
-  .active a { flex-wrap: wrap; }
-  .active li a > span:nth-child(2) { width: 100%; order: 1; }
-  .active li a { padding: 10px 12px; gap: 5px; }
-  .active li strong { font-size: 21px; }
+.meter { display: none; }
+@container (min-width: 840px) {
+  .meter {
+    display: block;
+    width: 38%;
+    height: 6px;
+    margin-left: auto;
+    border-radius: 6px;
+    background: #edf1f7;
+  }
+  .meter span { display: block; height: 100%; border-radius: inherit; background: var(--tone); opacity: .75; }
+  .active li strong { min-width: 3ch; margin-left: 0; text-align: right; }
 }
+
 @container (max-width: 410px) {
-  .header { display: grid; grid-template-columns: auto 1fr auto; }
-  .mark { grid-row: span 2; }
-  .history { grid-column: 2 / -1; margin-left: 0; justify-self: start; }
+  .header { padding: 9px 10px; gap: 6px; }
+  .header h2 { font-size: 15px; }
+  .mark { width: 28px; height: 28px; border-radius: 8px; }
+  .mark svg { width: 17px; }
+  .header button { margin-left: -5px; }
+  .history { font-size: 12px; padding: 7px; gap: 4px; }
+  .history svg, .active .symbol { display: none; }
+  .active { padding: 9px; gap: 7px; }
+  .active li a { min-height: 46px; padding: 6px 9px; gap: 4px; }
+  .active li strong { font-size: 17px; }
 }
-@container (max-width: 365px) {
-  .active li a { padding-inline: 8px; }
+@container (max-width: 345px) {
+  .mark { display: none; }
+  .header h2 { font-size: 14px; }
+  .history { padding-inline: 5px; }
+  .active li a { padding-inline: 7px; }
 }
