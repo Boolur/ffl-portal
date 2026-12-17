@@ -4,6 +4,7 @@ import { prisma } from '@/lib/prisma';
 import { UserRole } from '@prisma/client';
 import { revalidatePath } from 'next/cache';
 import { getDirectoryActor } from '../../lib/directoryActor';
+import { teamMemberWhere } from '../../lib/teamAccess';
 import { canAccessTeamPage } from '@/lib/adminTiers';
 
 // Internal document packages are subordinate to the real processing request.
@@ -67,6 +68,7 @@ function eligibleOfficer(user: { role: UserRole; roles: UserRole[]; active: bool
 export async function getTeamMembers(): Promise<TeamMemberSummary[]> {
   if (!await authorizedTeamPage()) return [];
   const users = await prisma.user.findMany({
+    where: teamMemberWhere,
     orderBy: { name: 'asc' },
     select: {
       id: true,
@@ -99,7 +101,7 @@ export async function getTeamMembers(): Promise<TeamMemberSummary[]> {
 export async function getMemberDetails(userId: string): Promise<MemberDetails | null> {
   if (!await authorizedTeamPage()) return null;
   const user = await prisma.user.findUnique({
-    where: { id: userId },
+    where: { id: userId, ...teamMemberWhere },
     select: {
       id: true,
       name: true,

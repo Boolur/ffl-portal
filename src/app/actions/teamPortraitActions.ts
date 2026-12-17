@@ -3,7 +3,7 @@
 import { prisma } from '@/lib/prisma';
 import { canAccessTeamPage } from '@/lib/adminTiers';
 import { getDirectoryActor } from '../../lib/directoryActor';
-import { directoryRoles } from '../../lib/teamAccess';
+import { staffDirectoryWhere } from '../../lib/teamAccess';
 import { importLimit, importTeamContacts } from '../../lib/teamProfiles';
 
 export async function initializeTeamPortraits(data: FormData) {
@@ -13,7 +13,7 @@ export async function initializeTeamPortraits(data: FormData) {
   if (!(file instanceof File) || !file.size || file.size > importLimit) return { error: 'Select a directory file under 950 KB.' };
   try {
     const members = await prisma.user.findMany({
-      where: { active: true, role: { in: directoryRoles } },
+      where: staffDirectoryWhere,
       select: { name: true, email: true, role: true },
     });
     const result = await importTeamContacts(members, await file.text());

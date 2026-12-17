@@ -3,7 +3,7 @@ import { DashboardShell } from '@/components/layout/DashboardShell';
 import { redirect } from 'next/navigation';
 import { getDirectoryActor } from '@/lib/directoryActor';
 import { canAccessTeamPage } from '@/lib/adminTiers';
-import { directoryRoles } from '@/lib/teamAccess';
+import { staffDirectoryWhere } from '@/lib/teamAccess';
 import { prisma } from '@/lib/prisma';
 import { TeamDirectory } from '@/components/admin/TeamDirectory';
 import { getTeamMembers } from '@/app/actions/teamActions';
@@ -34,7 +34,7 @@ export default async function TeamPage() {
   // Keep staff contact data separate from the administrative workload query,
   // including in the serialized React Server Component response.
   const members = await prisma.user.findMany({
-    where: { active: true, role: { in: directoryRoles } },
+    where: staffDirectoryWhere,
     orderBy: [{ name: 'asc' }, { email: 'asc' }],
     select: { name: true, email: true, role: true },
   });

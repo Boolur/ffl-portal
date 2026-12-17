@@ -34,6 +34,11 @@ function signIn(role: UserRole, roles = [role], active = true) {
 }
 
 const contact = { name: 'Sample Member', email: 'sample@example.test', role: UserRole.LOAN_OFFICER };
+const hiddenRoles = ['ADMIN', 'ADMIN_I', 'ADMIN_II', 'ADMIN_III', 'DISCLOSURE_SPECIALIST'];
+const staffWhere = {
+  active: true,
+  role: { in: ['MANAGER', 'LOAN_OFFICER', 'LOA', 'PROCESSOR_JR', 'PROCESSOR_SR', 'PROCESSING_MANAGER', 'MEDIA'] },
+};
 describe('Team access', () => {
   beforeEach(() => {
     vi.resetAllMocks();
@@ -50,7 +55,7 @@ describe('Team access', () => {
     expect(page).toContain('sample@example.test');
     expect(page).not.toMatch(/Account Controls|Filter by status|Loans|Tasks|Delete|Reassign/);
     expect(db.list.mock.calls[0][0].select).toEqual({ name:true, email:true, role:true });
-    expect(db.list.mock.calls[0][0].where).toEqual({ active:true, role:{ in:directoryRoles } });
+    expect(db.list.mock.calls[0][0].where).toEqual(staffWhere);
     expect(await getTeamMembers()).toEqual([]);
     expect(await getMemberDetails('other')).toBeNull();
     expect((await reassignLoans('other','staff')).success).toBe(false);
@@ -60,6 +65,29 @@ describe('Team access', () => {
     expect(db.tasks).not.toHaveBeenCalled();
     expect(db.update).not.toHaveBeenCalled();
     expect(db.profiles).toHaveBeenCalledTimes(role === 'MEDIA' ? 1 : 0);
+  });
+  it('filters the management roster and member lookup without removing dual-role officer cards', async () => {
+    signIn('ADMIN_III');
+    db.list.mockResolvedValue([{ ...contact, id:'member', roles:['LOAN_OFFICER','ADMIN_III'],
+      active:true, _count:{loansAsLO:0,assignedTasks:0} }]);
+    expect(await getTeamMembers()).toMatchObject([{ ...contact, canReceiveLoans:true }]);
+    expect(db.list.mock.calls[0][0].where).toEqual({ role: { notIn: hiddenRoles } });
+    db.account.mockResolvedValueOnce({ active:true, role:'ADMIN_III', roles:[] }).mockResolvedValueOnce(null);
+    expect(await getMemberDetails('hidden')).toBeNull();
+    expect(db.account.mock.calls.at(-1)?.[0].where).toEqual({ id:'hidden', role:{ notIn:hiddenRoles } });
+    expect(db.loans).not.toHaveBeenCalled();
+    expect(db.tasks).not.toHaveBeenCalled();
+  });
+  it('uses the same visible staff roles for portrait imports', async () => {
+    vi.stubEnv('PILOT_VIEW_ENABLED','true');
+    try {
+      signIn('ADMIN_III');
+      db.account.mockResolvedValue({ active:true, role:'ADMIN_III', roles:[], pilotViewEnabled:true });
+      const form = new FormData();
+      form.set('directory', new File(['[]'], 'directory.json'));
+      await initializeTeamPortraits(form);
+      expect(db.list.mock.calls[0][0].where).toEqual(staffWhere);
+    } finally { vi.unstubAllEnvs(); }
   });
   it('keeps the initial portrait import restricted to opted-in Team administrators', async () => {
     vi.stubEnv('PILOT_VIEW_ENABLED','true');
