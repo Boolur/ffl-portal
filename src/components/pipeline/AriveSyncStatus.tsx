@@ -1,9 +1,9 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { AlertCircle, CheckCircle2, Clock3, Loader2, Pause, RefreshCw } from 'lucide-react';
+import { AlertCircle, Clock3, Loader2, Pause, RefreshCw } from 'lucide-react';
 import type { AriveSyncView } from '@/lib/ariveSyncTypes';
-import { ariveFieldLabel, ariveSyncHealth, formatAriveCalendarDate, formatAriveConflictValue, formatAriveSyncDate } from '@/lib/ariveSyncPresentation';
+import { ariveFieldLabel, ariveLoanNumberNotice, ariveSyncHealth, formatAriveCalendarDate, formatAriveConflictValue, formatAriveSyncDate } from '@/lib/ariveSyncPresentation';
 import { acknowledgeArivePipelineConflicts, setArivePipelineSyncEnabled, syncArivePipelineNow } from '@/app/actions/arivePipelineSyncActions';
 import { acknowledgeAriveRolloutConflicts, queueAriveRolloutRefresh, setAriveRolloutLoanEnabled } from '@/app/actions/ariveRolloutActions';
 import { AriveNoteHeaderGuide } from './AriveNoteHeaderGuide';
@@ -50,11 +50,20 @@ export async function performAriveSyncAction(action: SyncAction, pipelineLoanId:
   return setArivePipelineSyncEnabled({ id: pipelineLoanId, enabled: action === 'enable' });
 }
 
-export function AriveSyncBadge({ view }: { view: AriveSyncView | null | undefined }) {
-  const health = ariveSyncHealth(view);
-  if (!health) return null;
-  const Icon = health.tone === 'success' ? CheckCircle2 : health.tone === 'muted' ? Pause : health.tone === 'pending' ? Clock3 : AlertCircle;
-  return <span title={`${health.label}${view?.lastSuccessAt ? ` · Last successful sync: ${formatAriveSyncDate(view.lastSuccessAt)}` : ''}`} className={`inline-flex max-w-full items-center gap-1 rounded-full border px-1.5 py-0.5 font-sans text-[9px] font-bold ${tones[health.tone]}`}><Icon size={11} className="shrink-0" aria-hidden="true" /><span className="truncate">{health.label}</span></span>;
+export function AriveFileNotice({ view, borrowerName, onOpen }: {
+  view: AriveSyncView | null | undefined;
+  borrowerName: string;
+  onOpen: () => void;
+}) {
+  const notice = ariveLoanNumberNotice(view);
+  if (!notice) return null;
+  return (
+    <button type="button" onClick={onOpen} aria-label={`${notice} · Open borrower workspace for ${borrowerName}`}
+      className={`mt-1 flex max-w-full items-center gap-1 rounded-full border px-1.5 py-0.5 font-sans text-[9px] font-bold ${tones.warning}`}>
+      <AlertCircle size={11} className="shrink-0" aria-hidden="true" />
+      <span className="truncate">{notice}</span>
+    </button>
+  );
 }
 
 export function AriveSyncStatus({ view, pipelineLoanId, onChanged, editing = false, responsibilityLabel, compact = false }: {

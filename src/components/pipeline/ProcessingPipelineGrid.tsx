@@ -83,7 +83,7 @@ import { publishPortalUpdates, subscribePortalUpdates } from '@/lib/portalLiveUp
 import { teamColorClasses } from '@/components/admin/leads/LeadUserTeamManager';
 import { PortalLoadingState } from '@/components/layout/PortalLoadingState';
 import { ProcessingBorrowerWorkspace } from './ProcessingBorrowerWorkspace';
-import { AriveSyncBadge } from './AriveSyncStatus';
+import { AriveFileNotice } from './AriveSyncStatus';
 import { ARIVE_LOAN_STAGE_OPTIONS } from '@/lib/arivePipelineMapping';
 import {usePilotPaintReceipt} from './usePilotPaintReceipt';
 import { ariveFieldMissing, arivePipelineWarnings, formatAriveCalendarDate } from '@/lib/ariveSyncPresentation';
@@ -1378,6 +1378,9 @@ export function ProcessingPipelineGrid({
   const actionsPinnedRight =
     currentColumns[currentColumns.length - 1]?.id === 'actions';
   const visibleColumnCount = currentColumns.length;
+  const searchBucketColumn = search.trim() ? currentColumns.find(({ id }) =>
+    id === 'borrowerFirstName' || id === 'borrowerLastName' || id === 'borrowerName'
+  )?.id : undefined;
   const tableWidth = currentColumns.reduce(
     (sum, column) =>
       sum +
@@ -2262,13 +2265,13 @@ export function ProcessingPipelineGrid({
     ))) {
       return <td key={id} className={`border-b border-r border-slate-200 text-slate-400 ${cellPadding}`}>—</td>;
     }
-    const resultBucketLabel = row.rateLockRequestedAt
-      ? 'Rate Lock'
-      : row.sheet === ProcessingPipelineSheet.RESTRUCTURE
-        ? 'Restructure'
-        : row.sheet === ProcessingPipelineSheet.FUNDING
-          ? 'Funding'
-          : 'Pipeline';
+    const searchBucket = id === searchBucketColumn && (
+      <span className="mt-1 block w-fit max-w-full truncate rounded-full border border-blue-200 bg-blue-50 px-1.5 py-0.5 font-sans text-[9px] font-bold uppercase tracking-wide text-blue-700">
+        {row.rateLockRequestedAt ? 'Rate Lock'
+          : row.sheet === ProcessingPipelineSheet.RESTRUCTURE ? 'Restructure'
+          : row.sheet === ProcessingPipelineSheet.FUNDING ? 'Funding' : 'Pipeline'}
+      </span>
+    );
     switch (id) {
       case 'dateAssigned':
         return (
@@ -2288,12 +2291,7 @@ export function ProcessingPipelineGrid({
             className={`border-b border-r border-slate-200 font-mono text-[12px] font-semibold text-slate-700 lg:sticky lg:z-10 ${cellPadding} ${stickyRowSurfaceTone[row.pipelineStatus]}`}
           >
             <span className="block truncate">{row.loan.loanNumber}</span>
-            {row.ariveSync && <button type="button" className="mt-1 block max-w-full text-left" onClick={() => setBorrowerWorkspaceRowId(row.id)} aria-label={`View Arive sync for ${row.loan.borrowerName}`}><AriveSyncBadge view={row.ariveSync} /></button>}
-            {search.trim() && (
-              <span className="mt-1 inline-flex max-w-full truncate rounded-full border border-blue-200 bg-blue-50 px-1.5 py-0.5 font-sans text-[9px] font-bold uppercase tracking-wide text-blue-700">
-                {resultBucketLabel}
-              </span>
-            )}
+            <AriveFileNotice view={row.ariveSync} borrowerName={row.loan.borrowerName} onOpen={() => setBorrowerWorkspaceRowId(row.id)} />
           </td>
         );
       case 'loanOfficer':
@@ -2323,6 +2321,7 @@ export function ProcessingPipelineGrid({
             >
               {row.loan.borrowerFirstName || '—'}
             </button>
+            {searchBucket}
           </td>
         );
       case 'borrowerLastName':
@@ -2341,6 +2340,7 @@ export function ProcessingPipelineGrid({
             >
               {row.loan.borrowerLastName || '—'}
             </button>
+            {searchBucket}
           </td>
         );
       case 'borrowerName':
@@ -2359,6 +2359,7 @@ export function ProcessingPipelineGrid({
             >
               {row.loan.borrowerName}
             </button>
+            {searchBucket}
           </td>
         );
       case 'leadSource':

@@ -28,14 +28,20 @@ export function ariveFieldLabel(field: string): string {
     .replace(/([a-z0-9])([A-Z])/g, '$1 $2').replaceAll('_', ' ').replace(/^./, letter => letter.toUpperCase());
 }
 
+// The loan-number column only calls out files the branch could not match.
+// Access failures and ambiguous matches have separate workspace diagnostics.
+export function ariveLoanNumberNotice(view: AriveSyncView | null | undefined) {
+  if (!view?.pilotPreview || view.enabled || view.enrollmentStatus !== 'REVIEW' || isPilotAccessDenied(view.error)) return null;
+  return /no exact|no accessible|no matching/i.test(view.error ?? '') ? 'No Arive file' : null;
+}
+
 export function ariveSyncHealth(view: AriveSyncView | null | undefined, now = Date.now()) {
   if (!view) return null;
   if (view.pilotPreview && !view.enabled) {
     if (view.enrollmentStatus === 'EXCLUDED') return {tone:'muted',label:'Practice file excluded'} as const;
     if (view.enrollmentStatus === 'REVIEW') {
       if (isPilotAccessDenied(view.error)) return {tone:'error',label:'Arive access denied'} as const;
-      if (/no exact|no accessible|no matching/i.test(view.error ?? '')) return {tone:'warning',label:'No Arive file'} as const;
-      return {tone:'warning',label:'Arive match needs review'} as const;
+      return {tone:'warning',label: ariveLoanNumberNotice(view) ?? 'Arive match needs review'} as const;
     }
     if (view.pilotRefreshHold === 'COHORT_FULL') return {tone:'muted',label:'Waiting for a Pilot cohort opening'} as const;
     if (view.pilotRefreshHold === 'PAUSED') return {tone:'muted',label:'Pilot collection paused'} as const;

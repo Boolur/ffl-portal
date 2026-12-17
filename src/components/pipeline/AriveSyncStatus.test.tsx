@@ -12,7 +12,7 @@ vi.mock('@/app/actions/ariveRolloutActions', () => ({
 }));
 import { acknowledgeArivePipelineConflicts, setArivePipelineSyncEnabled, syncArivePipelineNow } from '@/app/actions/arivePipelineSyncActions';
 import { acknowledgeAriveRolloutConflicts, queueAriveRolloutRefresh, setAriveRolloutLoanEnabled } from '@/app/actions/ariveRolloutActions';
-import { AriveSyncBadge, AriveSyncStatus, ariveSyncActionFeedback, performAriveSyncAction } from './AriveSyncStatus';
+import { AriveFileNotice, AriveSyncStatus, ariveSyncActionFeedback, performAriveSyncAction } from './AriveSyncStatus';
 import { ariveNoteHeaderGuide } from './AriveNoteHeaderGuide';
 import { parseAriveStructuredNotes } from '../../lib/ariveStructuredNotes';
 
@@ -22,11 +22,14 @@ function view(patch: Partial<AriveSyncView> = {}): AriveSyncView {
     conflicts: [], missingFields: [], issues: [], managedFields: [], canManage: false, ...patch };
 }
 const render = (value: AriveSyncView | null, editing = false) => renderToStaticMarkup(createElement(AriveSyncStatus, { view: value, pipelineLoanId: 'test-pipeline', editing, onChanged: async () => {} }));
+const notice = (value: AriveSyncView | null) => renderToStaticMarkup(createElement(AriveFileNotice, {
+  view: value, borrowerName: 'Example Borrower', onOpen: vi.fn(),
+}));
 
 describe('Arive sync visibility', () => {
   it('renders no controls or badge for an ordinary loan', () => {
     expect(render(null)).toBe('');
-    expect(renderToStaticMarkup(createElement(AriveSyncBadge, { view: null }))).toBe('');
+    expect(notice(null)).toBe('');
   });
   it('identifies a full cohort on a new file and suppresses a stale queued indicator', () => {
     const waiting = view({ enabled: false, workerOwner: 'GENERALIZED', pilotPreview: true,
@@ -101,22 +104,33 @@ describe('Arive sync visibility', () => {
   it.each([false, true])('keeps missing data diagnostics off the grid and borrower workspace (management access %s)', canManage => {
     const data = view({ canManage, pilotPreview: true, missingFields: ['estimatedSigningAt'],
       issues: [{field: 'estimatedSigningAt', code: 'MISSING_DATE', message: 'Private detail for testing'}] });
-    const badge = renderToStaticMarkup(createElement(AriveSyncBadge, { view: data }));
+    expect(notice(data)).toBe('');
     const compact = renderToStaticMarkup(createElement(AriveSyncStatus, { view: data, pipelineLoanId: 'fixture', compact: true, onChanged: async () => {} }));
-    for (const html of [badge, compact, render(data)]) {
+    for (const html of [compact, render(data)]) {
       expect(html).toContain('Synced with Arive');
       expect(html).not.toMatch(/Arive details need review|Review needed|Missing or invalid source information|Review these Arive details|Private detail for testing/i);
     }
     expect(compact).toContain('Sync now');
     expect(compact).not.toContain('open=""');
   });
-  it('keeps the no-file notice separate from access and ambiguous matches', () => {
-    const badge = (error: string) => renderToStaticMarkup(createElement(AriveSyncBadge, {
-      view: view({ pilotPreview: true, enabled: false, enrollmentStatus: 'REVIEW', lastSuccessAt: null, error }),
-    }));
-    expect(badge('No exact loan number was found on the branch connection.')).toContain('No Arive file');
-    expect(badge('Arive returned HTTP 403.')).toContain('Arive access denied');
-    expect(badge('Multiple matches')).toContain('Arive match needs review');
+  it('only renders a clickable notice under the Arive number for a missing file', () => {
+    const review = (error: string) => view({ pilotPreview: true, enabled: false, enrollmentStatus: 'REVIEW', lastSuccessAt: null, error });
+    const missing = review('No exact loan number was found on the branch connection.');
+    expect(notice(missing)).toContain('<button');
+    expect(notice(missing)).toContain('No Arive file');
+    expect(notice(missing)).toContain('Open borrower workspace for Example Borrower');
+    expect(render(missing)).toContain('No Arive file');
+    const denied = review('Arive returned HTTP 403. No matching file.');
+    const ambiguous = review('Multiple matches');
+    expect(render(denied)).toContain('Arive access denied');
+    expect(render(ambiguous)).toContain('Arive match needs review');
+    for (const data of [
+      denied, ambiguous, view(), view({ pilotPreview: true, enrollmentStatus: 'VERIFIED' }),
+      view({ error: 'Arive could not be reached.' }), view({ lastSuccessAt: null }),
+      view({ pilotPreview: true, enabled: false, enrollmentStatus: 'PENDING' }),
+      view({ pilotPreview: true, pilotRefreshHold: 'PAUSED' }),
+      view({ pilotPreview: true, error: PILOT_FILE_ACCESS_ERROR }),
+    ]) expect(notice(data)).toBe('');
   });
   it('escapes imported text and lets only managers acknowledge differences', () => {
     const conflicts = [{ field: 'missingItemsCurrentStatus', label: 'Pending items', portalValue: '<script>unsafe()</script>', ariveValue: 'Confirmed', detectedAt: '2026-11-05T00:00:00Z' }];
