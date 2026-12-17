@@ -13,6 +13,7 @@ import {
 } from '@/lib/supabaseAdmin';
 import { canAccessLendersDirectory } from '@/lib/lendersPilot';
 import { isAdmin } from '@/lib/adminTiers';
+import { getDirectoryActor } from '@/lib/directoryActor';
 
 type SessionUser = {
   id: string;
@@ -180,6 +181,10 @@ async function getSessionUser(): Promise<SessionUser | null> {
   const role = (session?.user?.activeRole || session?.user?.role) as UserRole | undefined;
   const id = session?.user?.id;
   if (!id || !role) return null;
+  if (role === UserRole.MEDIA) {
+    const actor = await getDirectoryActor();
+    if (actor?.role !== UserRole.MEDIA || actor.id !== id) return null;
+  }
   return {
     id,
     role,
@@ -274,6 +279,11 @@ export async function listLendersForDirectory(): Promise<{
 
     const lenderRecords = lenders.map(toLenderRecord);
     const signedLenderRecords = await hydrateSignedLogoUrls(lenderRecords);
+    if (user.role === UserRole.MEDIA) {
+      return { success: true, lenders: signedLenderRecords.map(record => ({
+        ...record, logoStoragePath: null, logoFilename: null,
+      })) };
+    }
     return { success: true, lenders: signedLenderRecords };
   } catch (error) {
     console.error('Failed to list lenders for directory:', error);
@@ -600,7 +610,7 @@ export async function getLenderLogoDownloadUrl(lenderId: string) {
   try {
     const user = await getSessionUser();
     if (!user) return { success: false, error: 'Not authenticated.' };
-    if (!canViewLenders(user)) return { success: false, error: 'Not authorized.' };
+    if (user.role === UserRole.MEDIA || !canViewLenders(user)) return { success: false, error: 'Not authorized.' };
 
     const lender = await prisma.lender.findUnique({
       where: { id: lenderId },

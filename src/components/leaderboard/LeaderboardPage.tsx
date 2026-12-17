@@ -3,6 +3,8 @@
 import { PortalLoadingState } from '@/components/layout/PortalLoadingState';
 
 import React, { useMemo, useState, useTransition } from 'react';
+import { useRouter } from 'next/navigation';
+import { leaderboardRangeHref } from '@/lib/leaderboardQuery';
 import {
   ChevronDown,
   CircleDollarSign,
@@ -123,6 +125,7 @@ const LEADERBOARD_COLUMNS: Array<{
   { id: 'fundings.revenue', label: 'Revenue', defaultWidth: 128, minWidth: 112, align: 'center' },
 ];
 
+const SUMMARY_COLUMNS = LEADERBOARD_COLUMNS.filter(column => !column.id.endsWith('.revenue'));
 const LEADERBOARD_COLUMN_WIDTHS_KEY = 'ffl:leaderboard-column-widths:v1';
 const PORTAL_TIME_ZONE = 'America/Los_Angeles';
 const LEAD_SOURCE_EDIT_OPTIONS = [
@@ -1455,7 +1458,11 @@ function KpiCard({
   );
 }
 
-function MetricCells({ row, metric }: { row: DisplayLeaderboardRow; metric: 'plusOne' | 'disclosures' | 'processing' | 'fundings' }) {
+function MetricCells({ row, metric, summaryOnly }: {
+  row: DisplayLeaderboardRow;
+  metric: LeaderboardMilestoneKey;
+  summaryOnly?: boolean;
+}) {
   const groupStartClass = 'border-l border-slate-200';
   const numberClass = 'overflow-hidden whitespace-nowrap px-4 py-4 text-center tabular-nums';
   return (
@@ -1466,7 +1473,7 @@ function MetricCells({ row, metric }: { row: DisplayLeaderboardRow; metric: 'plu
       <td className={cx(numberClass, 'text-slate-600')}>
         {formatNumber(row[metric].units)}
       </td>
-      {(metric === 'plusOne' || metric === 'processing' || metric === 'fundings') && (
+      {!summaryOnly && metric !== 'disclosures' && (
         <td className={cx(numberClass, 'text-slate-600')}>
           {formatCurrency(row[metric].revenue)}
         </td>
@@ -1538,10 +1545,16 @@ function TeamFilterChips({
 }
 
 export function LeaderboardPage({ initialReport }: Props) {
+  const router = useRouter();
+  const summaryOnly = Boolean(initialReport.summaryOnly);
+  const columns = summaryOnly ? SUMMARY_COLUMNS : LEADERBOARD_COLUMNS;
+  const initialDate = (value: string) => summaryOnly
+    ? new Date(value).toLocaleDateString('sv-SE', { timeZone: PORTAL_TIME_ZONE })
+    : dateInputValue(value);
   const [report, setReport] = useState(initialReport);
   const [preset, setPreset] = useState<LeaderboardRangePreset>(initialReport.filters.preset);
-  const [startDate, setStartDate] = useState(dateInputValue(initialReport.filters.startDate));
-  const [endDate, setEndDate] = useState(dateInputValue(initialReport.filters.endDate));
+  const [startDate, setStartDate] = useState(() => initialDate(initialReport.filters.startDate));
+  const [endDate, setEndDate] = useState(() => initialDate(initialReport.filters.endDate));
   const [view, setView] = useState<LeaderboardView>('loanOfficers');
   const [expandedLeadSourceGroups, setExpandedLeadSourceGroups] = useState<Set<string>>(() => new Set());
   const [selectedTeamIds, setSelectedTeamIds] = useState<string[]>([]);
@@ -1561,8 +1574,8 @@ export function LeaderboardPage({ initialReport }: Props) {
     startResize,
     reset: resetColumnWidths,
   } = useColumnWidths<LeaderboardColumnId>(
-    LEADERBOARD_COLUMNS,
-    LEADERBOARD_COLUMN_WIDTHS_KEY
+    columns,
+    summaryOnly ? LEADERBOARD_COLUMN_WIDTHS_KEY + ':summary' : LEADERBOARD_COLUMN_WIDTHS_KEY
   );
 
   const selectedTeamIdSet = useMemo(() => new Set(selectedTeamIds), [selectedTeamIds]);
@@ -1646,13 +1659,13 @@ export function LeaderboardPage({ initialReport }: Props) {
   }, [activeDetailRows, selectedRow, selectedRowId, view]);
 
   function canOpenDetails(row: DisplayLeaderboardRow) {
-    if (row.isLeadSourceGroup) return false;
+    if (summaryOnly || row.isLeadSourceGroup) return false;
     return report.canViewAllDetails || (row.source === 'loanOfficers' && row.id === report.currentUserId);
   }
 
   const tableWidth = useMemo(
-    () => LEADERBOARD_COLUMNS.reduce((sum, column) => sum + columnWidths[column.id], 0),
-    [columnWidths]
+    () => columns.reduce((sum, column) => sum + columnWidths[column.id], 0),
+    [columns, columnWidths]
   );
 
   function updateSort(key: SortKey) {
@@ -1676,6 +1689,14 @@ export function LeaderboardPage({ initialReport }: Props) {
     startTransition(async () => {
       setError(null);
       try {
+        // Media can change the range with a page GET, never a server action POST.
+        if (summaryOnly) {
+          const href = leaderboardRangeHref(filters);
+          if (!href) setError('Choose a valid date range with the start on or before the end.');
+          else if (href === window.location.pathname + window.location.search) router.refresh();
+          else router.replace(href, { scroll: false });
+          return;
+        }
         const nextReport = await getLeaderboardReport(filters);
         setReport(nextReport);
         setPreset(nextReport.filters.preset);
@@ -1823,7 +1844,7 @@ export function LeaderboardPage({ initialReport }: Props) {
           <KpiCard
             title="+1 Volume"
             value={formatCurrency(visibleTotals.plusOne.volume)}
-            subtitle={`${formatNumber(visibleTotals.plusOne.units)} units / ${formatCurrency(visibleTotals.plusOne.revenue)} revenue`}
+            subtitle={summaryOnly ? `${formatNumber(visibleTotals.plusOne.units)} units` : `${formatNumber(visibleTotals.plusOne.units)} units / ${formatCurrency(visibleTotals.plusOne.revenue)} revenue`}
             Icon={Home}
             tone="emerald"
           />
@@ -1837,14 +1858,14 @@ export function LeaderboardPage({ initialReport }: Props) {
           <KpiCard
             title="Processing/QC Volume"
             value={formatCurrency(visibleTotals.processing.volume)}
-            subtitle={`${formatNumber(visibleTotals.processing.units)} units / ${formatCurrency(visibleTotals.processing.revenue)} revenue`}
+            subtitle={summaryOnly ? `${formatNumber(visibleTotals.processing.units)} units` : `${formatNumber(visibleTotals.processing.units)} units / ${formatCurrency(visibleTotals.processing.revenue)} revenue`}
             Icon={FileText}
             tone="purple"
           />
           <KpiCard
             title="Funding Volume"
             value={formatCurrency(visibleTotals.fundings.volume)}
-            subtitle={`${formatNumber(visibleTotals.fundings.units)} units / ${formatCurrency(visibleTotals.fundings.revenue)} revenue`}
+            subtitle={summaryOnly ? `${formatNumber(visibleTotals.fundings.units)} units` : `${formatNumber(visibleTotals.fundings.units)} units / ${formatCurrency(visibleTotals.fundings.revenue)} revenue`}
             Icon={CircleDollarSign}
             tone="amber"
           />
@@ -1873,7 +1894,9 @@ export function LeaderboardPage({ initialReport }: Props) {
             </h2>
             <p className="mt-1 text-sm font-medium text-slate-500">
               {formatDate(report.filters.startDate)} - {formatDate(report.filters.endDate)}. {
-                view === 'lenders'
+                summaryOnly
+                  ? 'Select a column to sort by volume or units.'
+                  : view === 'lenders'
                   ? report.canViewAllDetails
                     ? 'Click a lender to view submitted loans.'
                     : 'Loan details are only available from your highlighted loan officer row.'
@@ -1905,10 +1928,10 @@ export function LeaderboardPage({ initialReport }: Props) {
           </div>
         </div>
 
-        <div className="overflow-x-hidden">
-          <table className="w-full text-sm" style={{ tableLayout: 'fixed' }}>
+        <div className={summaryOnly ? 'overflow-x-auto' : 'overflow-x-hidden'}>
+          <table className={cx('w-full text-sm', summaryOnly && 'min-w-[1120px]')} style={{ tableLayout: 'fixed' }}>
             <colgroup>
-              {LEADERBOARD_COLUMNS.map((column) => (
+              {columns.map((column) => (
                 <col
                   key={column.id}
                   style={{ width: `${(columnWidths[column.id] / tableWidth) * 100}%` }}
@@ -1933,13 +1956,13 @@ export function LeaderboardPage({ initialReport }: Props) {
                   isResizing={resizingCol === 'loanOfficerName'}
                   rowSpan={2}
                 />
-                <MilestoneGroupHeader label="+1s" colSpan={3} tone="emerald" />
+                <MilestoneGroupHeader label="+1s" colSpan={summaryOnly ? 2 : 3} tone="emerald" />
                 <MilestoneGroupHeader label="Pending STP" colSpan={2} tone="blue" />
-                <MilestoneGroupHeader label="Submitted to Processing/QC" colSpan={3} tone="purple" />
-                <MilestoneGroupHeader label="Fundings" colSpan={3} tone="amber" />
+                <MilestoneGroupHeader label={summaryOnly ? 'Processing/QC' : 'Submitted to Processing/QC'} colSpan={summaryOnly ? 2 : 3} tone="purple" />
+                <MilestoneGroupHeader label="Fundings" colSpan={summaryOnly ? 2 : 3} tone="amber" />
               </tr>
               <tr className="border-b border-slate-200">
-                {LEADERBOARD_COLUMNS.slice(1).map((column) => (
+                {columns.slice(1).map((column) => (
                   <ResizableHeaderCell
                     key={column.id}
                     column={column}
@@ -2044,24 +2067,24 @@ export function LeaderboardPage({ initialReport }: Props) {
                       <div
                         className={cx(
                           'flex w-full min-w-0 items-center gap-3 rounded-xl text-left',
-                          rowCanExpand ? 'cursor-default' : 'cursor-not-allowed opacity-80'
+                          summaryOnly || rowCanExpand ? 'cursor-default' : 'cursor-not-allowed opacity-80'
                         )}
-                        title={rowCanExpand ? undefined : 'Loan officers can only open their own leaderboard details.'}
+                        title={summaryOnly || rowCanExpand ? undefined : 'Loan officers can only open their own leaderboard details.'}
                       >
                         {rowIdentity}
                       </div>
                     )}
                   </td>
-                  <MetricCells row={row} metric="plusOne" />
+                  <MetricCells row={row} metric="plusOne" summaryOnly={summaryOnly} />
                   <MetricCells row={row} metric="disclosures" />
-                  <MetricCells row={row} metric="processing" />
-                  <MetricCells row={row} metric="fundings" />
+                  <MetricCells row={row} metric="processing" summaryOnly={summaryOnly} />
+                  <MetricCells row={row} metric="fundings" summaryOnly={summaryOnly} />
                 </tr>
                 );
               })}
               {sortedRows.length === 0 && (
                 <tr>
-                  <td colSpan={12} className="px-5 py-12 text-center text-sm text-slate-500">
+                  <td colSpan={columns.length} className="px-5 py-12 text-center text-sm text-slate-500">
                     {view === 'lenders'
                       ? 'No lenders are available for this leaderboard.'
                       : view === 'leadSources'

@@ -30,6 +30,8 @@ import { canAccessLeadsTab } from '@/lib/leadsPilot';
 import { canAccessPayrollPortal } from '@/lib/payrollPilot';
 import { canAccessPipelinePortal } from '@/lib/pipelinePilot';
 import { canAccessLeaderboardPortal } from '@/lib/leaderboardAccess';
+import { MEDIA_WORKSPACE_PATHS } from '@/lib/mediaWorkspaceRoutes';
+import { canViewTeamDirectory } from '@/lib/teamAccess';
 import {
   canAccessEmailSettings,
   canAccessLeadDistribution,
@@ -38,7 +40,6 @@ import {
   canAccessPayroll,
   canAccessReports,
   canAccessSupportInbox,
-  canAccessTeamPage,
   canAccessOnboardingManagement,
   canAccessUserManagement,
   isAdmin,
@@ -223,7 +224,7 @@ export function Sidebar({ collapsed, mobileOpen, onCloseMobile }: SidebarProps) 
       icon: Users,
       href: '/team',
       roles: [] as UserRole[],
-      visible: () => canAccessTeamPage(activeRoleArr),
+      visible: () => canViewTeamDirectory(activeRole),
     },
     {
       name: 'Reports',
@@ -306,7 +307,7 @@ export function Sidebar({ collapsed, mobileOpen, onCloseMobile }: SidebarProps) 
 
   type NavItem = (typeof navItems)[number];
   const isVisible = (item: NavItem) => {
-    if (activeRole === UserRole.MEDIA) return item.href === '/';
+    if (activeRole === UserRole.MEDIA) return MEDIA_WORKSPACE_PATHS.includes(item.href);
     if ((item.roles as readonly string[]).includes('all')) return true;
     if (activeRole && (item.roles as UserRole[]).includes(activeRole)) return true;
     const v = (item as { visible?: () => boolean }).visible;

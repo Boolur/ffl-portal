@@ -12,14 +12,17 @@ import proxy, { config } from './proxy';
 const origin = 'https://bisuportal.com';
 const secret = 'media-access-test-secret';
 
-async function run(path: string, method = 'GET', activeRole: string | null = 'MEDIA', role = activeRole) {
+async function run(path: string, method = 'GET', activeRole: string | null = 'MEDIA', role = activeRole, nextAction = false) {
   const token = activeRole && await encode({
     secret,
     token: { id: 'viewer', role: role!, activeRole, roles: [...new Set([role!, activeRole])], sessionGeneration: CURRENT_SESSION_GENERATION },
   });
   const url = origin + path;
   expect(unstable_doesMiddlewareMatch({ config, url })).toBe(true);
-  const request = new NextRequest(url, { method, headers: token ? { Cookie: '__Secure-next-auth.session-token=' + token } : {} });
+  const headers = new Headers();
+  if (token) headers.set('Cookie', '__Secure-next-auth.session-token=' + token);
+  if (nextAction) headers.set('Next-Action', 'example-shell-action');
+  const request = new NextRequest(url, { method, headers });
   return proxy(request as NextRequestWithAuth, {} as NextFetchEvent);
 }
 
@@ -47,6 +50,11 @@ describe('Media role', () => {
     expect(canManageRole([UserRole.ADMIN_III], UserRole.MEDIA)).toBe(true);
     expect((await run('/api/media'))?.status).toBe(403);
     expect((await run('/api/media', 'POST', 'ADMIN_III'))?.status).toBe(403);
+    expect(await run('/')).toBeUndefined();
+    for (const path of ['/leaderboard', '/lenders', '/team', '/resources']) {
+      expect((await run(path))?.status).toBe(307);
+    }
+    expect(await run('/team', 'GET', 'LOAN_OFFICER', 'MEDIA')).toBeUndefined();
   });
 
   it('allows the dashboard and routes media actions to the handler only', async () => {
@@ -58,9 +66,21 @@ describe('Media role', () => {
     expect((await run('/', 'POST'))?.status).toBe(307);
   });
 
+  it.each(['/leaderboard?preset=monthly', '/lenders', '/team', '/resources'])(
+    'allows Media to read %s without granting server actions', async path => {
+      expect(await run(path)).toBeUndefined();
+      expect(await run(path, 'HEAD', 'MEDIA', 'ADMIN_III')).toBeUndefined();
+      expect((await run(path, 'POST'))?.status).toBe(307);
+      expect((await run(path, 'POST', 'MEDIA', 'ADMIN_III'))?.status).toBe(307);
+      expect((await run(path, 'POST', 'MEDIA', 'ADMIN_III', true))?.status).toBe(307);
+      expect((await run(path, 'DELETE'))?.status).toBe(307);
+    }
+  );
+
   it.each(['/tasks', '/tasks/123', '/pipeline', '/leads', '/admin/leads', '/admin/leads/all',
-    '/payroll', '/resources', '/lenders', '/admin/users',
-    '/admin/support', '/admin/users/onboarding/example.case', '/leaderboard', '/api/portal/revisions', '/api/processing-submission/request'])(
+    '/payroll', '/resources/manage', '/lenders/123', '/admin/lenders', '/admin/users',
+    '/team/123', '/reports', '/leaderboard/details', '/admin/support', '/admin/users/onboarding/example.case',
+    '/api/portal/revisions', '/api/processing-submission/request'])(
     'denies %s before broader role fallbacks', async path => {
       expect((await run(path))?.status).toBe(307);
       expect((await run(path, 'GET', 'MEDIA', 'ADMIN_III'))?.status).toBe(307);
@@ -82,5 +102,23 @@ describe('Media role', () => {
   it.each([null, 'ONBOARDING', 'VA', 'QC', 'UNKNOWN'])('rejects access as %s', async role => {
     expect((await run('/api/media', 'GET', role))?.status).toBe(403);
     expect((await run('/api/media', 'POST', role))?.status).toBe(403);
+    expect((await run('/team', 'GET', role))?.status).toBe(307);
+    expect((await run('/team', 'POST', role, role, true))?.status).toBe(307);
+  });
+
+  it.each(['LOAN_OFFICER', 'LOA', 'MANAGER', 'PROCESSOR_JR', 'PROCESSOR_SR', 'PROCESSING_MANAGER', 'DISCLOSURE_SPECIALIST', 'ADMIN_I', 'ADMIN_II'])(
+    'allows Team directory reads and portal shell actions for active %s', async role => {
+      expect(await run('/team', 'GET', role)).toBeUndefined();
+      expect(await run('/team', 'HEAD', role)).toBeUndefined();
+      expect((await run('/team', 'POST', role, 'ADMIN_III'))?.status).toBe(307);
+      expect(await run('/team', 'POST', role, role, true)).toBeUndefined();
+      expect((await run('/team/123', 'POST', role, role, true))?.status).toBe(307);
+      expect((await run('/team/123', 'GET', role))?.status).toBe(307);
+    }
+  );
+
+  it.each(['ADMIN', 'ADMIN_III'])('retains Team management for active %s', async role => {
+    expect(await run('/team', 'GET', role)).toBeUndefined();
+    expect(await run('/team', 'POST', role)).toBeUndefined();
   });
 });

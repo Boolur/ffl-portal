@@ -13,6 +13,7 @@ import {
 import { authOptions } from '@/lib/auth';
 import { hasAnyAdminRole, isAdmin } from '@/lib/adminTiers';
 import { canAccessLeaderboardPortal } from '@/lib/leaderboardAccess';
+import { getDirectoryActor } from '@/lib/directoryActor';
 import { prisma } from '@/lib/prisma';
 
 export type LeaderboardRangePreset = 'daily' | 'weekly' | 'monthly' | 'previousMonth' | 'ytd' | 'allTime' | 'custom';
@@ -115,6 +116,7 @@ export type LeaderboardReport = {
     endDate: string;
   };
   generatedAt: string;
+  summaryOnly?: boolean;
   canEdit: boolean;
   canExportReports: boolean;
   canViewAllDetails: boolean;
@@ -463,8 +465,10 @@ async function getLeaderboardSessionUser() {
   const roles = Array.isArray(session?.user?.roles)
     ? session.user.roles.map((userRole) => normalizeRole(userRole)).filter((userRole): userRole is UserRole => Boolean(userRole))
     : [];
-  const isAdminUser = Boolean((role && isAdmin(role)) || hasAnyAdminRole(roles));
-  const canExportReports = isAdminUser || role === UserRole.MANAGER || roles.includes(UserRole.MANAGER);
+  // Media remains read-only while active, including on multi-role accounts.
+  const isAdminUser = role !== UserRole.MEDIA && Boolean((role && isAdmin(role)) || hasAnyAdminRole(roles));
+  const canExportReports = role !== UserRole.MEDIA &&
+    (isAdminUser || role === UserRole.MANAGER || roles.includes(UserRole.MANAGER));
   return {
     session,
     role,
@@ -760,6 +764,11 @@ export async function getLeaderboardReport(
     throw new Error('Unauthorized');
   }
 
+  const summaryOnly = role === UserRole.MEDIA;
+  if (summaryOnly) {
+    const actor = await getDirectoryActor();
+    if (actor?.role !== UserRole.MEDIA || actor.id !== userId) throw new Error('Unauthorized');
+  }
   const { preset, start, end } = resolveDateRange(filters);
   const dateWhere = { createdAt: { gte: start, lte: end } };
 
@@ -778,13 +787,13 @@ export async function getLeaderboardReport(
       select: {
         id: true,
         name: true,
-        description: true,
+        description: !summaryOnly,
         color: true,
         colors: true,
         members: { select: { userId: true } },
       },
     }),
-    prisma.leadVendor.findMany({
+    summaryOnly ? [] : prisma.leadVendor.findMany({
       where: { active: true },
       orderBy: { name: 'asc' },
       select: { id: true, name: true, slug: true },
@@ -804,10 +813,10 @@ export async function getLeaderboardReport(
           select: {
             id: true,
             loanNumber: true,
-            borrowerName: true,
+            borrowerName: !summaryOnly,
             amount: true,
-            program: true,
-            propertyAddress: true,
+            program: !summaryOnly,
+            propertyAddress: !summaryOnly,
             loanOfficerId: true,
             secondaryLoanOfficerId: true,
             loanOfficer: { select: { name: true } },
@@ -831,10 +840,10 @@ export async function getLeaderboardReport(
           select: {
             id: true,
             loanNumber: true,
-            borrowerName: true,
+            borrowerName: !summaryOnly,
             amount: true,
-            program: true,
-            propertyAddress: true,
+            program: !summaryOnly,
+            propertyAddress: !summaryOnly,
             loanOfficerId: true,
             secondaryLoanOfficerId: true,
             loanOfficer: { select: { name: true } },
@@ -857,10 +866,10 @@ export async function getLeaderboardReport(
       },
       select: {
         id: true,
-        loanId: true,
-        loanNumber: true,
-        borrowerName: true,
-        expectedRevenue: true,
+        loanId: !summaryOnly,
+        loanNumber: !summaryOnly,
+        borrowerName: !summaryOnly,
+        expectedRevenue: !summaryOnly,
         lender: true,
         leadSource: true,
         leadSourceDetail: true,
@@ -873,8 +882,8 @@ export async function getLeaderboardReport(
           select: {
             id: true,
             amount: true,
-            program: true,
-            propertyAddress: true,
+            program: !summaryOnly,
+            propertyAddress: !summaryOnly,
             loanOfficerId: true,
             secondaryLoanOfficerId: true,
             loanOfficer: { select: { name: true } },
@@ -959,7 +968,7 @@ export async function getLeaderboardReport(
 
     const amount = money(task.loan.amount) || 0;
     const revenue =
-      milestone === 'plusOne' || milestone === 'processing'
+      !summaryOnly && (milestone === 'plusOne' || milestone === 'processing')
         ? projectedRevenueFromJson(task.submissionData) || 0
         : 0;
     const lenderName = lenderDisplayName(lenderFromJson(task.submissionData));
@@ -970,7 +979,7 @@ export async function getLeaderboardReport(
     addMetric(lenderRow, milestone, amount, revenue);
     addMetric(leadSourceRow, milestone, amount, revenue);
 
-    detailRows.push({
+    if (!summaryOnly) detailRows.push({
       id: task.id,
       loanId: task.loan.id,
       creditedLoanOfficerId,
@@ -1006,7 +1015,7 @@ export async function getLeaderboardReport(
       addMetric(row, 'plusOne', amount, revenue);
       addMetric(lenderRow, 'plusOne', amount, revenue);
       addMetric(leadSourceRow, 'plusOne', amount, revenue);
-      detailRows.push({
+      if (!summaryOnly) detailRows.push({
         id: task.id,
         loanId: task.loan.id,
         creditedLoanOfficerId,
@@ -1045,7 +1054,7 @@ export async function getLeaderboardReport(
     if (!row) continue;
 
     const amount = money(task.loan.amount) || 0;
-    const revenue = projectedRevenueFromJson(task.submissionData) || 0;
+    const revenue = summaryOnly ? 0 : projectedRevenueFromJson(task.submissionData) || 0;
     const lenderName = lenderDisplayName(lenderFromJson(task.submissionData));
     const leadVendor = leadVendorFromJson(task.submissionData);
     const lenderRow = getOrCreateLenderRow(lenderMap, lenderName);
@@ -1054,7 +1063,7 @@ export async function getLeaderboardReport(
     addMetric(lenderRow, 'disclosures', amount, revenue);
     addMetric(leadSourceRow, 'disclosures', amount, revenue);
 
-    detailRows.push({
+    if (!summaryOnly) detailRows.push({
       id: task.id,
       loanId: task.loan.id,
       creditedLoanOfficerId,
@@ -1090,7 +1099,7 @@ export async function getLeaderboardReport(
     if (!row) continue;
 
     const amount = money(funding.loan?.amount) || 0;
-    const revenue = money(funding.expectedRevenue) || 0;
+    const revenue = summaryOnly ? 0 : money(funding.expectedRevenue) || 0;
     const lenderRow = getOrCreateLenderRow(lenderMap, funding.lender);
     const fundedLeadSource = funding.leadSourceDetail || funding.leadSource;
     const leadSourceRow = getOrCreateLeadSourceRow(leadSourceMap, fundedLeadSource);
@@ -1098,7 +1107,7 @@ export async function getLeaderboardReport(
     addMetric(lenderRow, 'fundings', amount, revenue);
     addMetric(leadSourceRow, 'fundings', amount, revenue);
 
-    detailRows.push({
+    if (!summaryOnly) detailRows.push({
       id: funding.id,
       loanId: funding.loan?.id || funding.loanId,
       creditedLoanOfficerId,
@@ -1153,29 +1162,30 @@ export async function getLeaderboardReport(
       endDate: end.toISOString(),
     },
     generatedAt: new Date().toISOString(),
+    summaryOnly,
     canEdit: isAdminUser,
     canExportReports,
     canViewAllDetails,
-    currentUserId: userId || '',
+    currentUserId: summaryOnly ? '' : userId || '',
     rows,
     lenderRows,
     leadSourceRows,
     teams: teams.map((team) => ({
       id: team.id,
       name: team.name,
-      description: team.description,
+      description: summaryOnly ? null : team.description,
       color: team.color,
       colors: team.colors?.length ? team.colors : [team.color],
       memberCount: team.members.length,
       memberIds: team.members.map((member) => member.userId),
     })),
-    loanOfficerOptions: loanOfficers.map((officer) => ({
+    loanOfficerOptions: summaryOnly ? [] : loanOfficers.map((officer) => ({
       id: officer.id,
       name: officer.name,
       email: officer.email,
     })),
     leadVendorOptions,
-    detailRows: detailRows
+    detailRows: summaryOnly ? [] : detailRows
       .filter((row) => canViewAllDetails || row.creditedLoanOfficerId === userId)
       .sort((a, b) => new Date(b.occurredAt).getTime() - new Date(a.occurredAt).getTime()),
     totals: {
@@ -1575,7 +1585,7 @@ export async function actionPendingStpLoan(
   input: PendingStpActionInput
 ): Promise<PendingStpActionResult> {
   const { session, userId, role, isAdminUser, name: actorName } = await getLeaderboardSessionUser();
-  if (!session?.user?.id || !userId || !role) {
+  if (!session?.user?.id || !userId || !role || role === UserRole.MEDIA) {
     return { success: false, error: 'Unauthorized' };
   }
 

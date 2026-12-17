@@ -6,10 +6,13 @@ import { LeaderboardPage } from '@/components/leaderboard/LeaderboardPage';
 import { getLeaderboardReport } from '@/app/actions/leaderboardActions';
 import { authOptions } from '@/lib/auth';
 import { canAccessLeaderboardPortal } from '@/lib/leaderboardAccess';
+import { leaderboardQueryFilters } from '@/lib/leaderboardQuery';
 
 export const dynamic = 'force-dynamic';
 
-export default async function LeaderboardRoute() {
+export default async function LeaderboardRoute({ searchParams }: {
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+}) {
   const session = await getServerSession(authOptions);
   if (!session?.user?.id) redirect('/login');
 
@@ -24,7 +27,11 @@ export default async function LeaderboardRoute() {
     redirect('/');
   }
 
-  const initialReport = await getLeaderboardReport();
+  const filters = role === 'MEDIA' ? leaderboardQueryFilters(await searchParams) : undefined;
+  const initialReport = await getLeaderboardReport(filters).catch((error: unknown) => {
+    if (error instanceof Error && error.message === 'Unauthorized') redirect('/');
+    throw error;
+  });
   const user = {
     name: session.user.name || 'User',
     role: role || 'LOAN_OFFICER',
@@ -32,7 +39,7 @@ export default async function LeaderboardRoute() {
 
   return (
     <DashboardShell user={user}>
-      <LeaderboardPage initialReport={initialReport} />
+      <LeaderboardPage key={initialReport.summaryOnly ? initialReport.generatedAt : 'standard'} initialReport={initialReport} />
     </DashboardShell>
   );
 }

@@ -5,20 +5,22 @@ import { UserRole } from '@prisma/client';
 
 const state = vi.hoisted(() => ({
   pathname: '/', userId: 'viewer', role: 'LOAN_OFFICER', status: 'authenticated',
-  roles: ['LOAN_OFFICER'],
+  roles: ['LOAN_OFFICER'], updatedRole: '',
 }));
 vi.mock('next/navigation', () => ({ usePathname: () => state.pathname, useRouter: () => ({ refresh: vi.fn() }) }));
 vi.mock('next-auth/react', () => ({ useSession: () => ({
-  data: state.userId ? { user: { id: state.userId, name: 'Example User', role: state.role } } : null,
+  data: state.userId ? { user: { id: state.userId, name: 'Example User', role: state.role, activeRole: state.updatedRole || state.role } } : null,
   status: state.status, update: vi.fn(),
 }) }));
 vi.mock('@/lib/impersonation', () => ({ useImpersonation: () => ({ activeRole: state.role, availableRoles: state.roles, setActiveRole: vi.fn() }) }));
 vi.mock('@/lib/dashboardShellRoutes', async () => import('../../lib/dashboardShellRoutes'));
+vi.mock('@/lib/mediaWorkspaceRoutes', async () => import('../../lib/mediaWorkspaceRoutes'));
+vi.mock('@/lib/adminTiers', async () => import('../../lib/adminTiers'));
 vi.mock('@/lib/supportSummaryLoader', () => ({ invalidateSupportSummary: vi.fn() }));
 vi.mock('@/lib/portalLiveUpdates', () => ({ resetPortalIdentity: vi.fn() }));
 vi.mock('./Sidebar', () => ({ Sidebar: () => <aside data-test="sidebar" /> }));
 vi.mock('./TopNav', () => ({ TopNav: () => <header data-test="top-nav" /> }));
-vi.mock('./PortalLiveProvider', () => ({ PortalLiveProvider: ({ children }: { children: React.ReactNode }) => children }));
+vi.mock('./PortalLiveProvider', () => ({ PortalLiveProvider: ({ children }: { children: React.ReactNode }) => <div data-test="workflow-updates">{children}</div> }));
 vi.mock('next/dynamic', () => ({ default: () => () => <div data-test="support-widget" /> }));
 vi.mock('@/components/layout/DashboardShellContext', async () => import('./DashboardShellContext'));
 import { DashboardShell, PersistentDashboardShell } from './DashboardShell';
@@ -32,15 +34,16 @@ function render(children: React.ReactNode = <p>Page contents</p>) {
 }
 
 describe('persistent portal shell', () => {
-  beforeEach(() => Object.assign(state, { pathname: '/', userId: 'viewer', role: 'LOAN_OFFICER', status: 'authenticated', roles: ['LOAN_OFFICER'] }));
+  beforeEach(() => Object.assign(state, { pathname: '/', userId: 'viewer', role: 'LOAN_OFFICER', status: 'authenticated', roles: ['LOAN_OFFICER'], updatedRole: '' }));
 
-  it.each(['/', '/tasks', '/pipeline', '/pipeline/submission-pilot', '/admin/users/onboarding/example', '/admin/leads/all', '/payroll'])('renders one shell, even with legacy page wrappers, at %s', (pathname) => {
+  it.each(['/', '/tasks', '/pipeline', '/pipeline/submission-pilot', '/admin/users/onboarding/example', '/admin/leads/all', '/payroll', '/team'])('renders one shell, even with legacy page wrappers, at %s', (pathname) => {
     state.pathname = pathname;
     const html = render();
     expect(html.match(/data-test="sidebar"/g)).toHaveLength(1);
     expect(html.match(/data-test="top-nav"/g)).toHaveLength(1);
     expect(html.match(/id="app-main-scroll"/g)).toHaveLength(1);
     expect(html.match(/data-test="support-widget"/g)).toHaveLength(1);
+    expect(html.match(/data-test="workflow-updates"/g)).toHaveLength(1);
     expect(html).toContain('Page contents');
   });
 
@@ -62,13 +65,29 @@ describe('persistent portal shell', () => {
     expect(render()).not.toContain('Page contents');
   });
 
-  it('keeps the Media home page free of other workspaces and support', () => {
+  it.each(['/', '/leaderboard', '/lenders', '/team', '/resources'])('shows Media %s without workflow updates or support', (pathname) => {
     state.role = 'MEDIA';
     state.roles = ['MEDIA', 'MANAGER'];
-    expect(render()).toContain('Page contents');
-    expect(render()).toContain('data-test="top-nav"');
-    expect(render()).not.toContain('data-test="support-widget"');
-    state.pathname = '/pipeline';
+    state.pathname = pathname;
+    const html = render();
+    expect(html).toContain('Page contents');
+    expect(html).toContain('data-test="top-nav"');
+    expect(html).not.toContain('data-test="support-widget"');
+    expect(html).not.toContain('data-test="workflow-updates"');
+  });
+
+  it.each(['/pipeline', '/tasks', '/team/manage', '/admin/users', '/admin/lenders', '/leads', '/payroll'])('hides %s even for Media with another role', (pathname) => {
+    Object.assign(state, { role: 'MEDIA', roles: ['MEDIA', 'ADMIN_III'], pathname });
+    expect(render()).not.toContain('Page contents');
+  });
+
+  it.each([
+    ['/team', 'ADMIN_III', 'LOAN_OFFICER'],
+    ['/team', 'MEDIA', 'ADMIN_III'],
+    ['/leaderboard', 'ADMIN_III', 'MEDIA'],
+    ['/', 'MEDIA', 'LOAN_OFFICER'],
+  ])('hides stale %s contents when the session changes from %s to %s', (pathname, role, updatedRole) => {
+    Object.assign(state, { pathname, role, updatedRole, roles: [role, updatedRole] });
     expect(render()).not.toContain('Page contents');
   });
 

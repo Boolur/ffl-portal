@@ -1,29 +1,36 @@
 import React from 'react';
 import { DashboardShell } from '@/components/layout/DashboardShell';
-import { getServerSession } from 'next-auth';
-import { authOptions } from '@/lib/auth';
+import { redirect } from 'next/navigation';
+import { getDirectoryActor } from '@/lib/directoryActor';
+import { canAccessTeamPage } from '@/lib/adminTiers';
+import { directoryRoles } from '@/lib/teamAccess';
+import { prisma } from '@/lib/prisma';
+import { TeamDirectory } from '@/components/admin/TeamDirectory';
 import { getTeamMembers } from '@/app/actions/teamActions';
 import { TeamManagement } from '@/components/admin/TeamManagement';
 
 export default async function TeamPage() {
-  const session = await getServerSession(authOptions);
-  const user = {
-    name: session?.user?.name || 'Manager',
-    role: session?.user?.activeRole || session?.user?.role || 'MANAGER',
-    id: session?.user?.id || '',
-  };
+  const actor = await getDirectoryActor();
+  if (!actor) redirect('/');
+  const user = { name: actor.name, role: actor.role };
+  if (canAccessTeamPage([actor.role])) {
+    return (
+      <DashboardShell user={user}>
+        <TeamManagement members={await getTeamMembers()} currentUserId={actor.id} />
+      </DashboardShell>
+    );
+  }
 
-  const members = await getTeamMembers();
-
+  // Keep staff contact data separate from the administrative workload query,
+  // including in the serialized React Server Component response.
+  const members = await prisma.user.findMany({
+    where: { active: true, role: { in: directoryRoles } },
+    orderBy: [{ name: 'asc' }, { email: 'asc' }],
+    select: { name: true, email: true, role: true },
+  });
   return (
     <DashboardShell user={user}>
-      <div className="app-page-header">
-        <h1 className="app-page-title">Team Management</h1>
-        <p className="app-page-subtitle">
-          Oversee team performance, manage workloads, and reassign pipelines.
-        </p>
-      </div>
-      <TeamManagement members={members} currentUserId={user.id} />
+      <TeamDirectory members={members} />
     </DashboardShell>
   );
 }

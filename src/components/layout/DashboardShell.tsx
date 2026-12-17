@@ -12,6 +12,8 @@ import { PortalLiveProvider } from './PortalLiveProvider';
 import { PortalLoadingState } from './PortalLoadingState';
 import { DashboardShellContext, useDashboardShellMode } from './DashboardShellContext';
 import { dashboardShellIdentity, isPortalWorkspacePath } from '@/lib/dashboardShellRoutes';
+import { MEDIA_WORKSPACE_PATHS } from '@/lib/mediaWorkspaceRoutes';
+import { isAdminIII } from '@/lib/adminTiers';
 import { invalidateSupportSummary } from '@/lib/supportSummaryLoader';
 import { resetPortalIdentity } from '@/lib/portalLiveUpdates';
 
@@ -199,14 +201,28 @@ export function PersistentDashboardShell({ children, initialRevisions }: { child
     setReadyIdentity(identity);
   }, [identity, readyIdentity]);
   const portalRoute = isPortalWorkspacePath(pathname);
-  const mediaOutsideHome = activeRole === UserRole.MEDIA && pathname !== '/';
+  const mediaOutsideWorkspace = activeRole === UserRole.MEDIA && !MEDIA_WORKSPACE_PATHS.includes(pathname ?? '');
+  // A different tab can update the session before the role context catches up.
+  // Never mount cached management or loan data in a newly restricted workspace.
+  const [mountedRole] = React.useState(activeRole);
+  const sessionRole = (session?.user?.activeRole || session?.user?.role || activeRole) as UserRole;
+  const mediaChanged = [activeRole, sessionRole].some(role =>
+    (role === UserRole.MEDIA) !== (mountedRole === UserRole.MEDIA)
+  );
+  const teamModeChanged = pathname === '/team' &&
+    [activeRole, sessionRole].some(role => isAdminIII(role) !== isAdminIII(mountedRole));
   React.useEffect(() => {
     if (!portalRoute) return;
     if (status === 'unauthenticated') router.replace('/login');
     else if (userId && activeRole === UserRole.ONBOARDING) router.replace('/onboarding');
-    else if (mediaOutsideHome) router.replace('/');
-  }, [portalRoute, status, userId, activeRole, router, mediaOutsideHome]);
-  if (identity !== readyIdentity || (portalRoute && (!userId || status === 'unauthenticated' || activeRole === UserRole.ONBOARDING || mediaOutsideHome))) {
+    else if (userId && mediaChanged) window.location.replace('/');
+    else if (userId && teamModeChanged) window.location.reload();
+    else if (mediaOutsideWorkspace) router.replace('/');
+  }, [portalRoute, status, userId, activeRole, router, mediaChanged, teamModeChanged, mediaOutsideWorkspace]);
+  if (identity !== readyIdentity || (portalRoute && (
+    !userId || status === 'unauthenticated' || activeRole === UserRole.ONBOARDING ||
+    mediaOutsideWorkspace || mediaChanged || teamModeChanged
+  ))) {
     return <DashboardShellContext.Provider value="bare"><div className="grid min-h-[100dvh] w-full place-items-center app-shell-bg"><PortalLoadingState label="Opening your workspace" /></div></DashboardShellContext.Provider>;
   }
   const showShell = Boolean(userId) && status !== 'unauthenticated' &&

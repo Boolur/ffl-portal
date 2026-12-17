@@ -3,13 +3,13 @@
 import { prisma } from '@/lib/prisma';
 import { UserRole } from '@prisma/client';
 import { revalidatePath } from 'next/cache';
-import { currentPortalActor } from '@/lib/currentPortalActor';
+import { getDirectoryActor } from '../../lib/directoryActor';
 import { canAccessTeamPage } from '@/lib/adminTiers';
 
 // Internal document packages are subordinate to the real processing request.
 const staffWorkload = { NOT: { kind: null, title: 'Processing submission pilot — documents' } };
 async function authorizedTeamPage() {
-  const actor = await currentPortalActor();
+  const actor = await getDirectoryActor();
   return Boolean(actor && canAccessTeamPage([actor.role]));
 }
 
@@ -19,6 +19,7 @@ export type TeamMemberSummary = {
   email: string;
   role: UserRole;
   active: boolean;
+  canReceiveLoans: boolean;
   loanCount: number;
   taskCount: number;
 };
@@ -59,6 +60,10 @@ export type MemberDetails = {
   }>;
 };
 
+function eligibleOfficer(user: { role: UserRole; roles: UserRole[]; active: boolean }) {
+  return user.active && (user.roles.length ? user.roles : [user.role]).includes(UserRole.LOAN_OFFICER);
+}
+
 export async function getTeamMembers(): Promise<TeamMemberSummary[]> {
   if (!await authorizedTeamPage()) return [];
   const users = await prisma.user.findMany({
@@ -68,6 +73,7 @@ export async function getTeamMembers(): Promise<TeamMemberSummary[]> {
       name: true,
       email: true,
       role: true,
+      roles: true,
       active: true,
       _count: {
         select: {
@@ -84,6 +90,7 @@ export async function getTeamMembers(): Promise<TeamMemberSummary[]> {
     email: u.email,
     role: u.role,
     active: u.active,
+    canReceiveLoans: eligibleOfficer(u),
     loanCount: u._count.loansAsLO,
     taskCount: u._count.assignedTasks,
   }));
@@ -155,11 +162,17 @@ export async function getMemberDetails(userId: string): Promise<MemberDetails | 
 
 export async function reassignLoans(oldUserId: string, newUserId: string) {
   if (!await authorizedTeamPage()) return { success: false, error: 'Not authorized.' };
-  if (!oldUserId || !newUserId) {
-    return { success: false, error: 'Both users are required.' };
+  if (!oldUserId || !newUserId || oldUserId === newUserId) {
+    return { success: false, error: 'Select a different loan officer.' };
   }
 
   try {
+    const destination = await prisma.user.findUnique({
+      where: { id: newUserId }, select: { role: true, roles: true, active: true },
+    });
+    if (!destination || !eligibleOfficer(destination)) {
+      return { success: false, error: 'Select an active loan officer.' };
+    }
     await prisma.loan.updateMany({
       where: { loanOfficerId: oldUserId },
       data: { loanOfficerId: newUserId },

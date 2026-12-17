@@ -1,0 +1,95 @@
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { UserRole } from '@prisma/client';
+import { getMemberDetails, getTeamMembers, reassignLoans } from '../actions/teamActions';
+import { directoryRoles } from '../../lib/teamAccess';
+import TeamPage from './page';
+
+const db = vi.hoisted(() => ({
+  session: vi.fn(), account: vi.fn(), list: vi.fn(), loans: vi.fn(), tasks: vi.fn(), update: vi.fn(),
+}));
+vi.mock('next-auth', () => ({ getServerSession: db.session }));
+vi.mock('next/navigation', () => ({ redirect: () => { throw Error('redirect'); } }));
+vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
+vi.mock('@/lib/auth', () => ({ authOptions: {} }));
+vi.mock('@/lib/prisma', () => ({ prisma: {
+  user: { findUnique: db.account, findMany: db.list },
+  loan: { findMany: db.loans, updateMany: db.update }, task: { findMany: db.tasks },
+} }));
+vi.mock('@/lib/adminTiers', async () => import('../../lib/adminTiers'));
+vi.mock('@/lib/teamAccess', async () => import('../../lib/teamAccess'));
+vi.mock('@/lib/directoryActor', async () => import('../../lib/directoryActor'));
+vi.mock('@/lib/roleLabels', async () => import('../../lib/roleLabels'));
+vi.mock('@/app/actions/teamActions', async () => import('../actions/teamActions'));
+vi.mock('@/components/layout/DashboardShell', () => ({ DashboardShell: ({children}: {children: React.ReactNode}) => children }));
+vi.mock('@/components/admin/TeamDirectory', async () => import('../../components/admin/TeamDirectory'));
+vi.mock('@/components/admin/TeamManagement', () => ({ TeamManagement: () => <div>Account Controls</div> }));
+
+function signIn(role: UserRole, roles = [role], active = true) {
+  db.session.mockResolvedValue({user:{ id:'staff', role: roles[0], activeRole: role, roles }});
+  db.account.mockResolvedValue({ active, role: roles[0], roles });
+}
+
+const contact = { name: 'Sample Member', email: 'sample@example.test', role: UserRole.LOAN_OFFICER };
+describe('Team access', () => {
+  beforeEach(() => {
+    vi.resetAllMocks();
+    vi.stubEnv('BISU_MEDIA_ENABLED', undefined);
+    db.list.mockResolvedValue([contact]);
+  });
+  it.each(['LOAN_OFFICER','LOA','MANAGER','PROCESSOR_JR','PROCESSOR_SR','PROCESSING_MANAGER',
+    'DISCLOSURE_SPECIALIST','ADMIN_I','ADMIN_II','MEDIA'] as UserRole[])('limits active %s to contact fields', async role => {
+    signIn(role, [UserRole.ADMIN_III,role]);
+    const page = renderToStaticMarkup(await TeamPage());
+    expect(page).toContain('Sample Member');
+    expect(page).toContain('Loan Officer');
+    expect(page).toContain('sample@example.test');
+    expect(page).not.toMatch(/Account Controls|Filter by status|Loans|Tasks|Delete|Reassign/);
+    expect(db.list.mock.calls[0][0].select).toEqual({ name:true, email:true, role:true });
+    expect(db.list.mock.calls[0][0].where).toEqual({ active:true, role:{ in:directoryRoles } });
+    expect(await getTeamMembers()).toEqual([]);
+    expect(await getMemberDetails('other')).toBeNull();
+    expect((await reassignLoans('other','staff')).success).toBe(false);
+    expect(db.account).toHaveBeenCalledTimes(4);
+    expect(db.list).toHaveBeenCalledTimes(1);
+    expect(db.loans).not.toHaveBeenCalled();
+    expect(db.tasks).not.toHaveBeenCalled();
+    expect(db.update).not.toHaveBeenCalled();
+  });
+  it('rejects signed out, inactive, revoked, and disabled accounts before reading any directory', async () => {
+    db.session.mockResolvedValue(null);
+    await expect(TeamPage()).rejects.toThrow('redirect');
+    signIn('MEDIA',['MEDIA'],false);
+    await expect(TeamPage()).rejects.toThrow('redirect');
+    signIn('MEDIA');
+    db.account.mockResolvedValue({ active:true,role:'MEDIA',roles:['LOAN_OFFICER'] });
+    await expect(TeamPage()).rejects.toThrow('redirect');
+    signIn('MEDIA');
+    vi.stubEnv('BISU_MEDIA_ENABLED', 'false');
+    try { await expect(TeamPage()).rejects.toThrow('redirect'); } finally { vi.unstubAllEnvs(); }
+    expect(db.list).not.toHaveBeenCalled();
+  });
+  it.each(['ONBOARDING','VA','QC','VA_HOI','VA_TITLE','VA_PAYOFF','VA_APPRAISAL'] as UserRole[])('excludes %s', async role => {
+    expect(directoryRoles).not.toContain(role);
+    signIn(role);
+    await expect(TeamPage()).rejects.toThrow('redirect');
+    expect(db.list).not.toHaveBeenCalled();
+  });
+  it.each(['ADMIN_III','ADMIN'] as UserRole[])('retains management for %s', async role => {
+    signIn(role);
+    db.list.mockResolvedValue([{ ...contact, active:true, roles:[], id:'member', _count:{loansAsLO:2,assignedTasks:1} }]);
+    expect(renderToStaticMarkup(await TeamPage())).toContain('Account Controls');
+    expect(await getTeamMembers()).toMatchObject([{ loanCount:2, taskCount:1, canReceiveLoans:true }]);
+    expect((await reassignLoans('a','a')).success).toBe(false);
+    for (const dest of [{...contact,active:false,roles:[]},{active:true,role:'MEDIA',roles:['MEDIA']}]) {
+      db.account.mockResolvedValueOnce({ active:true,role,roles:[] }).mockResolvedValueOnce(dest);
+      expect((await reassignLoans('a','b')).success).toBe(false);
+    }
+    expect(db.update).not.toHaveBeenCalled();
+    db.account.mockResolvedValueOnce({ active:true,role,roles:[] })
+      .mockResolvedValueOnce({ active:true,role:'MANAGER',roles:['MANAGER','LOAN_OFFICER'] });
+    expect((await reassignLoans('a','b')).success).toBe(true);
+    expect(db.update).toHaveBeenCalledWith({ where:{loanOfficerId:'a'},data:{loanOfficerId:'b'} });
+  });
+});

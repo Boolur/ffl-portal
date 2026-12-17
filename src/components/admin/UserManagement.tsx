@@ -769,7 +769,7 @@ export function UserManagement({
               {formState.roles.includes(UserRole.MEDIA) && (
                 <p className="text-xs text-sky-800">
                   {formState.roles.length === 1
-                    ? 'Media only. Select another role to grant access to additional workspaces.'
+                    ? 'Media can edit announcements and events, and view Leaderboard, Lenders, Team and Resources.'
                     : 'This editor can also switch to ' + formState.roles.filter(role => role !== UserRole.MEDIA).map(getRoleDisplayLabel).join(', ') + '.'}
                 </p>
               )}

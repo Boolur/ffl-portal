@@ -1,334 +1,261 @@
 'use client';
 
-import { PortalLoadingState } from '@/components/layout/PortalLoadingState';
-
-import React, { useCallback, useEffect, useRef, useState } from 'react';
-import {
-  TeamMemberSummary,
-  MemberDetails,
-  getMemberDetails,
-  reassignLoans,
-} from '@/app/actions/teamActions';
+import React, { useEffect, useState } from 'react';
+import { useRouter } from 'next/navigation';
+import { AlertCircle, ArrowRightLeft, BriefcaseBusiness, CheckCircle2, FileText, ListChecks, Loader2, Trash2 } from 'lucide-react';
+import { getMemberDetails, reassignLoans, type MemberDetails, type TeamMemberSummary } from '@/app/actions/teamActions';
 import { deleteTask } from '@/app/actions/taskActions';
-import { FormatDate, FormatNumber } from '@/components/ui/FormatDate';
 import { deleteUser } from '@/app/actions/userActions';
 import { getTaskAttachmentDownloadUrl } from '@/app/actions/attachmentActions';
-import {
-  Briefcase,
-  CheckSquare,
-  ChevronRight,
-  Trash2,
-  ArrowRightLeft,
-  Loader2,
-  X,
-  AlertCircle,
-  FileText,
-} from 'lucide-react';
-import { useRouter } from 'next/navigation';
-import { getRoleDisplayLabel } from '@/lib/roleLabels';
+import { FormatDate, FormatNumber } from '@/components/ui/FormatDate';
+import { Avatar, ContactEmail, roleTitle, TeamDirectory } from './TeamDirectory';
+import { TeamDialog } from './TeamDialog';
 
-export function TeamManagement({
-  members,
-  currentUserId,
-}: {
-  members: TeamMemberSummary[];
-  currentUserId: string;
+type TeamProps = { members: TeamMemberSummary[]; currentUserId: string };
+type Action = { kind: 'reassign' } | { kind: 'remove' } | { kind: 'task'; task: MemberDetails['tasks'][number] };
+const button = 'inline-flex min-h-10 items-center justify-center gap-2 rounded-xl px-3.5 py-2 text-[13px] font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-50';
+const tab = button + ' flex-1 text-slate-600 hover:text-slate-900 aria-pressed:bg-white aria-pressed:text-[#235de1] aria-pressed:shadow-sm';
+const muted = 'text-[13px] text-[#5e6d82]';
+const badge = 'rounded-lg bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-700';
+
+function readable(label: string) {
+  return label.replaceAll('_', ' ').replace(/\b[A-Z]+\b/g, word => word[0] + word.slice(1).toLowerCase());
+}
+
+export function TeamManagement({ members, currentUserId }: TeamProps) {
+  const [selectedId, select] = useState<string | null>(null);
+  const member = members.find(m => m.id === selectedId);
+  return (
+    <>
+      <TeamDirectory members={members} onManage={m => select(m.id)} />
+      {member && (
+        <MemberPanel key={member.id} member={member} members={members}
+          currentUserId={currentUserId} close={() => select(null)} />
+      )}
+    </>
+  );
+}
+
+function MemberPanel({ member, members, currentUserId, close }: TeamProps & {
+  member: TeamMemberSummary; close: () => void;
 }) {
-  const [selectedMemberId, setSelectedMemberId] = useState<string | null>(null);
-  const [details, setDetails] = useState<MemberDetails | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [reassigning, setReassigning] = useState(false);
   const router = useRouter();
-  const detailCloseButtonRef = useRef<HTMLButtonElement | null>(null);
-
-  const handleCloseDetails = useCallback(() => {
-    setSelectedMemberId(null);
-    setDetails(null);
-  }, []);
+  const [details, setDetails] = useState<MemberDetails | null>(null);
+  const [loadError, setLoadError] = useState('');
+  const [revision, reload] = useState(0);
+  const [section, setSection] = useState<'loans' | 'tasks'>(!member.loanCount && member.taskCount ? 'tasks' : 'loans');
+  const [action, setAction] = useState<Action | null>(null);
+  const [targetId, setTargetId] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const recipients = members.filter(m => m.active && m.id !== member.id && m.canReceiveLoans);
+  const recipient = recipients.find(m => m.id === targetId);
 
   useEffect(() => {
-    if (!selectedMemberId) return;
+    let current = true;
+    getMemberDetails(member.id).then(data => {
+      if (!current) return;
+      if (data?.user.id === member.id) setDetails(data);
+      else setLoadError('This member is no longer available to view.');
+    }).catch(() => {
+      if (current) setLoadError('Could not load this member’s assignments.');
+    });
+    return () => { current = false; };
+  }, [member.id, revision]);
 
-    detailCloseButtonRef.current?.focus();
+  function refreshDetails() {
+    setDetails(null);
+    setLoadError('');
+    reload(n => n + 1);
+  }
 
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        handleCloseDetails();
+  function review(next: Action | null) {
+    setError('');
+    setNotice('');
+    setTargetId('');
+    setAction(next);
+  }
+
+  async function confirmAction() {
+    if (!action || saving || !details) return;
+    if (action.kind === 'remove' && member.id === currentUserId) return;
+    if (action.kind === 'reassign' && !recipient) return;
+    setSaving(true);
+    setError('');
+    try {
+      const result = action.kind === 'task' ? await deleteTask(action.task.id)
+        : action.kind === 'remove' ? await deleteUser(member.id, currentUserId)
+        : await reassignLoans(member.id, targetId);
+      if (!result.success) {
+        setError(result.error || 'Could not complete the action.');
+        return;
       }
-    };
-
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [handleCloseDetails, selectedMemberId]);
-
-  const handleSelectMember = async (id: string) => {
-    setSelectedMemberId(id);
-    setLoading(true);
-    const data = await getMemberDetails(id);
-    setDetails(data);
-    setLoading(false);
-  };
-
-  const handleDeleteTask = async (taskId: string) => {
-    if (!confirm('Delete this task?')) return;
-    await deleteTask(taskId);
-    if (selectedMemberId) handleSelectMember(selectedMemberId);
-    router.refresh();
-  };
-
-  const handleOpenTaskAttachment = async (attachmentId: string) => {
-    const result = await getTaskAttachmentDownloadUrl(attachmentId);
-    if (!result.success) {
-      alert(result.error || 'Failed to open attachment.');
-      return;
-    }
-    window.open(result.url, '_blank', 'noopener,noreferrer');
-  };
-
-  const handleReassignAllLoans = async () => {
-    const targetId = prompt(
-      'Enter the User ID to reassign all loans to (e.g. copy from another member):'
-    );
-    if (!targetId || !selectedMemberId) return;
-
-    setReassigning(true);
-    const result = await reassignLoans(selectedMemberId, targetId);
-    setReassigning(false);
-
-    if (result.success) {
-      alert('Loans reassigned successfully.');
-      handleSelectMember(selectedMemberId);
       router.refresh();
-    } else {
-      alert(result.error);
+      if (action.kind === 'remove') {
+        close();
+        return;
+      }
+      review(null);
+      setNotice(action.kind === 'task' ? 'Task deleted.' : 'Loans reassigned to ' + recipient?.name + '.');
+      refreshDetails();
+    } catch {
+      setError('Could not confirm the change. Reopen this member to check the latest assignments.');
+    } finally {
+      setSaving(false);
     }
-  };
-
-  const handleDeleteUser = async () => {
-    if (!selectedMemberId) return;
-    if (
-      !confirm(
-        'Are you sure you want to delete this user? This action cannot be undone.'
-      )
-    )
-      return;
-
-    const result = await deleteUser(selectedMemberId, currentUserId);
-    if (result.success) {
-      handleCloseDetails();
-      router.refresh();
-    } else {
-      alert(result.error);
-    }
-  };
+  }
 
   return (
-    <div className="flex h-[calc(100vh-140px)] gap-6">
-      {/* Member List */}
-      <div className={`flex-1 overflow-y-auto ${selectedMemberId ? 'hidden md:block' : ''}`}>
-        <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-sm mb-3 flex items-center justify-between">
-          <h2 className="text-base font-semibold text-slate-900">Team Members</h2>
-          <span className="app-count-badge">
-            {members.length} Total
-          </span>
-        </div>
-        <div className="grid grid-cols-1 gap-3">
-          {members.map((member) => (
-            <div
-              key={member.id}
-              onClick={() => handleSelectMember(member.id)}
-              className={`bg-white border p-4 rounded-xl cursor-pointer transition-all hover:shadow-md ${
-                selectedMemberId === member.id
-                  ? 'border-blue-500 ring-1 ring-blue-100'
-                  : 'border-slate-200 hover:border-blue-300'
-              }`}
-            >
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-3">
-                  <div className="w-10 h-10 rounded-full bg-slate-100 flex items-center justify-center text-slate-600 font-bold">
-                    {member.name.charAt(0)}
-                  </div>
-                  <div>
-                    <h3 className="font-semibold text-slate-900">{member.name}</h3>
-                    <p className="text-xs text-slate-500">{getRoleDisplayLabel(member.role)}</p>
-                  </div>
-                </div>
-                <ChevronRight className="w-5 h-5 text-slate-300" />
-              </div>
-              <div className="mt-4 flex items-center gap-4 text-xs text-slate-600">
-                <div className="flex items-center gap-1.5">
-                  <Briefcase className="w-3.5 h-3.5 text-blue-500" />
-                  <span>{member.loanCount} Active Loans</span>
-                </div>
-                <div className="flex items-center gap-1.5">
-                  <CheckSquare className="w-3.5 h-3.5 text-emerald-500" />
-                  <span>{member.taskCount} Pending Tasks</span>
-                </div>
+    <TeamDialog title="Member Details" onClose={() => { if (!saving) close(); }} wide>
+      <div className="space-y-5 text-sm text-[#13233c] [overflow-wrap:anywhere]">
+        <div className="space-y-3.5">
+          <div className="flex items-center gap-3.5">
+            <Avatar name={member.name} />
+            <div className="min-w-0">
+              <h3 className="text-xl font-semibold tracking-tight">{member.name}</h3>
+              <div className="mt-1.5 flex flex-wrap items-center gap-2">
+                <span className={badge}>{roleTitle(member.role)}</span>
+                {!member.active && <span className="text-xs text-amber-800">Inactive</span>}
+                {details && <span className={muted}>Joined <FormatDate date={details.user.createdAt} /></span>}
               </div>
             </div>
-          ))}
+          </div>
+          <ContactEmail email={member.email} />
         </div>
-      </div>
 
-      {/* Detail View */}
-      {selectedMemberId && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          className="flex-[1.5] bg-white border border-slate-200 rounded-xl shadow-sm flex flex-col overflow-hidden h-full fixed inset-0 md:static z-50 md:z-auto"
-        >
-          {loading ? (
-            <div className="flex-1 overflow-auto">
-              <PortalLoadingState variant="compact" preview="table" label="Loading team member" />
+        {notice && <p role="status" className="flex items-center gap-2 text-emerald-700"><CheckCircle2 size={17} />{notice}</p>}
+        {loadError ? (
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-slate-50 p-4">
+            <p role="alert">{loadError}</p>
+            <button type="button" className={button + ' bg-white text-blue-700 shadow-sm'} onClick={refreshDetails}>Try Again</button>
+          </div>
+        ) : !details ? (
+          <p role="status" className={muted + ' flex items-center justify-center gap-2 rounded-2xl bg-slate-50 py-12'}>
+            <Loader2 size={17} className="motion-safe:animate-spin" /> Loading assignments…
+          </p>
+        ) : action ? (
+          <section className="space-y-4 rounded-2xl border border-[#dfe6f0] p-4 sm:p-5">
+            {action.kind === 'reassign' ? (
+              <>
+                <h3 className="text-base font-semibold tracking-tight">Reassign All Loans</h3>
+                <label className="block text-[13px] font-medium">
+                  New Loan Officer
+                  <select className="mt-2 block h-11 w-full min-w-0 rounded-xl border border-slate-300 bg-white px-3 text-sm"
+                    disabled={saving} value={targetId} onChange={e => { setTargetId(e.target.value); setError(''); }}>
+                    <option value="">Select a loan officer</option>
+                    {recipients.map(m => <option key={m.id} value={m.id}>{m.name} · {m.email}</option>)}
+                  </select>
+                </label>
+                {!recipients.length && <p className={muted}>No other active loan officers are available.</p>}
+                {recipient && <p>Move all loans assigned to {member.name} to <strong>{recipient.name}</strong> ({recipient.email})? This includes every stage of the pipeline.</p>}
+              </>
+            ) : (
+              <>
+                <h3 className="text-base font-semibold tracking-tight">{action.kind === 'remove' ? 'Delete This Account?' : 'Delete This Task?'}</h3>
+                {action.kind === 'remove'
+                  ? <p>This permanently deletes {member.name}’s account, intake leads and related account records. Assigned tasks will become unassigned.</p>
+                  : <p>This permanently deletes <strong>{action.task.title}</strong> for {action.task.loan.borrowerName} and its direct handoff tasks.</p>}
+                <p className="font-medium text-red-700">This cannot be undone.</p>
+              </>
+            )}
+            {error && <p role="alert" className="text-red-700">{error}</p>}
+            <div className="flex flex-wrap justify-end gap-2">
+              <button type="button" autoFocus className={button + ' bg-slate-100 hover:bg-slate-200'} disabled={saving} onClick={() => review(null)}>Cancel</button>
+              <button type="button" className={button + (action.kind === 'reassign' ? ' bg-[#235de1] text-white hover:bg-blue-700' : ' bg-red-600 text-white hover:bg-red-700')}
+                disabled={saving || (action.kind === 'reassign' && !recipient)} onClick={confirmAction}>
+                {saving && <Loader2 size={15} className="motion-safe:animate-spin" />}
+                {action.kind === 'reassign' ? 'Confirm Reassignment' : action.kind === 'remove' ? 'Delete Account' : 'Delete Task'}
+              </button>
             </div>
-          ) : details ? (
-            <>
-              {/* Header */}
-              <div className="p-6 border-b border-slate-100 flex items-start justify-between bg-slate-50/50">
-                <div>
-                  <h2 className="text-xl font-bold text-slate-900">{details.user.name}</h2>
-                  <p className="text-sm text-slate-500">{details.user.email}</p>
-                  <div className="flex items-center gap-2 mt-2">
-                    <span className="px-2 py-0.5 rounded text-xs font-medium bg-blue-100 text-blue-700">
-                      {getRoleDisplayLabel(details.user.role)}
-                    </span>
-                    <span className="text-xs text-slate-400">
-                      Joined <FormatDate date={details.user.createdAt} />
-                    </span>
-                  </div>
+          </section>
+        ) : (
+          <>
+            <div role="group" aria-label="Assignments" className="flex gap-1 rounded-2xl bg-slate-100 p-1">
+              <button type="button" aria-pressed={section === 'loans'} className={tab} onClick={() => setSection('loans')}>
+                <BriefcaseBusiness size={16} /> Loans ({details.loans.length})
+              </button>
+              <button type="button" aria-pressed={section === 'tasks'} className={tab} onClick={() => setSection('tasks')}>
+                <ListChecks size={16} /> Tasks ({details.tasks.length})
+              </button>
+            </div>
+            {section === 'loans' ? details.loans.length ? (
+              <section>
+                <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="font-semibold">Assigned Loans</h3>
+                  <button type="button" className={button + ' bg-blue-50 text-[#235de1] hover:bg-blue-100'} onClick={() => review({ kind: 'reassign' })}>
+                    <ArrowRightLeft size={15} /> Reassign All
+                  </button>
                 </div>
-                <button
-                  ref={detailCloseButtonRef}
-                  onClick={handleCloseDetails}
-                  className="app-icon-btn md:hidden"
-                  aria-label="Close member details"
-                >
-                  <X className="w-5 h-5" />
+                <ul className="divide-y divide-slate-100">
+                  {details.loans.map(loan => (
+                    <li key={loan.id} className="flex flex-wrap items-center justify-between gap-2 py-3">
+                      <div>
+                        <p className="font-medium">{loan.borrowerName}</p>
+                        <p className={muted}>{loan.loanNumber} · $<FormatNumber value={loan.amount} /></p>
+                      </div>
+                      <span className={badge}>{loan.stage}</span>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            ) : <p className={muted + ' py-6 text-center'}>No loans assigned.</p> : details.tasks.length ? (
+              <ul className="divide-y divide-slate-100">
+                {details.tasks.map(task => (
+                  <li key={task.id} className="flex items-center gap-3 py-3">
+                    <div className="min-w-0 flex-1">
+                      <p className="font-medium">{task.title}</p>
+                      <p className={muted}>{task.loan.borrowerName} · {readable(task.status)}</p>
+                      {task.attachments?.filter(a => a.purpose === 'PROOF').map(file => (
+                        <Proof key={file.id} file={file} />
+                      ))}
+                    </div>
+                    <button type="button" className={button + ' text-slate-500 hover:bg-red-50 hover:text-red-700'}
+                      aria-label={'Delete task ' + task.title} title="Delete Task" onClick={() => review({ kind: 'task', task })}>
+                      <Trash2 size={16} />
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            ) : <p className={muted + ' py-6 text-center'}>No tasks assigned.</p>}
+            {member.id !== currentUserId && (
+              <div className="flex justify-end border-t border-slate-100 pt-3">
+                <button type="button" className={button + ' text-red-700 hover:bg-red-50'} onClick={() => review({ kind: 'remove' })}>
+                  <Trash2 size={15} /> Delete User
                 </button>
-                <div className="hidden md:flex gap-2">
-                  <button
-                    onClick={handleDeleteUser}
-                    className="app-btn-danger"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                    Delete User
-                  </button>
-                </div>
               </div>
+            )}
+          </>
+        )}
+      </div>
+    </TeamDialog>
+  );
+}
 
-              <div className="flex-1 overflow-y-auto p-6 space-y-8">
-                {/* Loans Section */}
-                <section>
-                  <div className="flex items-center justify-between mb-4">
-                    <h3 className="text-sm font-bold text-slate-900 uppercase tracking-wide flex items-center gap-2">
-                      <Briefcase className="w-4 h-4" />
-                      Active Loans ({details.loans.length})
-                    </h3>
-                    {details.loans.length > 0 && (
-                      <button
-                        onClick={handleReassignAllLoans}
-                        disabled={reassigning}
-                        className="inline-flex h-8 items-center gap-1.5 px-2.5 rounded-md border border-blue-200 bg-blue-50 text-xs text-blue-700 hover:bg-blue-100 font-medium disabled:opacity-50 disabled:cursor-not-allowed"
-                      >
-                        {reassigning ? <Loader2 className="w-3 h-3 animate-spin" /> : <ArrowRightLeft className="w-3 h-3" />}
-                        Reassign All
-                      </button>
-                    )}
-                  </div>
-                  
-                  {details.loans.length === 0 ? (
-                    <p className="text-sm text-slate-500 italic">No active loans assigned.</p>
-                  ) : (
-                    <div className="space-y-2">
-                      {details.loans.map((loan) => (
-                        <div key={loan.id} className="flex items-center justify-between p-3 bg-slate-50 rounded-lg border border-slate-100">
-                          <div>
-                            <p className="text-sm font-medium text-slate-900">{loan.borrowerName}</p>
-                            <p className="text-xs text-slate-500">{loan.loanNumber} • $<FormatNumber value={loan.amount} /></p>
-                          </div>
-                          <span className="px-2 py-1 bg-white rounded text-xs font-medium text-slate-600 border border-slate-200">
-                            {loan.stage}
-                          </span>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </section>
-
-                {/* Tasks Section */}
-                <section>
-                  <div className="flex items-center justify-between mb-4">
-                    <h3 className="text-sm font-bold text-slate-900 uppercase tracking-wide flex items-center gap-2">
-                      <CheckSquare className="w-4 h-4" />
-                      Pending Tasks ({details.tasks.length})
-                    </h3>
-                  </div>
-
-                  {details.tasks.length === 0 ? (
-                    <p className="text-sm text-slate-500 italic">No pending tasks.</p>
-                  ) : (
-                    <div className="space-y-2">
-                      {details.tasks.map((task) => (
-                        <div key={task.id} className="flex items-center justify-between p-3 bg-white border border-slate-200 rounded-lg hover:border-blue-300 transition-colors group">
-                          <div>
-                            <p className="text-sm font-medium text-slate-900">{task.title}</p>
-                            <p className="text-xs text-slate-500">
-                              {task.loan.borrowerName} • {task.status}
-                            </p>
-                            {(task.attachments?.length || 0) > 0 && (
-                              <div className="mt-2 flex flex-wrap gap-2">
-                                {task.attachments!
-                                  .filter((a) => a.purpose === 'PROOF')
-                                  .slice(0, 2)
-                                  .map((a) => (
-                                    <button
-                                      key={a.id}
-                                      type="button"
-                                      onClick={() => void handleOpenTaskAttachment(a.id)}
-                                      className="inline-flex items-center gap-2 rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-100"
-                                      title={a.filename}
-                                    >
-                                      <FileText className="h-3.5 w-3.5 text-slate-500" />
-                                      Proof
-                                    </button>
-                                  ))}
-                              </div>
-                            )}
-                          </div>
-                          <button
-                            onClick={() => handleDeleteTask(task.id)}
-                            className="app-icon-btn app-icon-btn-danger transition-colors opacity-0 group-hover:opacity-100"
-                            title="Delete Task"
-                            aria-label="Delete task"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </section>
-                
-                {/* Mobile Delete Button */}
-                <div className="md:hidden pt-6 border-t border-slate-100">
-                   <button
-                    onClick={handleDeleteUser}
-                    className="app-btn-danger w-full"
-                  >
-                    <Trash2 className="w-4 h-4" />
-                    Delete User Account
-                  </button>
-                </div>
-              </div>
-            </>
-          ) : (
-            <div className="flex-1 flex flex-col items-center justify-center text-slate-400 p-6 text-center">
-              <AlertCircle className="w-12 h-12 mb-2 opacity-20" />
-              <p>User not found or deleted.</p>
-            </div>
-          )}
-        </div>
-      )}
+function Proof({ file }: { file: { id: string; filename: string } }) {
+  const [opening, setOpening] = useState(false);
+  const [error, setError] = useState('');
+  async function openProof() {
+    setOpening(true);
+    setError('');
+    try {
+      const result = await getTaskAttachmentDownloadUrl(file.id);
+      if (result.success && result.url) window.open(result.url, '_blank', 'noopener,noreferrer');
+      else setError(result.error || 'Could not open this attachment.');
+    } catch {
+      setError('Could not open this attachment.');
+    } finally {
+      setOpening(false);
+    }
+  }
+  return (
+    <div className="mt-1">
+      <button type="button" className="inline-flex max-w-full items-center gap-1.5 py-1 text-xs font-medium text-[#235de1] hover:underline"
+        disabled={opening} onClick={openProof} title={file.filename}>
+        {opening ? <Loader2 size={14} className="motion-safe:animate-spin" /> : <FileText size={14} />}
+        <span className="truncate">Proof · {file.filename}</span>
+      </button>
+      {error && <p role="alert" className="flex items-center gap-2 text-xs text-red-700"><AlertCircle size={14} />{error}</p>}
     </div>
   );
 }

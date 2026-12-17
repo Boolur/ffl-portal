@@ -4,6 +4,9 @@ import { NextResponse } from 'next/server';
 import { UserRole } from '@prisma/client';
 import { decodePortalSession } from './lib/sessionGeneration';
 import { mediaWorkspaceAvailable } from './lib/mediaFeature';
+import { MEDIA_WORKSPACE_PATHS } from './lib/mediaWorkspaceRoutes';
+import { canAccessTeamPage } from './lib/adminTiers';
+import { canViewTeamDirectory } from './lib/teamAccess';
 
 const RETIRED_WORKFLOW_ROLES = new Set<UserRole>([
   UserRole.QC,
@@ -37,7 +40,7 @@ const ADMIN_I_PATHS = ADMIN_II_PATHS.filter(
   (p) => !p.startsWith('/admin/leads') && !p.startsWith('/admin/payroll')
 );
 
-const roleAllowedPaths: Record<UserRole, string[]> = {
+const roleAllowedPaths: Record<UserRole, readonly string[]> = {
   [UserRole.ADMIN]: ADMIN_III_PATHS,
   [UserRole.ADMIN_III]: ADMIN_III_PATHS,
   [UserRole.ADMIN_II]: ADMIN_II_PATHS,
@@ -45,8 +48,8 @@ const roleAllowedPaths: Record<UserRole, string[]> = {
   // Root is a safe routing bridge: the server page immediately redirects
   // onboarding-only accounts into their restricted workspace.
   [UserRole.ONBOARDING]: ['/', '/onboarding'],
-  [UserRole.MEDIA]: ['/'],
-  [UserRole.MANAGER]: ['/', '/pipeline', '/tasks', '/reports', '/team', '/resources', '/lenders', '/payroll', '/admin/support', '/admin/users/onboarding'],
+  [UserRole.MEDIA]: MEDIA_WORKSPACE_PATHS,
+  [UserRole.MANAGER]: ['/', '/pipeline', '/tasks', '/reports', '/resources', '/lenders', '/payroll', '/admin/support', '/admin/users/onboarding'],
   [UserRole.LOAN_OFFICER]: ['/', '/pipeline', '/tasks', '/resources', '/lenders', '/leads', '/payroll', '/admin/support'],
   [UserRole.LOA]: ['/', '/pipeline', '/tasks', '/resources', '/lenders', '/leads', '/admin/support'],
   [UserRole.DISCLOSURE_SPECIALIST]: ['/', '/tasks', '/resources', '/lenders', '/admin/support'],
@@ -92,6 +95,7 @@ function isAllowed(pathname: string, role?: string | null) {
   if (RETIRED_WORKFLOW_ROLES.has(normalizedRole)) return false;
   const allowed = roleAllowedPaths[normalizedRole];
   if (!allowed) return false;
+  if (normalizedRole === UserRole.MEDIA) return allowed.includes(pathname);
   if (allowed.includes('*')) return true;
   return allowed.some((path) => pathname === path || pathname.startsWith(`${path}/`));
 }
@@ -114,18 +118,32 @@ const authProxy = withAuth({
     authorized: ({ token, req }) => {
       if (!token) return false;
       const effectiveRole = (token.activeRole as string) || (token.role as string);
+      const normalizedRole = normalizeRole(effectiveRole);
+      const pageRead = req.method === 'GET' || req.method === 'HEAD';
       if (req.nextUrl.pathname === '/api/media') {
         return mediaWorkspaceAvailable() &&
           (req.method === 'GET' || req.method === 'POST') &&
-          normalizeRole(effectiveRole) !== UserRole.ONBOARDING && isAllowed('/', effectiveRole);
+          normalizedRole !== UserRole.ONBOARDING && isAllowed('/', effectiveRole);
       }
-      // Media uses only its own route handler. Short-circuit before the legacy
-      // task fallback, cross-role support access and generic server actions.
-      if (normalizeRole(effectiveRole) === UserRole.MEDIA) {
-        return req.nextUrl.pathname === '/' && (req.method === 'GET' || req.method === 'HEAD');
+      // Only the media handler accepts writes. Check page reads before the
+      // legacy task, cross-role support and broader leaderboard fallbacks.
+      if (normalizedRole === UserRole.MEDIA) {
+        return pageRead &&
+          (req.nextUrl.pathname === '/' || mediaWorkspaceAvailable()) &&
+          isAllowed(req.nextUrl.pathname, effectiveRole);
+      }
+      if (req.nextUrl.pathname === '/team' || req.nextUrl.pathname.startsWith('/team/')) {
+        if (!normalizedRole) return false;
+        if (canAccessTeamPage([normalizedRole])) return true;
+        // The non-Media shell calls notification, support and pilot actions
+        // from the current URL. The header identifies transport only. Every
+        // management action still checks the active administrator on the server.
+        const shellAction = req.method === 'POST' && Boolean(req.headers.get('next-action'));
+        return req.nextUrl.pathname === '/team' && canViewTeamDirectory(normalizedRole) &&
+          (pageRead || shellAction);
       }
       if (req.method === 'GET' && req.nextUrl.pathname === '/api/portal/revisions') {
-        return normalizeRole(effectiveRole) !== UserRole.ONBOARDING && isAllowed('/', effectiveRole);
+        return normalizedRole !== UserRole.ONBOARDING && isAllowed('/', effectiveRole);
       }
       // These authenticated reads serve the pipeline UI. The handlers additionally
       // enforce pilot membership, loan ownership, and reviewer assignment.
@@ -138,7 +156,6 @@ const authProxy = withAuth({
       if (isAllowed(req.nextUrl.pathname, effectiveRole)) return true;
       if (isSupportPath(req.nextUrl.pathname) && isAllowedByAnyRole(req.nextUrl.pathname, token.roles)) return true;
       // Fail-soft for older sessions that might have malformed role claims.
-      const normalizedRole = normalizeRole(effectiveRole);
       if (
         req.nextUrl.pathname.startsWith('/tasks') &&
         normalizedRole &&
