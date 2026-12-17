@@ -2,6 +2,7 @@ import { Prisma, ProcessingPipelineStatus } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import type { AriveLoanIdentity } from './ariveIdentity';
 import { pilotLinkMatches } from './ariveLeadershipPilotIdentity';
+import { reviewedOwnerCondition } from './arivePilotReviewedOwner';
 import { ariveSyncView, jsonRecord } from './ariveSyncState';
 import { parseArivePipelineDate } from './arivePipelineMapping';
 import { isPilotAccessDenied, type AriveSyncView } from './ariveSyncTypes';
@@ -195,10 +196,14 @@ export async function readPilotProjections(ids: string[], detail: boolean | 'not
       THEN 'COHORT_FULL' END AS "pilotRefreshHold",
     COALESCE("connectionRevision"=connection."updatedAt", FALSE) AS "reviewConnectionCurrent",
     CASE WHEN "enrollmentStatus" = 'VERIFIED' AND ("connectionRevision" IS NULL OR "connectionRevision" IS DISTINCT FROM connection."updatedAt"
-      OR ("identityHash" LIKE 'corrected:v1:%' AND EXISTS (
-        SELECT 1 FROM "Loan" other WHERE other."loanNumber"="PilotAriveProjection"."ariveLoanId"
-          AND NOT EXISTS (SELECT 1 FROM "ProcessingPipelineLoan" own WHERE own.id=requested.id AND own."loanId"=other.id)
-      )))
+      OR CASE
+        WHEN "borrowerAttestation"->>'basis'='PILOT_FILE_REVIEW' OR "borrowerAttestation"->>'version'='2'
+          THEN NOT ${reviewedOwnerCondition()}
+        WHEN "identityHash" LIKE 'corrected:v1:%' THEN EXISTS (
+          SELECT 1 FROM "Loan" other WHERE other."loanNumber"="PilotAriveProjection"."ariveLoanId"
+            AND NOT EXISTS (SELECT 1 FROM "ProcessingPipelineLoan" own WHERE own.id=requested.id AND own."loanId"=other.id)
+        )
+        ELSE FALSE END)
       THEN 'REVIEW' ELSE COALESCE("enrollmentStatus",'PENDING') END AS "enrollmentStatus","enrollmentIssue","sourceStage","sheet","archivedAt",
     "lastError","collectedAt","lastAttemptAt","nextAttemptAt","manualRefreshRequestedAt","projectionVersion", ${snapshot} AS "snapshot" ${full ? Prisma.sql`, "notes"` : Prisma.empty}
     FROM unnest(ARRAY[${Prisma.join(ids)}]::text[]) AS requested(id)

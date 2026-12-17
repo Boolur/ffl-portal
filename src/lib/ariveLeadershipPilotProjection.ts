@@ -109,6 +109,7 @@ const pilotFields = new Set([
 export function leadershipPilotProjection(input: {
   current: ProcessingPipelineLoan;
   loan: AriveOneTimeLoan;
+  reviewedStaffLoan?: AriveOneTimeLoan;
   prior: PilotAriveProjection | null;
   previousVersion: number;
   guid: string;
@@ -202,6 +203,7 @@ export function leadershipPilotProjection(input: {
     delete managed.rateLockRequestedById;
   }
   const canonicalLoan = { ...jsonRecord(old.canonicalLoan), ...plan.snapshot.canonicalLoan };
+  const staff = input.reviewedStaffLoan ?? loan;
   const staffComparisons: Array<[string, unknown, unknown]> = [
     ...Object.entries(managed).map(([field, value]): [string, unknown, unknown] => [
       field,
@@ -210,7 +212,7 @@ export function leadershipPilotProjection(input: {
     ]),
     ...Object.entries(canonicalLoan).map(([field, value]): [string, unknown, unknown] => [
       `loan.${field}`,
-      field === 'amount' ? Number(loan.amount) : loan[field as keyof AriveOneTimeLoan],
+      field === 'amount' ? Number(staff.amount) : staff[field as keyof AriveOneTimeLoan],
       value,
     ]),
   ];
@@ -238,6 +240,7 @@ export function leadershipPilotProjection(input: {
     routingProvenance: plan.routingProvenance,
     snapshot: {
       ...plan.snapshot,
+      ...(input.reviewedStaffLoan ? { borrowerIdentityMethod: 'REVIEWED_FILE' } : {}),
       ...(middleName ? { borrowerIdentityMethod: input.attestation?.record ? 'ATTESTED_MIDDLE_NAME' : 'VERIFIED_MIDDLE_NAME' } : {}),
       publishedAt: input.now.toISOString(),
       managed,

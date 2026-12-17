@@ -19,6 +19,8 @@ import { parsePilotChangeHints } from './ariveLeadershipPilotHints';
 import { newNoteEvidence } from './ariveLeadershipPilotProjection';
 import { effectivePilotRow, usablePilotProjection } from './leadershipPilotReads';
 import { makePilotBorrowerAttestation } from './arivePilotBorrowerMatch';
+import { requestFileReview } from './arivePilotFileReview';
+import { correctedPilotIdentityHash } from './ariveLeadershipPilotIdentity';
 
 // No live-work mutation methods are supplied. The worker can only update the
 // Pilot row and Pilot revision, even when a remote stage would move a loan.
@@ -161,6 +163,102 @@ function harness() {
     advanceMs: (milliseconds: number) => { clock = new Date(+clock + milliseconds); },
   };
 }
+describe('private reviewed files', () => {
+  function reviewed(alias = false, differentOfficer = false) {
+    const h = harness();
+    const borrower = h.details.loanBorrowers[0];
+    Object.assign(h.pipeline.loan, { loanNumber: alias ? '810' : '801', propertyAddress:'1 Example St, Example City, CA 90000',
+      borrowerEmail:'test@example.test', borrowerPhone:'2025550111' });
+    Object.assign(h.details, { orgUnitDisplayName:'Test Branch', subjectProperty:{
+      addressLineText:'1 Example Street',city:'Example City',state:'CA',postalCode:'90000'} });
+    Object.assign(borrower, { mobilePhone10digit:'2025550111', emailAddressText:'test@example.test' });
+    if (differentOfficer) h.details.loanOriginatorEmail = 'other@example.test';
+    const scope = {pipelineId:'file', revision:new Date('2026-04-01')};
+    const predecessor = alias ? {pipelineId:'prior',loanId:'original',archivedAt:'2026-04-01T00:00:00.000Z',version:4,projectionVersion:2} : null;
+    const request = requestFileReview(h.pipeline.loan, scope, '801', alias || !differentOfficer ? 'test-guid' : null,
+      predecessor, 'fixture-review', new Date('2026-04-15T11:30:00Z'));
+    Object.assign(h.row, {ariveLoanId:h.pipeline.loan.loanNumber, enrollmentStatus:'REVIEW',connectionRevision:scope.revision,
+      ariveGuid:alias ? null : request.ariveGuid, borrowerAttestation: request});
+    const raw = h.db.$queryRaw.getMockImplementation()!;
+    let ownership = true;
+    h.db.$queryRaw.mockImplementation(async parts => parts.join('?').includes('AS valid') ? [{ valid: ownership }] : raw(parts));
+    function approve() {
+      const receipt = h.row.borrowerAttestation as typeof request;
+      expect(receipt).toMatchObject({state:'PROPOSED', evidence:{eligible:true}});
+      Object.assign(h.row, {enrollmentStatus:'PENDING',ariveLoanId:'801',ariveGuid:'test-guid',
+        identityHash:correctedPilotIdentityHash(h.pipeline.loan,'801','test-guid'),
+        borrowerAttestation:{...receipt,state:'APPROVED',approvedAt:'2026-04-15T12:00:15Z',approvedDigest:receipt.evidence!.digest}});
+      h.advance();
+    }
+    return { ...h, borrower, approve, restore: () => { ownership = false; } };
+  }
+  it('collects evidence first, preserves Standard and keeps syncing despite a reviewed spelling and phone difference', async () => {
+    const h = reviewed();
+    Object.assign(h.borrower, {firstName:'Syntheticc', mobilePhone10digit:'2025550122'});
+    h.details.loanBorrowers.push({applicantType:'CoBorrower', firstName:'Another', lastName:'Applicant'});
+    const original=structuredClone(h.pipeline);
+    expect(await h.run()).toMatchObject({succeeded:0});
+    expect(h.row).toMatchObject({enrollmentStatus:'REVIEW', snapshot:{}, notes:[]});
+    expect(JSON.stringify(h.row.borrowerAttestation)).not.toContain('test@example.test');
+    expect(h.api.mock.calls.some(([path])=>path.includes('notes'))).toBe(false);
+    h.approve();
+    expect(await h.run()).toMatchObject({succeeded:1});
+    expect(effectivePilotRow(h.pipeline, h.row as never).loan.borrowerName).toBe('Syntheticc Borrower');
+    expect(h.row).toMatchObject({snapshot:{borrowerIdentityMethod:'REVIEWED_FILE'}});
+    h.advance();
+    h.details.totalLoanAmount=159000;
+    expect(await h.run()).toMatchObject({succeeded:1});
+    expect(h.pipeline).toEqual(original);
+    h.advance();
+    Object.assign(h.borrower,{mobilePhone10digit:'2025550199'});
+    expect(await h.run()).toMatchObject({succeeded:0});
+    expect(h.row.enrollmentStatus).toBe('REVIEW');
+    expect(effectivePilotRow(h.pipeline, h.row as never)).toBe(h.pipeline);
+  });
+  it('pins the actual source officer without reassigning the portal and rejects changes in branch', async () => {
+    const h=reviewed(false,true);
+    await h.run();
+    h.approve();
+    expect(await h.run()).toMatchObject({succeeded:1});
+    expect(h.row.verifiedOriginatorEmail).toBe('other@example.test');
+    expect(h.pipeline.loan.loanOfficer.email).toBe('officer@example.test');
+    h.advance();
+    Object.assign(h.details,{orgUnitDisplayName:'New Branch'});
+    expect(await h.run()).toMatchObject({succeeded:0});
+    expect(h.row.enrollmentStatus).toBe('REVIEW');
+  });
+  it('limits the archived number to the approved resubmission and holds on restoration',async()=>{
+    const h=reviewed(true);
+    await h.run();
+    h.approve();
+    expect(await h.run()).toMatchObject({succeeded:1});
+    expect(effectivePilotRow(h.pipeline,h.row as never).loan.loanNumber).toBe('801');
+    expect(h.pipeline.loan.loanNumber).toBe('810');
+    h.advance();
+    h.restore();
+    expect(await h.run()).toMatchObject({succeeded:0});
+    expect(h.row.enrollmentStatus).toBe('REVIEW');
+  });
+  it('rejects a borrowed receipt, missing contact, or replay after portal changes', async()=>{
+    const h=reviewed();
+    Object.assign(h.borrower,{emailAddressText:'other@example.test'});
+    await h.run();
+    expect(h.row.borrowerAttestation).toMatchObject({state:'PROPOSED',evidence:{eligible:false}});
+    const second = reviewed();
+    await second.run();
+    second.approve();
+    Object.assign(second.pipeline.loan,{borrowerPhone:'2025550119'});
+    expect(await second.run()).toMatchObject({succeeded:0});
+    expect(second.row.enrollmentStatus).toBe('REVIEW');
+    const third = reviewed();
+    await third.run();
+    third.approve();
+    Object.assign(third.row.borrowerAttestation as object,{reviewId:'another'});
+    expect(await third.run()).toMatchObject({succeeded:0});
+    expect(third.row.enrollmentStatus).toBe('REVIEW');
+  });
+});
+
 describe('private Arive number backfill', () => {
   function queued() {
     const h = harness();

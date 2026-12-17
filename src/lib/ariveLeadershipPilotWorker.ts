@@ -12,6 +12,8 @@ import { corroboratedPilotIdentityHash, correctedPilotIdentityHash, isCorrectedP
 import { findPilotAriveCandidate, verifyPilotAriveCandidate } from './arivePilotCandidate';
 import { availablePilotLink, pilotLinkIssue } from './arivePilotLink';
 import { inspectPilotBorrower } from './arivePilotBorrowerMatch';
+import { fileReview, proposeFileReview, reviewedSourceLoan, reviewInScope } from './arivePilotFileReview';
+import { reviewedOwnerValid } from './arivePilotReviewedOwner';
 import { normalizeAriveIdentity } from './ariveIdentity';
 import { leadershipPilotProjection, pilotProjectionChanged, PilotMatchReview } from './ariveLeadershipPilotProjection';
 import { collectPilotChangeHints, FULL_PILOT_HINT_INTERVAL_MS } from './ariveLeadershipPilotHints';
@@ -432,7 +434,10 @@ async function collect(db: typeof prisma, job: Claim, options: Options) {
   const clock = options.now ?? (() => new Date());
   const loan = row.pipeline.loan;
   const corrected = isCorrectedPilotLink(row.identityHash);
-  let number = corrected ? row.ariveLoanId : loan.loanNumber;
+  const reviewReceipt = fileReview(row.borrowerAttestation);
+  const scope = { pipelineId: row.pipelineId, revision: job.revision };
+  let proposal: ReturnType<typeof proposeFileReview> = null;
+  let number = reviewReceipt?.number ?? (corrected ? row.ariveLoanId : loan.loanNumber);
   const matchHash = pilotIdentityHash(loan);
   const owner = { pipelineId: row.pipelineId, leaseToken: token };
   const validOld =
@@ -453,13 +458,21 @@ async function collect(db: typeof prisma, job: Claim, options: Options) {
     const backfill = !corrected && !!row.manualRefreshRequestedAt && row.enrollmentStatus === 'REVIEW' &&
       isEligible(row.pipeline, started) && !practice.guid && !row.collectedAt &&
       !row.ariveGuid && !row.borrowerAttestation && !canonicalLink?.ariveGuid && canonicalLink?.enrollmentStatus !== 'VERIFIED';
-    if (corrected && (!pilotLinkMatches(loan, row) || !row.ariveGuid || practice.guid || row.borrowerAttestation ||
+    if (reviewReceipt && (!reviewInScope(reviewReceipt, loan, scope) || practice.guid ||
+        row.connectionRevision?.getTime() !== +job.revision ||
+        (row.ariveGuid && (row.ariveLoanId !== number || row.ariveGuid !== reviewReceipt.ariveGuid)) ||
+        ((canonicalLink?.ariveGuid || canonicalLink?.enrollmentStatus === 'VERIFIED') &&
+          (canonicalLink.ariveLoanId !== number || canonicalLink.ariveGuid !== reviewReceipt.ariveGuid)) ||
+        (reviewReceipt.state === 'REQUESTED' ? row.enrollmentStatus !== 'REVIEW' || corrected :
+          reviewReceipt.state !== 'APPROVED' || !corrected)))
+      throw new PilotMatchReview('The private Pilot match needs review before another collection.');
+    if (corrected && (!pilotLinkMatches(loan, row) || !row.ariveGuid || practice.guid || (row.borrowerAttestation && !reviewReceipt) ||
         row.connectionRevision?.getTime() !== job.revision.getTime()))
       throw new PilotMatchReview('The evidence for the Pilot correction changed. Reverify this file.');
     if (!backfill && !/^\d{1,15}$/.test(number)) throw new PilotMatchReview('Missing a confirmed numeric Arive loan number.');
     if (row.pipeline.sheet === 'FUNDING' && !row.pipeline.fundedAt)
       throw new PilotMatchReview('A funding date is required to verify eligibility.');
-    if (!backfill && (await db.loan.count({ where: { loanNumber: number } })) !== (number === loan.loanNumber ? 1 : 0))
+    if (!backfill && (await db.loan.count({ where: { loanNumber: number } })) !== (number === loan.loanNumber || reviewReceipt?.predecessor ? 1 : 0))
       throw new PilotMatchReview('Multiple portal records use this Arive number.');
     const session = await (options.session ?? ariveLeadershipPilotReadSession)();
     const retainedGuid = validOld && row.enrollmentStatus === 'VERIFIED' ? row.ariveGuid : null;
@@ -499,7 +512,7 @@ async function collect(db: typeof prisma, job: Claim, options: Options) {
     const candidate = backfill ? await findPilotAriveCandidate(loan, api) : null;
     if (candidate && !candidate.matched) throw new PilotMatchReview(pilotLinkIssue(candidate.reason));
     if (candidate) number = candidate.ariveLoanId;
-    const linkedLoan = { ...loan, loanNumber: number };
+    let linkedLoan: typeof loan = { ...loan, loanNumber: number };
     const pinned = candidate ?? (validOld || corrected
       ? row
       : canonicalLink?.enrollmentStatus === 'VERIFIED' && canonicalLink.ariveLoanId === number
@@ -521,12 +534,15 @@ async function collect(db: typeof prisma, job: Claim, options: Options) {
     const retryAccess = !!retainedGuid && isPilotFileAccessError(row.lastError);
     if (!guid || row.borrowerAttestation != null || retryAccess || (validOld && row.enrollmentStatus === 'REVIEW')) {
       const found = checkRetainedGuid(await exactMatch(number, api), retryAccess);
-      if (row.borrowerAttestation != null && found !== jsonRecord(row.borrowerAttestation).ariveGuid)
+      if (row.borrowerAttestation != null && !(reviewReceipt?.state === 'REQUESTED' && reviewReceipt.ariveGuid === null) &&
+          found !== jsonRecord(row.borrowerAttestation).ariveGuid)
         throw new PilotMatchReview('The approved Pilot identity has a different permanent file ID.');
       guid = found;
     }
     if (typeof guid !== 'string' || !/^[a-zA-Z0-9-]{1,100}$/.test(guid))
       throw new PilotMatchReview('Missing a valid permanent Arive loan ID.');
+    if (reviewReceipt?.state === 'APPROVED' && !await reviewedOwnerValid(db, row.pipelineId, number, guid))
+      throw new PilotMatchReview('The reviewed Pilot file owner changed.');
     if (!(await practiceEligibility(db, row.pipeline, number, guid)).allowed) {
       excluded = true;
       throw new PilotMatchReview('Registered practice file.');
@@ -538,12 +554,24 @@ async function collect(db: typeof prisma, job: Claim, options: Options) {
       throw new Error('REGRESSED');
     if (row.collectedAt && isMiddleNamePilotLink(row.identityHash) && number === row.ariveLoanId && guid !== row.ariveGuid)
       throw new PilotMatchReview('The permanent Arive file ID for the previously corroborated loan changed.');
-    const proof = corrected || candidate ? verifyPilotAriveCandidate(linkedLoan, details, guid, { previouslyVerified: !!validOld }) : null;
+    if (reviewReceipt?.state === 'REQUESTED') {
+      proposal = proposeFileReview(reviewReceipt, loan, scope, details, guid, clock());
+      throw new PilotMatchReview(proposal ? 'Private Pilot evidence collected. Awaiting match review.' : 'The Pilot review request expired or changed.');
+    }
+    if (reviewReceipt) {
+      const reviewed = reviewedSourceLoan(reviewReceipt, loan, scope, details, guid);
+      if (!reviewed) throw new PilotMatchReview('The reviewed borrower, branch or originator evidence changed.');
+      linkedLoan = { ...linkedLoan, borrowerFirstName: reviewed.borrowerFirstName, borrowerLastName: reviewed.borrowerLastName,
+        loanOfficer: { ...linkedLoan.loanOfficer, email: reviewed.loanOfficer.email },
+        secondaryLoanOfficer: reviewed.secondaryLoanOfficer ? linkedLoan.secondaryLoanOfficer : null };
+    }
+    const legacyAttestation = reviewReceipt ? null : row.borrowerAttestation;
+    const proof = !reviewReceipt && (corrected || candidate) ? verifyPilotAriveCandidate(linkedLoan, details, guid, { previouslyVerified: !!validOld }) : null;
     if (proof && !proof.matched) throw new PilotMatchReview(pilotLinkIssue(proof.reason));
     const { identity, middleName, expected, evidenceIssues } = inspectPilotBorrower(details, linkedLoan, {
       ariveGuid: guid,
       verifiedOriginatorEmail: pinned?.verifiedOriginatorEmail,
-    }, { record: row.borrowerAttestation, scope: { pipelineId: row.pipelineId, revision: job.revision } });
+    }, { record: legacyAttestation, scope });
     if (identity.issues.length === 1 && identity.issues[0] === 'BORROWER_NAME') {
       checkedBorrowerEvidence = true;
       const explanation = evidenceIssues.map(issue => issue[0].toUpperCase() + issue.slice(1) + '.').join(' ');
@@ -571,6 +599,10 @@ async function collect(db: typeof prisma, job: Claim, options: Options) {
       if (conflictsWithAttestation(current) || stableAriveValue(current.borrowerAttestation) !== stableAriveValue(row.borrowerAttestation) ||
           (current.borrowerAttestation != null && await tx.loan.count({where: { loanNumber: number }}) !== 1))
         throw new PilotMatchReview('The approved Pilot identity or loan number uniqueness changed before publication.');
+      if (reviewReceipt && (current.identityHash !== row.identityHash || current.ariveLoanId !== number ||
+          current.ariveGuid !== permanentGuid || !reviewInScope(reviewReceipt, current.pipeline.loan, scope) ||
+          !await reviewedOwnerValid(tx, row.pipelineId, number, permanentGuid)))
+        throw new PilotMatchReview('The reviewed Pilot link changed before publication.');
       if ((middleName || proof) && corroboratedPilotIdentityHash(loan) !== corroboratedPilotIdentityHash(current.pipeline.loan)) {
         await tx.pilotAriveProjection.updateMany({ where: owner, data: { leaseUntil: null, leaseToken: null } });
         return 'held' as const;
@@ -581,13 +613,14 @@ async function collect(db: typeof prisma, job: Claim, options: Options) {
         throw new PilotMatchReview('This Arive file is reserved or already linked. Check both loan numbers.');
       const projected = leadershipPilotProjection({
         current: current.pipeline,
-        loan: { ...current.pipeline.loan, loanNumber: number },
+        loan: reviewReceipt ? linkedLoan : { ...current.pipeline.loan, loanNumber: number },
+        reviewedStaffLoan: reviewReceipt ? current.pipeline.loan : undefined,
         prior: validOld || (middleName && current.collectedAt && isMiddleNamePilotLink(current.identityHash) && current.ariveGuid === permanentGuid &&
           current.connectionRevision?.getTime() === job.revision.getTime()) ? current : null,
         previousVersion: current.projectionVersion,
         guid: permanentGuid,
         details,
-        attestation: { record: current.borrowerAttestation, scope: { pipelineId: row.pipelineId, revision: job.revision } },
+        attestation: { record: legacyAttestation, scope },
         trackers,
         notes,
         now,
@@ -610,7 +643,7 @@ async function collect(db: typeof prisma, job: Claim, options: Options) {
               }
             : {}),
           ariveLoanId: number,
-          identityHash: proof ? correctedPilotIdentityHash(current.pipeline.loan, number, permanentGuid)
+          identityHash: proof || reviewReceipt ? correctedPilotIdentityHash(current.pipeline.loan, number, permanentGuid)
             : middleName ? corroboratedPilotIdentityHash(current.pipeline.loan) : matchHash,
           connectionRevision: job.revision,
           enrollmentStatus: 'VERIFIED',
@@ -658,11 +691,17 @@ async function collect(db: typeof prisma, job: Claim, options: Options) {
         await tx.pilotAriveProjection.updateMany({ where: owner, data: { leaseUntil: null, leaseToken: null } });
         return;
       }
+      if (proposal && (!source || !reviewInScope(proposal, source.current.pipeline.loan, scope) ||
+          stableAriveValue(source.current.borrowerAttestation) !== stableAriveValue(row.borrowerAttestation))) {
+        await tx.pilotAriveProjection.updateMany({ where: owner, data: { leaseUntil: null, leaseToken: null } });
+        return;
+      }
       const changed = await tx.pilotAriveProjection.updateMany({
         where: owner,
         data: {
           ...(review ? { enrollmentStatus: excluded ? 'EXCLUDED' : 'REVIEW', enrollmentIssue: message } : {}),
-          ...(source && !source.current.collectedAt && !corrected
+          ...(proposal ? { borrowerAttestation: ariveRolloutJson(proposal) } : {}),
+          ...(source && !source.current.collectedAt && !corrected && !reviewReceipt
             ? { ariveLoanId: loan.loanNumber, identityHash: checkedBorrowerEvidence ? corroboratedPilotIdentityHash(loan) : matchHash, connectionRevision: job.revision } : {}),
           lastError: message,
           // One prompt reread when Arive changes mid-collection. Without a hint,
