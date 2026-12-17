@@ -2857,7 +2857,8 @@ export async function queueLeadershipPilotRefresh(input: {pipelineId:string; wat
       return {success:true as const,queued:false as const,reason:queued.reason};
     return {success:false as const,error:queued.reason === 'PAUSED' ? 'Pilot collection is paused.' : 'This file is unavailable for Pilot collection.'};
   }
-  if (!input.watch) after(async ()=>{await runLeadershipPilotCollection({pipelineId:input.pipelineId});});
+  if (!input.watch || ('kickWatch' in queued && queued.kickWatch))
+    after(async ()=>{await runLeadershipPilotCollection({pipelineId:input.pipelineId});});
   return {success:true as const,queued:true as const};
 }
 

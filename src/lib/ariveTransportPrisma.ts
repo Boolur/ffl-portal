@@ -7,6 +7,7 @@ import {
 } from './ariveTransport';
 
 const CONNECTION = 'company';
+const STANDARD_LANE = { kind: { notIn: ['PILOT_FAST_GET', 'PILOT_FAST_GET_RETRY'] } };
 // Keep the largest configurable rolling window so changing the allowance cannot
 // erase previously consumed requests. Each reservation removes only a small batch.
 const REQUEST_RETENTION_MS = 31_536_000_000;
@@ -14,8 +15,24 @@ const REQUEST_CLEANUP_BATCH = 1000;
 type Database = typeof prisma;
 export function sharedAriveTransportEnabled() { return process.env.ARIVE_SHARED_TRANSPORT_ENABLED === 'true'; }
 
-export function createPrismaAriveTransportStore(db: Database = prisma): AriveTransportStore {
+export function createPrismaAriveTransportStore(db: Database = prisma, pinnedRevision?: () => Date | undefined): AriveTransportStore {
   return {
+    reservePilotGet: pinnedRevision ? async ({ id, key, credentialFingerprint, generation, retry }) => {
+      const revision = pinnedRevision();
+      if (!revision) throw new AriveTransportError('NO_CREDENTIALS', 'The Arive connection revision is unavailable.');
+      const [row] = await db.$queryRaw<Array<{ result: string; generation_number: number | null; token_cipher: string | null }>>`
+        SELECT * FROM bisu_pilot_private.reserve_read(
+          ${id}::text, ${key}::text, ${credentialFingerprint}::text, ${generation}::integer,
+          ${revision.toISOString()}::timestamp, ${retry}::boolean)`;
+      if (row?.result === 'FALLBACK') return null;
+      if (row?.result === 'BUSY') throw new AriveTransportError('BUSY', 'Arive Pilot reads are busy. Please retry shortly.', new Date(Date.now() + 1000));
+      if (row?.result === 'CREDENTIALS_CHANGED') throw new AriveTransportError('CREDENTIALS_CHANGED', 'The Arive connection changed before the request.');
+      if (row?.result === 'TOKEN_REQUIRED') throw new AriveTransportError('TOKEN_REQUIRED', 'A current shared Arive token is required.');
+      if (row?.result !== 'OK' || row.generation_number === null || !row.token_cipher) {
+        throw new AriveTransportError('DISABLED', 'Leadership collection was paused or reconfigured.');
+      }
+      return { generation: row.generation_number, encryptedToken: row.token_cipher };
+    } : undefined,
     // Releasing one completed reservation can only reduce active concurrency.
     // Keep its budget history and first completion intact without taking the
     // global reservation/token lock while other requests are being admitted.
@@ -26,12 +43,16 @@ export function createPrismaAriveTransportStore(db: Database = prisma): AriveTra
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`arive-transport:${CONNECTION}`}))`;
       return work({
         pilotAdmission: async now => {
-          const [row] = await tx.$queryRaw<Array<AriveRuntime & { pilotGeneration: number | null; active: number }>>`
-            SELECT r.*,CASE WHEN c.enabled THEN c.generation END AS "pilotGeneration",
+          const [row] = await tx.$queryRaw<Array<AriveRuntime & { pilotGeneration: number | null; active: number; configRevision: Date | null }>>`
+            SELECT r.*,CASE WHEN c.enabled THEN c.generation END AS "pilotGeneration", cfg."updatedAt" AS "configRevision",
               (SELECT COUNT(*)::int FROM "AriveTransportRequest" q WHERE q."connectionId"=r.id
                 AND q."finishedAt" IS NULL AND q."leaseUntil">${now}) AS active
             FROM "AriveConnectionRuntime" r LEFT JOIN "PilotAriveControl" c ON c.id=r.id
+            LEFT JOIN "AriveIntegrationConfig" cfg ON cfg.id=r.id
             WHERE r.id=${CONNECTION}`;
+          if (pinnedRevision && row?.configRevision?.getTime() !== pinnedRevision()?.getTime()) {
+            throw new AriveTransportError('CREDENTIALS_CHANGED', 'The Arive connection changed before the request.');
+          }
           return { runtime: row ?? null, generation: row?.pilotGeneration ?? null, active: row?.active ?? 0 };
         },
         leadershipPilotGeneration: async () => {
@@ -40,11 +61,11 @@ export function createPrismaAriveTransportStore(db: Database = prisma): AriveTra
         },
         runtime: () => tx.ariveConnectionRuntime.findUnique({ where: { id: CONNECTION } }),
         updateRuntime: async patch => { await tx.ariveConnectionRuntime.update({ where: { id: CONNECTION }, data: patch }); },
-        recentRequests: async (key, since) => {
-          const result = await tx.ariveTransportRequest.aggregate({ where: { connectionId: CONNECTION, keyFingerprint: key, startedAt: { gt: since } }, _count: { _all: true }, _min: { startedAt: true } });
+        recentRequests: async (key, since, localOperatorOnly) => {
+          const result = await tx.ariveTransportRequest.aggregate({ where: { connectionId: CONNECTION, keyFingerprint: key, startedAt: { gt: since }, ...(localOperatorOnly && STANDARD_LANE) }, _count: { _all: true }, _min: { startedAt: true } });
           return { count: result._count._all, oldest: result._min.startedAt };
         },
-        activeRequests: now => tx.ariveTransportRequest.count({ where: { connectionId: CONNECTION, finishedAt: null, leaseUntil: { gt: now } } }),
+        activeRequests: now => tx.ariveTransportRequest.count({ where: { connectionId: CONNECTION, finishedAt: null, leaseUntil: { gt: now }, ...STANDARD_LANE } }),
         createRequest: async request => {
           const cutoff = new Date(request.startedAt.getTime() - REQUEST_RETENTION_MS);
           // Keep cleanup and reservation under the same admission lock, with
@@ -67,12 +88,13 @@ export function createPrismaAriveTransportStore(db: Database = prisma): AriveTra
   };
 }
 
-async function savedCredentials(db: Database, encryptionSecret: string): Promise<TransportCredentials> {
-  const config = await db.ariveIntegrationConfig.findUnique({ where: { id: CONNECTION }, select: { encryptedCredentials: true } });
+async function savedCredentials(db: Database, encryptionSecret: string, onRevision?: (revision: Date) => void): Promise<TransportCredentials> {
+  const config = await db.ariveIntegrationConfig.findUnique({ where: { id: CONNECTION }, select: { encryptedCredentials: true, updatedAt: true } });
   if (!config) throw new AriveTransportError('NO_CREDENTIALS', 'Connect the branch Arive credentials before enabling synchronization.');
   try {
     const value = JSON.parse(decryptAriveCredentials(config.encryptedCredentials, encryptionSecret)) as TransportCredentials;
     if (typeof value.clientId !== 'string' || !value.clientId || typeof value.secret !== 'string' || !value.secret || typeof value.apiKey !== 'string' || !value.apiKey) throw new Error('Invalid credentials');
+    onRevision?.(config.updatedAt);
     return value;
   } catch { throw new AriveTransportError('NO_CREDENTIALS', 'Arive credentials could not be decrypted. Reconnect the branch credentials.'); }
 }
@@ -138,8 +160,8 @@ export async function getAriveTransportMetrics(deps: { db?: Database; now?: () =
     try { quota = assertAriveTransportReady(runtime, key, now); }
     catch (error) { return { ...base, reason: error instanceof AriveTransportError ? error.message : 'Arive request controls are unavailable.' }; }
     const [recent, activeRequests] = await Promise.all([
-      db.ariveTransportRequest.aggregate({ where: { connectionId: CONNECTION, keyFingerprint: key, startedAt: { gt: new Date(now.getTime() - quota.seconds * 1000) } }, _count: { _all: true }, _min: { startedAt: true } }),
-      db.ariveTransportRequest.count({ where: { connectionId: CONNECTION, finishedAt: null, leaseUntil: { gt: now } } }),
+      db.ariveTransportRequest.aggregate({ where: { connectionId: CONNECTION, keyFingerprint: key, startedAt: { gt: new Date(now.getTime() - quota.seconds * 1000) }, ...(runtime!.allowanceSource === 'OPERATOR_AUTHORIZED' && STANDARD_LANE) }, _count: { _all: true }, _min: { startedAt: true } }),
+      db.ariveTransportRequest.count({ where: { connectionId: CONNECTION, finishedAt: null, leaseUntil: { gt: now }, ...STANDARD_LANE } }),
     ]);
     const used = recent._count._all;
     const cooldown = runtime!.cooldownUntil && runtime!.cooldownUntil > now ? runtime!.cooldownUntil.getTime() : 0;
@@ -193,7 +215,7 @@ export async function configureAriveOperatorBudget(input: { requestsPerMinute: n
 }
 
 /** Saved calls switch as one connection; explicit-credential tests remain uncached. */
-export async function sharedAriveSessionIfEnabled(parseJson: AriveTransportOptions['parseJson'], options: { provided?: TransportCredentials; readOnly?: boolean; required?: boolean; leadershipPilot?: boolean } = {}) {
+export async function sharedAriveSessionIfEnabled(parseJson: AriveTransportOptions['parseJson'], options: { provided?: TransportCredentials; readOnly?: boolean; required?: boolean; leadershipPilot?: boolean; beforeSend?: () => Promise<void> } = {}) {
   if (!sharedAriveTransportEnabled()) {
     if (options.required) throw new AriveTransportError('DISABLED', 'Shared Arive request controls have not been activated for this deployment.');
     return null;
@@ -203,9 +225,11 @@ export async function sharedAriveSessionIfEnabled(parseJson: AriveTransportOptio
     throw new AriveTransportError('DISABLED', 'Shared Arive request controls are not enabled.');
   }
   const secret = process.env.NEXTAUTH_SECRET ?? '';
+  let revision: Date | undefined;
   return createAriveTransportSession({
-    store: createPrismaAriveTransportStore(), credentials: options.provided ? async () => options.provided! : () => savedCredentials(prisma, secret),
+    store: createPrismaAriveTransportStore(prisma, options.leadershipPilot ? () => revision : undefined),
+    credentials: options.provided ? async () => options.provided! : () => savedCredentials(prisma, secret, stamp => { revision ??= stamp; }),
     encryptionSecret: secret, encrypt: value => encryptAriveCredentials(value, secret), decrypt: value => decryptAriveCredentials(value, secret),
-    parseJson, freshAuthentication: Boolean(options.provided), readOnly: options.readOnly, leadershipPilot: options.leadershipPilot,
+    parseJson, freshAuthentication: Boolean(options.provided), readOnly: options.readOnly, leadershipPilot: options.leadershipPilot, beforeSend: options.beforeSend,
   });
 }

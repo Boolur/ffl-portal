@@ -22,6 +22,8 @@ import { readPilotPackage } from './submissionPilot';
 import { diagnosticSourceSelect } from './ariveDiagnosticSource';
 import { previousPilotReview, priorPilotDiagnostics } from './ariveLeadershipPilotReview';
 
+import { claimExpedited, pilotLanes, pilotSource, pilotTiming, type PilotLane } from './arivePilotScheduler';
+
 const CONNECTION = 'company';
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -52,6 +54,7 @@ const includeFile = {
     },
   },
 } as const;
+export type PilotFile = Prisma.PilotAriveProjectionGetPayload<{include:typeof includeFile}>;
 type Options = {
   pipelineId?: string;
   deadlineMs?: number;
@@ -209,7 +212,7 @@ async function discover(db: typeof prisma, now: Date) {
       });
       await tx.pilotAriveControl.update({ where: { id: CONNECTION }, data: { revision: { increment: 1 } } });
     }
-    return control.cohortLimit === null;
+    return control.cohortLimit === null && control.accelerated ? 'accelerated' as const : control.cohortLimit === null;
   }, transactionOptions);
 }
 
@@ -286,6 +289,10 @@ export async function requestPilotFileRefresh(
       create: { pipelineId, ariveLoanId: row.loan.loanNumber, ...data },
       update: data,
     });
+    if (options.watch && !reading && control.accelerated && control.cohortLimit === null &&
+        previous?.enrollmentStatus === 'VERIFIED' && !previous.failureCount &&
+        (!previous.lastAttemptAt || +now - +previous.lastAttemptAt >= 10_000))
+      return { queued: true, kickWatch: true } as const;
     return { queued: true } as const;
   });
 }
@@ -408,25 +415,28 @@ async function claim(db: typeof prisma, now: Date, pipelineId: string | undefine
     return { row, revision: capacity.revision, started: now, token, generation: capacity.generation };
   }, transactionOptions);
 }
-type Claim = Exclude<Awaited<ReturnType<typeof claim>>, null | 'occupied'>;
+type Claim = Exclude<Awaited<ReturnType<typeof claim>>, null | 'occupied'> & {
+  reason?: Parameters<typeof pilotTiming>[3]; ordinary?: boolean;
+};
 
 /** Caller holds the collector lock. Both a published snapshot and new review
  * evidence must still describe the same loan, connection and unexpired lease. */
 async function currentPilotSource(tx: Tx, job: Claim, matchHash: string, clock: () => Date) {
   const { row, token } = job;
-  const [publication] = await tx.$queryRaw<Array<{ generation: number; revision: Date }>>`
+  const fresh = job.reason ? await pilotSource(tx, row.pipelineId, token, true) : null;
+  const publication = job.reason ? fresh : (await tx.$queryRaw<Array<{ generation: number; revision: Date }>>`
     SELECT c.generation,a."updatedAt" AS revision
     FROM "AriveIntegrationConfig" a JOIN "PilotAriveControl" c ON c.id=a.id
     CROSS JOIN "ProcessingPipelineLoan" p JOIN "Loan" l ON l.id=p."loanId"
     WHERE a.id=${CONNECTION} AND c.enabled AND p.id=${row.pipelineId} AND l.id=${row.pipeline.loan.id}
-    FOR SHARE OF a,p,l`;
-  const current = await tx.pilotAriveProjection.findUnique({ where: { pipelineId: row.pipelineId }, include: includeFile });
+    FOR SHARE OF a,p,l`)[0];
+  const current = job.reason ? fresh?.row : await tx.pilotAriveProjection.findUnique({ where: { pipelineId: row.pipelineId }, include: includeFile });
   const now = clock();
   if (!publication || publication.generation !== job.generation || +publication.revision !== +job.revision ||
-      !current || current.leaseToken !== token || !current.leaseUntil || current.leaseUntil <= now ||
+      !current || current.pipeline.loan.id !== row.pipeline.loan.id || current.leaseToken !== token || !current.leaseUntil || current.leaseUntil <= now ||
       current.projectionVersion !== row.projectionVersion || pilotIdentityHash(current.pipeline.loan) !== matchHash ||
       (!isEligible(current.pipeline, now) && !row.manualRefreshRequestedAt && jsonRecord(current.routingProvenance).kind !== 'ARCHIVE')) return null;
-  return {current, now};
+  return {current, now, ordinary: fresh?.ordinary};
 }
 
 async function collect(db: typeof prisma, job: Claim, options: Options) {
@@ -447,7 +457,11 @@ async function collect(db: typeof prisma, job: Claim, options: Options) {
   let excluded = false;
   let checkedBorrowerEvidence = false;
   try {
-    const practice = await practiceEligibility(db, row.pipeline, loan.loanNumber);
+    // Only exact, previously verified pins can use the joined practice check.
+    // New, reviewed and corrected links keep their full independent checks.
+    const ordinary = !!(job.ordinary && validOld && row.enrollmentStatus === 'VERIFIED' && row.ariveGuid &&
+      !row.borrowerAttestation && !corrected && loan.loanNumber === row.ariveLoanId);
+    const practice = ordinary ? { allowed:true, guid:null } : await practiceEligibility(db, row.pipeline, loan.loanNumber);
     if (!practice.allowed) {
       excluded = true;
       throw new PilotMatchReview('Registered practice file.');
@@ -472,7 +486,7 @@ async function collect(db: typeof prisma, job: Claim, options: Options) {
     if (!backfill && !/^\d{1,15}$/.test(number)) throw new PilotMatchReview('Missing a confirmed numeric Arive loan number.');
     if (row.pipeline.sheet === 'FUNDING' && !row.pipeline.fundedAt)
       throw new PilotMatchReview('A funding date is required to verify eligibility.');
-    if (!backfill && (await db.loan.count({ where: { loanNumber: number } })) !== (number === loan.loanNumber || reviewReceipt?.predecessor ? 1 : 0))
+    if (!ordinary && !backfill && (await db.loan.count({ where: { loanNumber: number } })) !== (number === loan.loanNumber || reviewReceipt?.predecessor ? 1 : 0))
       throw new PilotMatchReview('Multiple portal records use this Arive number.');
     const session = await (options.session ?? ariveLeadershipPilotReadSession)();
     const retainedGuid = validOld && row.enrollmentStatus === 'VERIFIED' ? row.ariveGuid : null;
@@ -543,7 +557,7 @@ async function collect(db: typeof prisma, job: Claim, options: Options) {
       throw new PilotMatchReview('Missing a valid permanent Arive loan ID.');
     if (reviewReceipt?.state === 'APPROVED' && !await reviewedOwnerValid(db, row.pipelineId, number, guid))
       throw new PilotMatchReview('The reviewed Pilot file owner changed.');
-    if (!(await practiceEligibility(db, row.pipeline, number, guid)).allowed) {
+    if (!(ordinary && guid === row.ariveGuid) && !(await practiceEligibility(db, row.pipeline, number, guid)).allowed) {
       excluded = true;
       throw new PilotMatchReview('Registered practice file.');
     }
@@ -589,9 +603,15 @@ async function collect(db: typeof prisma, job: Claim, options: Options) {
       throw new PilotSourceChanged('Arive loan details changed during this read. The last complete snapshot was retained.');
     const permanentGuid = guid;
     return await db.$transaction(async (tx) => {
-      await lock(tx);
+      // Independent pinned publications share the pause fence. Discovery,
+      // operator changes and new/reviewed identities still take it exclusively.
+      if (ordinary) await tx.$executeRaw`SELECT pg_advisory_xact_lock_shared(hashtext('arive-leadership-pilot'))`;
+      else await lock(tx);
       const source = await currentPilotSource(tx, job, matchHash, clock);
-      if (!source || !(await practiceEligibility(tx, source.current.pipeline, number, permanentGuid)).allowed) {
+      const stillOrdinary = ordinary && source?.ordinary && source.current.ariveGuid === permanentGuid &&
+        source.current.ariveLoanId === number && source.current.enrollmentStatus === 'VERIFIED' &&
+        source.current.identityHash === row.identityHash;
+      if (!source || (ordinary ? !stillOrdinary : !(await practiceEligibility(tx, source.current.pipeline, number, permanentGuid)).allowed)) {
         await tx.pilotAriveProjection.updateMany({ where: owner, data: { leaseUntil: null, leaseToken: null } });
         return 'held' as const;
       }
@@ -649,6 +669,7 @@ async function collect(db: typeof prisma, job: Claim, options: Options) {
           enrollmentStatus: 'VERIFIED',
           enrollmentIssue: null,
           collectedAt: now,
+          ...(job.reason ? pilotTiming(row, started, now, job.reason) : {}),
           sourceModifiedAt,
           lastError: null,
           failureCount: 0,
@@ -737,6 +758,7 @@ export async function runLeadershipPilotCollection(options: Options = {}) {
     deferred = 0;
   let stopAdmission = false;
   let fullPipeline = false;
+  let accelerated = false;
   let nextHintScanMs = 0;
   const deadlineMs = options.deadlineMs ?? Date.now() + 110_000;
   const handoffUntil = Math.min(deadlineMs - 30_000, Date.now() + 55_000);
@@ -754,8 +776,13 @@ export async function runLeadershipPilotCollection(options: Options = {}) {
     }
   }
   if (!options.pipelineId) {
-    fullPipeline = (await discover(db, now())) === true;
+    const mode = await discover(db, now());
+    accelerated = mode === 'accelerated';
+    fullPipeline = accelerated || mode === true;
     await scanRecentChanges();
+  } else {
+    const control = await db.pilotAriveControl.findUnique({ where: { id: CONNECTION } });
+    accelerated = !!control?.accelerated && control.cohortLimit === null;
   }
   // Only a scheduled, full-volume worker scans between cron starts. Stop its
   // timer immediately when the file lanes drain. Each scan still requires the
@@ -799,7 +826,7 @@ export async function runLeadershipPilotCollection(options: Options = {}) {
     }
     return false;
   }
-  async function drain(preferWatched: boolean, admissionIndex = 0) {
+  async function drain(preferWatched: boolean, admissionIndex = 0, lane: PilotLane = 'priority') {
     // The transport checks the saved credentials, current token, generation,
     // global HTTP slots and provider limits at every request. Reuse its session
     // in this sequential lane to avoid starting a new one for each loan.
@@ -809,15 +836,16 @@ export async function runLeadershipPilotCollection(options: Options = {}) {
       throw error;
     });
     while (!stopAdmission && Date.now() < deadlineMs - 30_000 && checked < 500) {
-      const job = await claim(db, now(), options.pipelineId, preferWatched, admissionTurns[admissionIndex]);
+      const job = accelerated ? await claimExpedited(db, options.pipelineId, lane)
+        : await claim(db, now(), options.pipelineId, preferWatched, admissionTurns[admissionIndex]);
       if (job === 'occupied') {
         if (options.pipelineId || Date.now() >= handoffUntil) break;
-        handoff ??= waitForHandoff().finally(() => { handoff = undefined; });
+        handoff ??= (accelerated ? sleep(5_000).then(() => true) : waitForHandoff()).finally(() => { handoff = undefined; });
         if (!await handoff) break;
         continue;
       }
       if (!job) {
-        if (!preferWatched || options.pipelineId) break;
+        if (accelerated || !preferWatched || options.pipelineId) break;
         // A small cohort can finish every due job between cron ticks. Wake
         // once its next verified file is due instead of waiting a full minute.
         // Overlapping invocations still compete through the same locked claim.
@@ -855,12 +883,11 @@ export async function runLeadershipPilotCollection(options: Options = {}) {
       if (options.pipelineId) break;
     }
   }
-  // At full volume, overlap the database checks and publication of two
-  // additional files with the two globally reserved provider HTTP slots.
-  // Each pair has one priority lane and one fair enrollment/sweep lane.
-  const lanes = [drain(true)];
-  if (!options.pipelineId) lanes.push(drain(false));
-  if (fullPipeline) lanes.push(drain(true), drain(false, 2));
+  // Each cron shares admission with earlier invocations. The database ramps
+  // file slots separately from HTTP slots, keeping room for targeted reads.
+  const lanes = accelerated && fullPipeline ? pilotLanes.map(lane => drain(false, 0, lane)) : [drain(true)];
+  if (!accelerated && !options.pipelineId) lanes.push(drain(false));
+  if (!accelerated && fullPipeline) lanes.push(drain(true), drain(false, 2));
   const hints = followRecentChanges();
   const completed = await Promise.allSettled(lanes).finally(() => hintTimer.abort());
   await hints;

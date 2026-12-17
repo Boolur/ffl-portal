@@ -19,12 +19,16 @@ export type AriveTransportTransaction = {
   pilotAdmission?(now: Date): Promise<{ runtime: AriveRuntime | null; generation: number | null; active: number }>;
   runtime(): Promise<AriveRuntime | null>;
   updateRuntime(patch: Partial<AriveRuntime>): Promise<void>;
-  recentRequests(key: string, since: Date): Promise<{ count: number; oldest: Date | null }>;
+  recentRequests(key: string, since: Date, localOperatorOnly?: boolean): Promise<{ count: number; oldest: Date | null }>;
   activeRequests(now: Date): Promise<number>;
   createRequest(request: AriveRequestReservation): Promise<void>;
 };
 export type AriveTransportStore = {
   transaction<T>(work: (tx: AriveTransportTransaction) => Promise<T>): Promise<T>;
+  // Only offered by a store that verifies the pinned credential revision, Pilot
+  // generation and shared token at reservation time. Null uses normal admission.
+  reservePilotGet?(input: { id: string; key: string; credentialFingerprint: string; generation: number | null; retry: boolean }):
+    Promise<{ generation: number; encryptedToken: string } | null>;
   // Completion only releases this reservation; it does not alter budget history.
   finishRequest(id: string, finishedAt: Date, status: number | null, responseMs?: number): Promise<void>;
 };
@@ -100,6 +104,7 @@ export type AriveTransportOptions = {
   freshAuthentication?: boolean;
   readOnly?: boolean;
   leadershipPilot?: boolean;
+  beforeSend?: () => Promise<void>;
 };
 
 export async function createAriveTransportSession(options: AriveTransportOptions) {
@@ -115,7 +120,7 @@ export async function createAriveTransportSession(options: AriveTransportOptions
   async function request<T>(c: TransportCredentials, kind: string, run: (recordStatus: (response: Response) => Promise<void>, reservedToken: string | null) => Promise<T>): Promise<T> {
     const key = fingerprint(c, 'key');
     const id = randomUUID();
-    const reserve = () => options.store.transaction(async tx => {
+    const reserveStandard = () => options.store.transaction(async tx => {
       const now = clock();
       const admission = options.leadershipPilot && tx.pilotAdmission ? await tx.pilotAdmission(now) : null;
       const runtime = admission ? admission.runtime : await tx.runtime();
@@ -139,7 +144,10 @@ export async function createAriveTransportSession(options: AriveTransportOptions
       if (runtime!.cooldownUntil && runtime!.cooldownUntil > now) throw new AriveTransportError('COOLDOWN', 'Arive requests are paused until the provider cooldown ends.', runtime!.cooldownUntil);
       if ((admission ? admission.active : await tx.activeRequests(now)) >= 2) throw new AriveTransportError('BUSY', 'Two Arive requests are already running. Please retry shortly.', new Date(now.getTime() + 1000));
       for (const rollingQuota of quotas) {
-        const recent = await tx.recentRequests(key, new Date(now.getTime() - rollingQuota.seconds * 1000));
+        // Only the local operator ceiling has a separate Pilot lane. Every
+        // provider-confirmed or header-reported window includes both lanes.
+        const local = rollingQuota === quota && runtime!.allowanceSource === 'OPERATOR_AUTHORIZED';
+        const recent = await tx.recentRequests(key, new Date(now.getTime() - rollingQuota.seconds * 1000), local);
         if (recent.count >= rollingQuota.allowance) throw new AriveTransportError('BUDGET_EXHAUSTED', 'The reserved Arive request allowance has been reached. Please retry after the window resets.', new Date((recent.oldest?.getTime() ?? now.getTime()) + rollingQuota.seconds * 1000 + 1));
       }
       let reservedToken: string | null = null;
@@ -156,6 +164,29 @@ export async function createAriveTransportSession(options: AriveTransportOptions
       await tx.createRequest({ id, connectionId: 'company', keyFingerprint: key, kind: options.leadershipPilot ? 'PILOT_' + kind : kind, startedAt: now, leaseUntil: new Date(now.getTime() + REQUEST_LEASE_MS), finishedAt: null, statusCode: null });
       return { source: runtime!.allowanceSource, operatorLimit: runtime!.operatorRequestLimit, authorizedAt: runtime!.operatorAuthorizedAt?.getTime() ?? null, reservedToken };
     });
+    const reserve = async () => {
+      if (options.leadershipPilot && options.store.reservePilotGet && (kind === 'GET' || kind === 'GET_RETRY')) {
+        const slot = await options.store.reservePilotGet({
+          id, key, credentialFingerprint: fingerprint(c, 'credentials'), generation: pilotGeneration ?? null, retry: kind === 'GET_RETRY',
+        });
+        if (slot) {
+          // Parallel first reads can race on session initialization.
+          if (pilotGeneration !== undefined && slot.generation !== pilotGeneration) {
+            await options.store.finishRequest(id, clock(), null);
+            throw new AriveTransportError('DISABLED', 'Leadership collection was paused or reconfigured.');
+          }
+          pilotGeneration = slot.generation;
+          let reservedToken = '';
+          try { reservedToken = options.decrypt(slot.encryptedToken); } catch { /* Fail closed. */ }
+          if (!reservedToken) {
+            await options.store.finishRequest(id, clock(), null);
+            throw new AriveTransportError('INVALID_TOKEN', 'The shared Arive token could not be read.');
+          }
+          return { reservedToken, source: undefined, operatorLimit: undefined, authorizedAt: null };
+        }
+      }
+      return reserveStandard();
+    };
     const waitStarted = clock().getTime();
     const reserveWhenAvailable = async () => {
       let refreshed = false;
@@ -182,6 +213,7 @@ export async function createAriveTransportSession(options: AriveTransportOptions
     let responseMs: number | undefined;
     const started = clock().getTime();
     try {
+      if (options.beforeSend) await options.beforeSend();
       return await run(async response => {
         status = response.status;
         responseMs = Math.max(0, clock().getTime() - started);
@@ -228,6 +260,11 @@ export async function createAriveTransportSession(options: AriveTransportOptions
           throw new AriveTransportError('COOLDOWN', 'Arive requests are paused until the provider cooldown ends.', retryAt);
         }
       }, authorization.reservedToken);
+    } catch (error) {
+      // HTTP headers can arrive before an interrupted or malformed JSON body.
+      // An incomplete Pilot read is not a success for the concurrency ramp.
+      if (options.leadershipPilot && kind !== 'AUTH' && status !== null && status >= 200 && status < 300) status = null;
+      throw error;
     } finally {
       await options.store.finishRequest(id, clock(), status, responseMs);
     }
@@ -296,7 +333,7 @@ export async function createAriveTransportSession(options: AriveTransportOptions
   return async (path: string, body?: object, method?: 'PATCH'): ReturnType<Response['json']> => {
     if (!/^\/(?!\/)[^\r\n#]*$/.test(path)) throw new AriveTransportError('INVALID_PATH', 'Invalid Arive request path.');
     if (options.readOnly && (body !== undefined || method !== undefined)) throw new AriveTransportError('READ_ONLY', 'Broader synchronization only reads from Arive.');
-    const c = await options.credentials();
+    const c = options.leadershipPilot && options.store.reservePilotGet ? initialCredentials : await options.credentials();
     const sameCredentials = fingerprint(c, 'credentials') === fingerprint(initialCredentials, 'credentials');
     let accessToken = options.leadershipPilot ? '' : options.freshAuthentication && sameCredentials ? initialToken : await token(c);
     initialCredentials = c; initialToken = accessToken;

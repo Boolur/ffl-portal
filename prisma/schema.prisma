@@ -89,6 +89,12 @@ model PilotAriveControl {
   revision    BigInt   @default(0)
   cohortLimit Int?     @default(10)
   lastHintScanAt DateTime?
+  accelerated Boolean @default(false)
+  acceleratedAt DateTime?
+  fastScanEnabled Boolean @default(false)
+  webhookEnabled Boolean @default(false)
+  webhookState Json @default("{}")
+  webhookCheckedAt DateTime?
   updatedAt   DateTime @updatedAt
 }
 
@@ -117,6 +123,15 @@ model PilotAriveProjection {
   sourceModifiedAt        DateTime?
   lastHintModifiedAt      DateTime?
   hintRequestedAt         DateTime?
+  fastCheckedAt           DateTime?
+  fastLeaseUntil          DateTime?
+  fastLeaseToken          String?
+  fastFailureCount        Int @default(0)
+  lastQueueMs             Int?
+  lastReadMs              Int?
+  lastIntervalMs          Int?
+  lastRefreshReason       String?
+  lastWebhookAt           DateTime?
   renderAcks              PilotAriveRenderAck[]
   sheet                   ProcessingPipelineSheet?
   pipelineStatus          ProcessingPipelineStatus?

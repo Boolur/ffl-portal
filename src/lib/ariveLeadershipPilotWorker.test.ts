@@ -163,6 +163,59 @@ function harness() {
     advanceMs: (milliseconds: number) => { clock = new Date(+clock + milliseconds); },
   };
 }
+describe('accelerated leadership collector', () => {
+  async function accelerated(duringRead?: (h: ReturnType<typeof harness>) => void) {
+    const h = harness();
+    expect((await h.run()).succeeded).toBe(1);
+    h.advance();
+    h.api.mockClear();
+    h.db.task.findUnique.mockClear();
+    h.db.loan.count.mockClear();
+    const started = new Date('2026-04-15T12:00:58Z');
+    const revision = new Date('2026-04-01');
+    Object.assign(h.control,{cohortLimit:null,accelerated:true});
+    let loads = 0;
+    h.db.$queryRaw.mockImplementation(async (parts: TemplateStringsArray,...params: unknown[]) => {
+      if (parts.join('?').includes('bisu_pilot.claim_file')) {
+        Object.assign(h.row,{leaseToken:params[1],leaseUntil:new Date(+started+180_000),lastAttemptAt:started});
+        return [{outcome:'claimed',file_id:'file',generation_id:1,config_at:revision,started,
+          manual_at:new Date(+started-500),hint_at:null,reason:'MANUAL'}];
+      }
+      if (parts.join('?').includes('AS projection')) {
+        if (++loads === 2) duringRead?.(h);
+        if (!h.control.enabled) return [];
+        const {pipeline,...projection} = JSON.parse(JSON.stringify(h.row));
+        const {loan,ariveSync:canonical,...file} = pipeline;
+        return [{projection,pipeline:file,loan,canonical,generation:h.control.generation,revision,ordinary:true}];
+      }
+      throw new Error('Unexpected operation');
+    });
+    return h;
+  }
+  it('rechecks pinned files in four reads, keeps a newly arriving hint and never writes staff tables', async () => {
+    const h = await accelerated(({row}) => { row.hintRequestedAt = new Date('2026-04-15T12:00:59Z'); });
+    expect(await h.run()).toMatchObject({checked:1,succeeded:1});
+    expect(h.api).toHaveBeenCalledTimes(4);
+    expect(h.db.task.findUnique).not.toHaveBeenCalled();
+    expect(h.db.loan.count).not.toHaveBeenCalled();
+    expect(h.row).toMatchObject({lastQueueMs:500,lastReadMs:2000,lastIntervalMs:60_000,
+      lastRefreshReason:'MANUAL',fastFailureCount:0,hintRequestedAt:new Date('2026-04-15T12:00:59Z')});
+    expect(h.pipeline.sheet).toBe('PIPELINE');
+  });
+  it.each(['pause','version','identity','generation'])('holds a publication after a %s change',async action=>{
+    const h = await accelerated(({control,row,pipeline})=>{
+      if(action==='pause') control.enabled=false;
+      if(action==='generation') control.generation++;
+      if(action==='version') row.projectionVersion=100;
+      if(action==='identity') pipeline.loan.loanNumber='909';
+    });
+    const before=h.row.collectedAt;
+    expect((await h.run()).succeeded).toBe(0);
+    expect(h.row.collectedAt).toEqual(before);
+    expect(h.row.leaseToken).toBeNull();
+  });
+});
+
 describe('private reviewed files', () => {
   function reviewed(alias = false, differentOfficer = false) {
     const h = harness();

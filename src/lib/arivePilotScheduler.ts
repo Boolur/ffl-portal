@@ -1,0 +1,103 @@
+import 'server-only';
+import { randomUUID } from 'node:crypto';
+import { Prisma } from '@prisma/client';
+import type { PilotFile } from './ariveLeadershipPilotWorker';
+
+export type PilotLane = 'quiet' | 'priority' | 'sweep' | 'admit';
+export const pilotLanes: PilotLane[] = ['quiet','sweep','priority','admit','priority','sweep','priority','priority'];
+type Tx = Prisma.TransactionClient;
+type Reason = 'MANUAL' | 'CHANGE' | 'WATCH' | 'NEW' | 'ACTIVE' | 'QUIET';
+type Reservation = {
+  outcome: 'claimed'; file_id: string; started: Date; generation_id: number; config_at: Date;
+  manual_at: Date | null; hint_at: Date | null; reason: Reason;
+};
+type Source = {
+  projection: Omit<PilotFile,'pipeline'>;
+  pipeline: Omit<PilotFile['pipeline'],'loan' | 'ariveSync'>;
+  loan: PilotFile['pipeline']['loan'];
+  canonical: PilotFile['pipeline']['ariveSync'];
+  generation: number; revision: Date; ordinary: boolean;
+};
+
+// Postgres to_jsonb encodes timestamps without an offset. BISU stores UTC.
+// Only convert actual row columns, never a note, an attestation or a snapshot.
+function dates<T extends object>(row: T): T {
+  for (const [key,value] of Object.entries(row)) {
+    if (typeof value === 'string' && /(?:At|Until|connectionRevision|dateAssigned)$/.test(key)) {
+      Object.assign(row, { [key]: new Date(value.endsWith('Z') ? value : value + 'Z') });
+    }
+  }
+  return row;
+}
+
+// Same authorization inputs and financial protections as includeFile in the
+// collector. Join once per read, not once per relation. Re-read at publication
+// under a shared collector lock, skipping any Standard row being edited.
+export async function pilotSource(tx: Tx, pipelineId: string, token: string, publishing: boolean) {
+  const [source] = await tx.$queryRaw<Source[]>`
+    SELECT to_jsonb(q) AS projection,to_jsonb(p) AS pipeline,
+      jsonb_build_object('id',l.id,'loanNumber',l."loanNumber",'borrowerName',l."borrowerName",
+        'borrowerFirstName',l."borrowerFirstName",'borrowerLastName',l."borrowerLastName",
+        'borrowerPhone',l."borrowerPhone",'borrowerEmail',l."borrowerEmail",'propertyAddress',l."propertyAddress",
+        'amount',l.amount::text,'program',l.program,'loanOfficer',jsonb_build_object('email',lo.email),
+        'secondaryLoanOfficer',CASE WHEN other.id IS NOT NULL THEN jsonb_build_object('email',other.email) END,
+        'payrollCompRequests',COALESCE((SELECT jsonb_build_array(jsonb_build_object('id',r.id))
+          FROM "PayrollCompRequest" r WHERE r."loanId"=l.id AND
+          (r."paidAt" IS NOT NULL OR r.status IN ('APPROVED','PAID') OR r."fundedImportKey" IS NOT NULL)
+          LIMIT 1),'[]'::jsonb)) AS loan,
+      CASE WHEN s.id IS NOT NULL THEN jsonb_build_object('ariveLoanId',s."ariveLoanId",'ariveGuid',s."ariveGuid",
+        'enrollmentStatus',s."enrollmentStatus",'verifiedOriginatorEmail',s."verifiedOriginatorEmail",
+        'everFunded',s."everFunded") END AS canonical,
+      c.generation,a."updatedAt" AS revision,
+      (COALESCE(t."submissionData"->>'leadershipPilotTest','false')<>'true' AND NOT EXISTS
+        (SELECT FROM "ArivePracticeLoan" x WHERE x."ariveLoanId" IN (l."loanNumber",q."ariveLoanId")
+          OR x."ariveGuid"=q."ariveGuid")) AS ordinary
+    FROM "PilotAriveProjection" q
+    JOIN "ProcessingPipelineLoan" p ON p.id=q."pipelineId" JOIN "Loan" l ON l.id=p."loanId"
+    JOIN "User" lo ON lo.id=l."loanOfficerId" LEFT JOIN "User" other ON other.id=l."secondaryLoanOfficerId"
+    JOIN "Task" t ON t.id=p."sourceTaskId" LEFT JOIN "ArivePipelineSync" s ON s."pipelineId"=p.id
+    JOIN "PilotAriveControl" c ON c.id='company' AND c.enabled AND c.accelerated AND c."cohortLimit" IS NULL
+    JOIN "AriveIntegrationConfig" a ON a.id=c.id
+    WHERE q."pipelineId"=${pipelineId} AND q."leaseToken"=${token} AND q."leaseUntil">timezone('UTC',clock_timestamp())
+    ${publishing ? Prisma.sql`FOR SHARE OF a,p,l SKIP LOCKED FOR UPDATE OF q SKIP LOCKED` : Prisma.empty}`;
+  if (!source) return null;
+  const {projection,pipeline,loan,canonical,generation,revision,ordinary} = source;
+  loan.amount = new Prisma.Decimal(loan.amount);
+  for (const key of ['projectedRevenue','finalRevenue'] as const)
+    if (pipeline[key] != null) pipeline[key] = new Prisma.Decimal(pipeline[key]);
+  const row: PilotFile = { ...dates(projection), pipeline: { ...dates(pipeline), loan, ariveSync: canonical } };
+  return { row, generation, revision, ordinary };
+}
+
+export async function claimExpedited(db: Tx, pipelineId: string | undefined, lane: PilotLane) {
+  const token = randomUUID();
+  const [job] = await db.$queryRaw<(Reservation | {outcome:'occupied'})[]>`
+    SELECT * FROM bisu_pilot.claim_file(${pipelineId ?? null}::text,${token}::text,${lane}::text)`;
+  if (!job) return null;
+  if (job.outcome === 'occupied') return 'occupied' as const;
+  const current = await pilotSource(db,job.file_id,token,false);
+  if (!current || current.generation !== job.generation_id || +current.revision !== +job.config_at) {
+    await db.$executeRaw`UPDATE "PilotAriveProjection" SET "leaseToken"=NULL,"leaseUntil"=NULL,
+      "manualRefreshRequestedAt"=COALESCE("manualRefreshRequestedAt",${job.manual_at}::timestamp),
+      "hintRequestedAt"=COALESCE("hintRequestedAt",${job.hint_at}::timestamp)
+      WHERE "pipelineId"=${job.file_id} AND "leaseToken"=${token}`;
+    return null;
+  }
+  current.row.manualRefreshRequestedAt = job.manual_at;
+  current.row.hintRequestedAt = job.hint_at;
+  return { ...current, token, started: job.started, reason:job.reason };
+}
+
+const elapsed = (end: Date,start: Date) => Math.min(2_147_483_647, Math.max(0,+end - +start));
+export function pilotTiming(row: Pick<PilotFile,'collectedAt'|'manualRefreshRequestedAt'|'hintRequestedAt'|'nextAttemptAt'|'createdAt'>,
+  started: Date, now: Date, reason: Reason) {
+  const queued = row.manualRefreshRequestedAt ?? row.hintRequestedAt ??
+    (reason === 'WATCH' ? null : row.nextAttemptAt ?? row.createdAt);
+  return {
+    lastQueueMs: queued ? elapsed(started,queued) : null,
+    lastReadMs: elapsed(now,started),
+    lastIntervalMs: row.collectedAt ? elapsed(now,row.collectedAt) : null,
+    lastRefreshReason: reason,
+    fastFailureCount: 0,
+  };
+}

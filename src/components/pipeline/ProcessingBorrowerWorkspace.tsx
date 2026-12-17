@@ -383,7 +383,7 @@ export function ProcessingBorrowerWorkspace({
       finally { reading = false; }
     };
     void refresh();
-    const timer = window.setInterval(refresh,15_000);
+    const timer = window.setInterval(refresh,5_000);
     return () => { active = false; window.clearInterval(timer); };
   }, [details?.ariveSync?.pilotPreview, editing, saving, pipelineLoanId]);
 

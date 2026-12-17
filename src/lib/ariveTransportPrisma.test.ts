@@ -1,13 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const mock = vi.hoisted(() => ({
-  config: vi.fn(), runtime: vi.fn(), upsert: vi.fn(), lock: vi.fn(), transaction: vi.fn(), session: vi.fn(),
+  config: vi.fn(), runtime: vi.fn(), upsert: vi.fn(), lock: vi.fn(), transaction: vi.fn(), session: vi.fn(), reserve: vi.fn(),
   aggregate: vi.fn(), count: vi.fn(), expired: vi.fn(), remove: vi.fn(), create: vi.fn(), finish: vi.fn(),
 }));
 vi.mock('server-only', () => ({}));
 vi.mock('@/lib/prisma', () => ({ prisma: {
   ariveIntegrationConfig: { findUnique: mock.config }, ariveConnectionRuntime: { findUnique: mock.runtime, upsert: mock.upsert },
   ariveTransportRequest: { aggregate: mock.aggregate, count: mock.count, updateMany: mock.finish },
-  $transaction: mock.transaction,
+  $transaction: mock.transaction, $queryRaw: mock.reserve,
 } }));
 vi.mock('@/lib/ariveCrypto', async () => import('./ariveCrypto'));
 vi.mock('./ariveTransport', async () => ({ ...await vi.importActual<typeof import('./ariveTransport')>('./ariveTransport'), createAriveTransportSession: mock.session }));
@@ -30,6 +30,38 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllEnvs());
 
 describe('shared transport deployment and quota gates', () => {
+  it('keeps operator capacity separate but counts accelerated Pilot calls against real provider windows', async () => {
+    const at = new Date('2026-11-12T19:00:00Z');
+    await createPrismaAriveTransportStore().transaction(async tx => {
+      await tx.activeRequests(at);
+      await tx.recentRequests('test', at, true);
+      await tx.recentRequests('test', at, false);
+    });
+    const separate = { notIn: ['PILOT_FAST_GET','PILOT_FAST_GET_RETRY'] };
+    expect(mock.count.mock.calls[0][0].where.kind).toEqual(separate);
+    expect(mock.aggregate.mock.calls[0][0].where.kind).toEqual(separate);
+    expect(mock.aggregate.mock.calls[1][0].where).not.toHaveProperty('kind');
+  });
+  it('only binds the database admission function to saved read-only Pilot sessions', async () => {
+    const revision = new Date('2026-11-12T19:00:00Z');
+    mock.config.mockResolvedValue({ ...await mock.config(), updatedAt: revision });
+    await sharedAriveSessionIfEnabled(async r => r.json(), { readOnly: true, leadershipPilot: true });
+    const { store, credentials: get } = mock.session.mock.calls[0][0];
+    await get();
+    mock.reserve.mockResolvedValueOnce([{ result: 'OK', generation_number: 8, token_cipher: 'encrypted' }]);
+    const params = { id: 'request', key: 'key-hash', credentialFingerprint: 'credential-hash', generation: 8, retry: false };
+    await expect(store.reservePilotGet(params)).resolves.toEqual({ generation: 8, encryptedToken: 'encrypted' });
+    expect(mock.reserve.mock.calls[0].slice(1)).toEqual(['request','key-hash','credential-hash',8,revision.toISOString(),false]);
+    for (const code of ['CREDENTIALS_CHANGED','DISABLED','TOKEN_REQUIRED','BUSY']) {
+      mock.reserve.mockResolvedValueOnce([{ result: code }]);
+      await expect(store.reservePilotGet(params)).rejects.toMatchObject({ code });
+    }
+    mock.reserve.mockResolvedValueOnce([{ result: 'FALLBACK' }]);
+    await expect(store.reservePilotGet(params)).resolves.toBeNull();
+    expect(mock.transaction).not.toHaveBeenCalled();
+    await sharedAriveSessionIfEnabled(async r => r.json(), { required: true });
+    expect(mock.session.mock.calls[1][0].store.reservePilotGet).toBeUndefined();
+  });
   it('does not touch new tables or credentials when the deployment gate is disabled', async () => {
     vi.stubEnv('ARIVE_SHARED_TRANSPORT_ENABLED', 'false');
     await expect(sharedAriveSessionIfEnabled(async response => response.json())).resolves.toBeNull();

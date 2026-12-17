@@ -1077,7 +1077,7 @@ export function ProcessingPipelineGrid({
       finally { checking = false; }
     };
     void check();
-    const timer = window.setInterval(check,10_000);
+    const timer = window.setInterval(check,5_000);
     document.addEventListener('visibilitychange',check);
     return () => { cancelled = true; window.clearInterval(timer); document.removeEventListener('visibilitychange',check); };
   }, [active, initialData.pilotMode]);

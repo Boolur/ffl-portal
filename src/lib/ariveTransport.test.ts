@@ -48,6 +48,62 @@ function operatorFixture(limit = 120) {
 }
 
 describe('shared Arive request budget', () => {
+  it('does not count a 200 response with an interrupted body toward Pilot ramp-up', async () => {
+    const h = operatorFixture();
+    const api = await createAriveTransportSession({ ...h.options, leadershipPilot: true, readOnly: true });
+    h.fetcher.mockResolvedValueOnce(new Response('{'));
+    await expect(api('/loans/example')).rejects.toThrow();
+    expect(h.requests.at(-1)).toMatchObject({ finishedAt: new Date(h.now), statusCode: null });
+  });
+  it('uses one pinned reservation per Pilot GET, retries a 401 once and fences concurrent rotation', async () => {
+    const h = operatorFixture();
+    const fast = vi.fn<NonNullable<AriveTransportStore['reservePilotGet']>>(async () =>
+      ({ generation: 1, encryptedToken: h.runtime.encryptedAccessToken! }));
+    h.options.store.reservePilotGet = fast;
+    const credentials = vi.fn(h.options.credentials);
+    const api = await createAriveTransportSession({ ...h.options, credentials, leadershipPilot: true, readOnly: true });
+    const transaction = vi.spyOn(h.options.store, 'transaction');
+    const finish = vi.spyOn(h.options.store, 'finishRequest');
+    credentials.mockClear();
+    await api('/loans/example');
+    expect(credentials).not.toHaveBeenCalled();
+    expect(transaction).not.toHaveBeenCalled();
+    expect(fast.mock.calls[0][0]).toMatchObject({ generation: 1, retry: false, key: h.runtime.quotaKeyFingerprint,
+      credentialFingerprint: h.runtime.credentialFingerprint });
+    expect(finish.mock.calls[0][0]).toBe(fast.mock.calls[0][0].id);
+    h.fetcher.mockResolvedValueOnce(new Response(null, { status: 401 }));
+    await api('/loans/example');
+    expect(fast.mock.calls.map(([call]) => call.retry)).toEqual([false, false, true]);
+    const headers = h.fetcher.mock.calls.filter(([url]) => String(url).endsWith('/loans/example'))
+      .map(([, init]) => new Headers(init?.headers).get('authorization'));
+    expect(new Set(headers).size).toBe(2);
+    fast.mockRejectedValueOnce(new AriveTransportError('CREDENTIALS_CHANGED', 'Rotated'));
+    await expect(api('/loans/example')).rejects.toMatchObject({ code: 'CREDENTIALS_CHANGED' });
+    expect(h.fetcher.mock.calls.filter(([url]) => String(url).endsWith('/loans/example'))).toHaveLength(3);
+  });
+  it('falls back to locked Pilot admission for real provider windows, including reported limits', async () => {
+    const h = operatorFixture();
+    h.options.store.reservePilotGet = vi.fn(async () => null);
+    const api = await createAriveTransportSession({ ...h.options, leadershipPilot: true, readOnly: true });
+    h.runtime.reportedRequestsPerMinute = 2;
+    await expect(api('/loans/example')).rejects.toMatchObject({ code: 'BUDGET_EXHAUSTED' });
+    h.runtime.reportedRequestsPerMinute = null;
+    h.runtime.quotaConfirmedAt = new Date(h.now);
+    h.runtime.providerRequestLimit = 2;
+    await expect(api('/loans/example')).rejects.toMatchObject({ code: 'BUDGET_EXHAUSTED' });
+    expect(h.fetcher).toHaveBeenCalledTimes(1);
+  });
+  it('holds the management reservation through the final guard and releases it on cancellation before POST', async () => {
+    const h = operatorFixture();
+    const beforeSend = vi.fn(async () => {
+      if (h.requests.at(-1)?.kind === 'POST') throw new Error('Cancelled');
+    });
+    const api = await createAriveTransportSession({ ...h.options, beforeSend });
+    await expect(api('/hooks/subscribe', { example: true })).rejects.toThrow('Cancelled');
+    expect(h.requests.at(-1)).toMatchObject({ kind: 'POST', finishedAt: new Date(h.now), statusCode: null });
+    expect(h.fetcher).toHaveBeenCalledTimes(1);
+    expect(beforeSend).toHaveBeenCalledTimes(2);
+  });
   it('resolves a valid Pilot token in the reservation and reauthenticates on expiry or secret rotation', async () => {
     const h = operatorFixture();
     const pilot = await createAriveTransportSession({ ...h.options, leadershipPilot: true, readOnly: true });

@@ -1,6 +1,8 @@
 import { timingSafeEqual } from 'node:crypto';
 import { NextResponse } from 'next/server';
 import { runLeadershipPilotCollection } from '@/lib/ariveLeadershipPilotWorker';
+import { runPilotFastScan } from '@/lib/arivePilotFastScan';
+import { coordinatePilotWebhooks } from '@/lib/arivePilotWebhooks';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 240;
@@ -13,9 +15,16 @@ export async function GET(request: Request) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
   if (process.env.VERCEL_ENV !== 'production') return NextResponse.json({ skipped: true });
-  try {
-    return NextResponse.json(await runLeadershipPilotCollection({ deadlineMs: Date.now() + 180_000 }));
-  } catch {
+  const deadlineMs = Date.now() + 180_000;
+  // Keep the three jobs independent, but await them all before Vercel can
+  // freeze this invocation. Never expose provider or side-job output here.
+  const [collection] = await Promise.allSettled([
+    Promise.resolve().then(() => runLeadershipPilotCollection({ deadlineMs })),
+    Promise.resolve().then(() => runPilotFastScan({ deadlineMs })),
+    Promise.resolve().then(() => coordinatePilotWebhooks()),
+  ]);
+  if (collection.status === 'rejected') {
     return NextResponse.json({ error: 'Pilot collection could not run.' }, { status: 503 });
   }
+  return NextResponse.json(collection.value);
 }
