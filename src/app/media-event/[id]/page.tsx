@@ -48,8 +48,10 @@ function Invitation({ id }: { id: string }) {
 
   return <section className="bisu-media mx-auto w-full max-w-[680px] py-3 sm:py-6" aria-labelledby="invitation-heading">
     <div className="bm-head bm-between flex-wrap">
-      <Link href="/" className="bm-link"><ArrowLeft size={16} /> Back to Overview</Link>
-      <h1 id="invitation-heading" className="bm-line font-semibold"><CalendarDays size={16} /> Event invitation</h1>
+      <Link href="/" className="bm-link"><ArrowLeft size={16} /> Back to Dashboard</Link>
+      <h1 id="invitation-heading" className="bm-line font-semibold"><CalendarDays size={16} />
+        {typeof result === 'object' && result.eventType === 'meeting' ? 'Meeting invitation' : 'Event invitation'}
+      </h1>
     </div>
     <div className="bm-box">
       {result === 'loading' && <div className="bm-empty" role="status">

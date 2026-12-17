@@ -2,6 +2,8 @@
 
 import Link from 'next/link';
 import type { DeskSummary } from '@/lib/dashboardSummary';
+import { CompactQueue } from './CompactQueue';
+import { AdminDesk } from './AdminDesk';
 import {
   Inbox,
   Clock,
@@ -11,15 +13,18 @@ import {
   BellRing,
 } from 'lucide-react';
 
-export function QcOverview({ summary, personalStarted = false }: {
+export function QcOverview({ summary, personalStarted = false, compact = false, adminDesk = false }: {
   summary: DeskSummary;
   personalStarted?: boolean;
+  compact?: boolean;
+  adminDesk?: boolean;
 }) {
   const { newCount, startedCount, waitingMissingCount, loRespondedCount, completedCount } = summary;
 
-  const cards = [
+  const active = [
     {
       id: 'qc-new',
+      deskLabel: 'New requests',
       title: 'New Processing Requests',
       chipLabel: 'New',
       chipClassName: 'border-blue-200 bg-blue-50 text-blue-700 shadow-sm',
@@ -31,6 +36,7 @@ export function QcOverview({ summary, personalStarted = false }: {
     },
     {
       id: 'qc-started',
+      deskLabel: 'In progress',
       title: personalStarted ? 'My Started Processing Requests' : 'Started Processing Requests',
       chipLabel: personalStarted ? 'My Started' : 'Started',
       chipClassName: 'border-sky-200 bg-sky-50 text-sky-700 shadow-sm',
@@ -44,38 +50,50 @@ export function QcOverview({ summary, personalStarted = false }: {
     },
     {
       id: 'qc-waiting-missing',
+      deskLabel: 'Waiting on LO',
       title: 'Waiting Missing/Incomplete',
       chipLabel: 'Pending LO',
       chipClassName: 'border-amber-200 bg-amber-50 text-amber-700 shadow-sm',
       icon: Clock,
       iconClassName: 'bg-amber-100 text-amber-600',
-      subtitle: 'Files waiting on LO follow-up before QC can continue.',
+      subtitle: 'Waiting for the loan officer to send missing or corrected items.',
       count: waitingMissingCount,
       href: '/tasks?bucket=qc-waiting-missing',
     },
     {
       id: 'qc-lo-responded',
+      deskLabel: 'LO replied',
       title: 'LO Responded (Review)',
+      shortLabel: 'LO replied',
       chipLabel: 'Needs Review',
       chipClassName: 'border-violet-200 bg-violet-50 text-violet-700 shadow-sm',
       icon: MessageSquareWarning,
       iconClassName: 'bg-violet-100 text-violet-600',
-      subtitle: 'LO has replied and QC review is required.',
+      subtitle: 'The loan officer replied. Review the updated file.',
       count: loRespondedCount,
       href: '/tasks?bucket=qc-lo-responded',
     },
-    {
-      id: 'qc-completed-requests',
-      title: 'Completed Processing Requests',
-      chipLabel: 'Completed',
-      chipClassName: 'border-emerald-200 bg-emerald-50 text-emerald-700 shadow-sm',
-      icon: CheckCircle2,
-      iconClassName: 'bg-emerald-100 text-emerald-600',
-      subtitle: 'Processing flow finished and marked complete.',
-      count: completedCount,
-      href: '/tasks?bucket=qc-completed-requests',
-    },
   ];
+  const completed = {
+    id: 'qc-completed-requests',
+    title: 'Completed Processing Requests',
+    chipLabel: 'Completed',
+    chipClassName: 'border-emerald-200 bg-emerald-50 text-emerald-700 shadow-sm',
+    icon: CheckCircle2,
+    iconClassName: 'bg-emerald-100 text-emerald-600',
+    subtitle: 'Processing flow finished and marked complete.',
+    count: completedCount,
+    href: '/tasks?bucket=qc-completed-requests',
+  };
+
+  if (adminDesk) return <AdminDesk title="Jr Processing Desk" active={active} completed={completed} />;
+  const cards = [...active, completed];
+  if (compact) return <CompactQueue
+    title="Jr Processing"
+    cards={cards}
+    primary={startedCount ? cards[1] : cards[0]}
+    progress={startedCount ? (personalStarted ? 'in your queue' : 'in progress') : undefined}
+  />;
 
   return (
     <div className="space-y-6">

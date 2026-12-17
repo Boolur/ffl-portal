@@ -4,9 +4,8 @@ import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { decodePortalSession } from '@/lib/sessionGeneration';
 import { mediaWorkspaceAvailable } from '@/lib/mediaFeature';
-import { mediaAccess, mediaAccessFields } from '@/lib/mediaPilot';
+import { hasUiPilot, mediaAccess, mediaAccessFields } from '@/lib/mediaPilot';
 import type { Viewer } from './mediaFeed';
-import { canViewTeamDirectory } from './teamAccess';
 
 const headers = { 'Cache-Control': 'private, no-store' };
 const failure = (status: number, error: string) => NextResponse.json({ error }, { status, headers });
@@ -22,10 +21,9 @@ export async function authorizeMedia(req: NextRequest, invitationId?: string | n
   });
   const access = mediaAccess(user, role);
   if (invitationId != null) {
-    if (!/^[0-9a-f-]{36}$/.test(invitationId) || !user?.active || !canViewTeamDirectory(role) ||
-        !(user.roles.length ? user.roles : [user.role]).includes(role)) return missing();
+    if (!access || !/^[0-9a-f-]{36}$/.test(invitationId)) return missing();
     // This scope always requires an exact, current event match in both feed and RSVP queries.
-    return { id: token.id, editor: false, invitationId, restricted: !access };
+    return { id: token.id, editor: false, invitationId, restricted: !hasUiPilot(user, role) };
   }
   if (!access) return failure(403, 'Access denied.');
   return { id: token.id, editor: access === 'editor' };

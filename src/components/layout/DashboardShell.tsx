@@ -14,6 +14,7 @@ import { DashboardShellContext, useDashboardShellMode } from './DashboardShellCo
 import { dashboardShellIdentity, isPortalWorkspacePath } from '@/lib/dashboardShellRoutes';
 import { MEDIA_WORKSPACE_PATHS } from '@/lib/mediaWorkspaceRoutes';
 import { isAdminIII } from '@/lib/adminTiers';
+import { canViewTeamDirectory } from '@/lib/teamAccess';
 import { invalidateSupportSummary } from '@/lib/supportSummaryLoader';
 import { resetPortalIdentity } from '@/lib/portalLiveUpdates';
 
@@ -230,8 +231,11 @@ export function PersistentDashboardShell({ children, initialRevisions, pilotRole
   const showShell = Boolean(userId) && status !== 'unauthenticated' &&
     activeRole !== UserRole.ONBOARDING && portalRoute;
   if (!showShell) return <DashboardShellContext.Provider value="bare">{children}</DashboardShellContext.Provider>;
+  // The dashboard groups each role's existing links.
+  // The visual treatment never toggles pipeline or submission access.
+  const dashboard = pathname === '/' && canViewTeamDirectory(activeRole);
   const workspace = (
-    <DashboardContent key={identity} uiPilot={pilotRole === activeRole} user={{ name: session?.user?.name || 'User', role: activeRole }}>
+    <DashboardContent key={identity} uiPilot={dashboard || pilotRole === activeRole} user={{ name: session?.user?.name || 'User', role: activeRole }}>
       {children}
     </DashboardContent>
   );

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { safeMediaImage, safeMediaLink, validateMediaInput, type MediaInput } from './media';
+import { isTeamsJoinLink, safeMediaImage, safeMediaLink, validateMediaInput, type MediaInput } from './media';
 
 const sample: MediaInput = {
   kind: 'event', title: 'Holiday lunch', category: 'Community', description: 'Join the team.',
@@ -8,6 +8,25 @@ const sample: MediaInput = {
 };
 
 describe('media input validation', () => {
+  it('requires a Teams join link and an audience for publishing meetings only', () => {
+    const meeting: MediaInput = { ...sample, eventType: 'meeting',
+      audience: { people: ['p1'], roles: [], teams: [], branches: [] } };
+    expect(validateMediaInput({ ...meeting, published: false })).toBeNull();
+    for (const url of ['https://teams.microsoft.com/meet/123456789?p=secret',
+      'https://teams.microsoft.com/l/meetup-join/19%3ameeting_example%40thread.v2/0?context=%7B%7D',
+      'https://teams.cloud.microsoft/meet/123456789', 'https://teams.live.com/meet/123456789']) {
+      expect(isTeamsJoinLink(url)).toBe(true);
+      expect(validateMediaInput({ ...meeting, url })).toBeNull();
+      expect(validateMediaInput({ ...meeting, url, audience: undefined })).toContain('Choose who');
+    }
+    for (const url of ['', 'https://teams.microsoft.com/', 'https://teams.microsoft.com.evil.example/meet/123',
+      'https://teams.microsoft.com@evil.example/meet/123', 'https://teams.microsoft.com/l/chat/0/0',
+      'https://teams.microsoft.com:3030/meet/123', 'http://teams.microsoft.com/meet/123']) {
+      expect(isTeamsJoinLink(url)).toBe(false);
+      expect(validateMediaInput({ ...meeting, url })).toBeTruthy();
+    }
+  });
+
   it('accepts partial drafts but checks all required fields on publish', () => {
     expect(validateMediaInput(sample)).toBeNull();
     for (const kind of ['event', 'contact', 'resource'] as const) {

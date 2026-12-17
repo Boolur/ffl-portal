@@ -1,12 +1,16 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { FileSpreadsheet, Landmark, RefreshCw } from 'lucide-react';
+import { ArrowUpRight, FileSpreadsheet, Landmark, RefreshCw } from 'lucide-react';
 import { PortalLoadingState } from '@/components/layout/PortalLoadingState';
 import { ProcessingPipelineSheet } from '@prisma/client';
 import { getProcessingPipelineSheetCounts } from '@/app/actions/processingPipelineActions';
 import { usePortalRefresh } from '@/lib/usePortalRefresh';
+import overview from './CompactOverview.module.css';
+import styles from './ProcessorPipelineOverview.module.css';
+
+type SheetCounts = Partial<Record<ProcessingPipelineSheet, number>>;
 
 const cards = [
   {
@@ -14,23 +18,61 @@ const cards = [
     label: 'Active Pipeline',
     helper: 'Files currently in Processing',
     icon: FileSpreadsheet,
+    color: overview.blue,
   },
   {
     sheet: ProcessingPipelineSheet.RESTRUCTURE,
     label: 'Restructures',
     helper: 'Files moved for restructuring',
     icon: RefreshCw,
+    color: overview.violet,
   },
   {
     sheet: ProcessingPipelineSheet.FUNDING,
     label: 'Fundings',
     helper: 'Funded and signing records',
     icon: Landmark,
+    color: overview.mint,
   },
 ] as const;
 
-export function ProcessorPipelineOverview() {
-  const [counts, setCounts] = useState<Partial<Record<ProcessingPipelineSheet, number>>>({});
+export function CompactPipelineTotals({ counts, loading, error, refresh }: {
+  counts: SheetCounts;
+  loading: boolean;
+  error: string;
+  refresh: () => void;
+}) {
+  const pending = loading && !error;
+  return (
+    <section className={overview.requests} aria-label="Processing pipeline totals">
+      {pending && <span className="sr-only" role="status">Loading pipeline totals</span>}
+      {error && (
+        <div className={styles.notice} role="status">
+          {error}
+          <button type="button" onClick={refresh}><RefreshCw size={14} aria-hidden /> Retry</button>
+        </div>
+      )}
+      <div className={overview.grid} aria-busy={pending}>
+        {cards.map(({ sheet, label, helper, color, icon: Icon }) => (
+          <Link key={sheet} href="/pipeline" className={overview.tile + ' ' + styles.link}>
+            <span className={overview.icon + ' ' + color} aria-hidden="true"><Icon size={22} /></span>
+            <div className={overview.copy}>
+              <h2 className={styles.label}>{label}</h2>
+              <span className={styles.helper}>{helper}</span>
+            </div>
+            <span className={styles.total}>
+              {pending ? <span className={styles.placeholder} aria-hidden="true" /> : counts[sheet] ?? '-'}
+              <ArrowUpRight className={overview.arrow} size={17} aria-hidden />
+            </span>
+          </Link>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+export function ProcessorPipelineOverview({ compact = false }: { compact?: boolean }) {
+  const [counts, setCounts] = useState<SheetCounts>({});
   const [loading, setLoading] = useState(true);
   const { error, refresh } = usePortalRefresh('overview', async () => {
     const result = await getProcessingPipelineSheetCounts();
@@ -38,6 +80,10 @@ export function ProcessorPipelineOverview() {
     return result.counts;
   }, nextCounts => { setCounts(nextCounts); setLoading(false); });
   useEffect(() => { refresh(); }, [refresh]);
+
+  if (compact) {
+    return <CompactPipelineTotals counts={counts} loading={loading} error={error} refresh={refresh} />;
+  }
 
   return (
     <div className="grid gap-4 md:grid-cols-3">

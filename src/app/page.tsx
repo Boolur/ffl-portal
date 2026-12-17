@@ -17,7 +17,8 @@ export default async function Home() {
   const session = await getServerSession(authOptions);
   if (!session?.user?.id) redirect('/login');
   const sessionUserId = session.user.id;
-  const sessionRole = (session?.user?.activeRole || session?.user?.role || 'LOAN_OFFICER') as UserRole;
+  const selectedRole = session.user.activeRole || session.user.role;
+  const sessionRole = (selectedRole || UserRole.LOAN_OFFICER) as UserRole;
   if (sessionRole === UserRole.ONBOARDING) redirect('/onboarding');
   const sessionRoles = ((session?.user?.roles as UserRole[] | undefined) || [sessionRole]);
   const userFlags = sessionUserId
@@ -31,7 +32,7 @@ export default async function Home() {
         },
       })
     : null;
-  const access = mediaAccess(userFlags, sessionRole);
+  const access = mediaAccess(userFlags, selectedRole);
   // Start before dashboard queries. Suspense streams this separately so a slow
   // feed never delays the request buttons. A failed preload retries via the API.
   const initialFeed = access
@@ -43,7 +44,7 @@ export default async function Home() {
       ? <PortalMedia key={sessionUserId} editor initialFeed={initialFeed} />
       : <p role="status">The Media workspace is currently unavailable.</p>;
   }
-  const mediaEnabled = access === 'pilot';
+  const mediaEnabled = access === 'staff';
   const user = {
     name: session?.user?.name || 'User',
     email: session?.user?.email || '',

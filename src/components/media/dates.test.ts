@@ -41,6 +41,13 @@ describe('Pacific event scheduling', () => {
 });
 
 describe('calendar download', () => {
+  it('preserves the full Teams link including query parameters in Outlook and iCalendar', () => {
+    const url = 'https://teams.microsoft.com/l/meetup-join/19%3ameeting_sample%40thread.v2/0?context=%7B%7D&extra=1';
+    const meeting = { ...party, url, eventType: 'meeting' as const, location: 'Microsoft Teams' };
+    expect(new URL(outlookCalendarUrl(meeting)).searchParams.get('body')).toContain(url);
+    expect(eventFile(meeting).replace(/\r\n /g, '')).toContain(url);
+  });
+
   it('opens a work Outlook draft with UTC instants and safely encoded event details', () => {
     const title = 'Q&A + Giving 🎁 #1 &to=stranger';
     const url = new URL(outlookCalendarUrl({ ...party, title }));

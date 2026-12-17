@@ -1,4 +1,4 @@
-/* Only the authorized Pilot shell adopts the new navigation. */
+/* Shared by staff dashboards and the existing Pilot pages. */
 [data-ui-pilot="on"] {
   --portal-rail-width: 224px;
   --portal-nav-line: #dfe6f0;

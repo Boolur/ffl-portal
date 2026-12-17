@@ -15,7 +15,7 @@ async function request(command?: MediaCommand): Promise<MediaFeed> {
   });
   const data = await result.json().catch(() => null);
   if (result.status === 401 || result.status === 403 || result.status === 404) {
-    throw new AccessError('This view is no longer available. Refresh the dashboard to check your role and Pilot setting.');
+    throw new AccessError('This view is no longer available. Refresh the dashboard to check your current role.');
   }
   if (!result.ok || !Array.isArray(data?.items)) throw new Error(data?.error || 'Could not load the latest updates. Please try again.');
   return data;
@@ -52,7 +52,7 @@ function Workspace({ editor = false, initialFeed }: Props) {
   }, []);
   useEffect(() => {
     const state = requests.current;
-    // A navigation back to Overview may restore an older server response.
+    // Returning to the dashboard may restore an older server response.
     // Refresh that in place without doubling reads on a fresh page load.
     if (!initial?.loadedAt || Date.now() - initial.loadedAt > 5000) void refresh();
     const clock = window.setInterval(refresh, 90000);

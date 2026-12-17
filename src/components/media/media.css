@@ -126,6 +126,12 @@ button.bm-row:hover { background: #f6f9ff; }
 .bm-filters button { padding: 9px 13px; border-radius: 8px; }
 .bm-filters button[aria-pressed=true] { color: var(--bm-blue); background: #eaf2ff; }
 .bm-filters button:hover { background: #f1f5f9; }
+.bm-meeting { display: flex; align-items: center; padding-right: 15px; gap: 10px; }
+.bm-meeting + .bm-meeting { border-top: 1px solid #edf1f6; }
+.bm-meeting .bm-row { flex: 1; min-width: 0; padding: 13px 15px; }
+.bm-meeting .bm-thumb { width: 71px; height: 48px; }
+.bm-teams-link { color: #433ca5; background: #f1f0ff; border-color: #e0dffd; }
+.bm-teams-link:hover { background: #e8e6ff; color: #302c8b; }
 .bm-badges { font-size: 12px; color: var(--bm-muted); margin-bottom: 4px; }
 .bm-badges svg { color: #d88900; }
 .bm-published,.bm-draft { font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 14px; }
@@ -161,12 +167,16 @@ button.bm-row:hover { background: #f6f9ff; }
   .bm-calendar { order: 2; }
   .bm-column { display: contents; }
   .bm-grid > :nth-child(4) > section { order: 3; }
-  .bm-column > section:nth-child(2) { order: 3; }
+  .bm-column:not(.bm-schedule) > section:nth-child(2) { order: 3; }
   .bm-hero { min-height: 302px; }
   .bm-hero-copy { width: 54%; }
   .bm-banner .bm-art { width: 52%; }
 }
 @container media (max-width: 615px) {
+  .bm-meeting { flex-wrap: wrap; padding: 0; gap: 0; }
+  .bm-meeting .bm-row { flex-basis: 100%; gap: 10px; padding: 12px; }
+  .bm-meeting .bm-thumb { width: 54px; height: 42px; }
+  .bm-meeting .bm-teams-link { margin: 0 12px 12px 76px; }
   .bm-welcome-admin { grid-template-columns: minmax(0,1fr); }
   .bm-welcome-tools { padding: 15px 17px; }
   .bisu-media h2 { font-size: 20px; }

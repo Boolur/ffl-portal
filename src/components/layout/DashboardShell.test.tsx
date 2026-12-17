@@ -16,6 +16,7 @@ vi.mock('@/lib/impersonation', () => ({ useImpersonation: () => ({ activeRole: s
 vi.mock('@/lib/dashboardShellRoutes', async () => import('../../lib/dashboardShellRoutes'));
 vi.mock('@/lib/mediaWorkspaceRoutes', async () => import('../../lib/mediaWorkspaceRoutes'));
 vi.mock('@/lib/adminTiers', async () => import('../../lib/adminTiers'));
+vi.mock('@/lib/teamAccess', async () => import('../../lib/teamAccess'));
 vi.mock('@/lib/supportSummaryLoader', () => ({ invalidateSupportSummary: vi.fn() }));
 vi.mock('@/lib/portalLiveUpdates', () => ({ resetPortalIdentity: vi.fn() }));
 vi.mock('./Sidebar', () => ({ Sidebar: () => <aside data-test="sidebar" /> }));
@@ -64,6 +65,16 @@ describe('persistent portal shell', () => {
     expect(render()).not.toContain('data-test="sidebar"');
     expect(render()).not.toContain('Page contents');
   });
+
+  it.each(['LOAN_OFFICER', 'LOA', 'PROCESSOR_SR', 'PROCESSING_MANAGER', 'PROCESSOR_JR',
+    'MANAGER', 'DISCLOSURE_SPECIALIST', 'ADMIN_I', 'ADMIN_II', 'ADMIN_III'])(
+    'groups navigation on the %s dashboard without switching other pages to Pilot', role => {
+      Object.assign(state, { role, roles: [role] });
+      expect(render()).toContain('data-ui-pilot="on"');
+      state.pathname = '/tasks';
+      expect(render()).not.toContain('data-ui-pilot');
+    },
+  );
 
   it.each(['/', '/leaderboard', '/lenders', '/team', '/resources'])('shows Media %s without workflow updates or support', (pathname) => {
     state.role = 'MEDIA';

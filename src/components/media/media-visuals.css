@@ -92,12 +92,29 @@
 .bm-dinner { --dark: #330d28; --light: #751c46; --glow: #d36262; }
 .bm-awards { --dark: #16172c; --light: #352750; --glow: #956553; }
 
-.bm-presets { color: #334563; font-size: 13px; font-weight: 600; }
+.bm-presets { container: presets / inline-size; color: #334563; font-size: 13px; font-weight: 600; }
 .bm-presets summary { display: flex; gap: 8px; align-items: center; cursor: pointer; list-style: none; padding-block: 5px; }
 .bm-presets summary::-webkit-details-marker { display: none; }
 .bm-presets summary > span { color: #1c53be; margin-left: auto; }
+.bm-presets summary .bm-preset-title { color: #233852; margin-left: 0; font-size: 13px; }
+.bm-presets .bm-preset-title small { display: block; color: #2860ba; font-weight: 500; margin-top: 2px; }
+.bm-presets summary {
+  padding: 10px 12px;
+  border: 1px solid #d5e4fb;
+  background: #f5f9ff;
+  border-radius: 10px;
+}
+.bm-presets summary:hover { border-color: #87aae4; }
 .bm-presets[open] summary > svg:last-child { transform: rotate(180deg); }
+.bm-preset-heading { margin-top: 10px; color: #162b49; font-size: 14px; }
 .bm-preset-grid { display: grid; gap: 9px; grid-template-columns: repeat(auto-fill, minmax(min(98px, 100%), 1fr)); padding-block: 9px; }
+.bm-brand-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+@container presets (width < 430px) {
+  .bm-brand-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .bm-presets summary { display: grid; grid-template-columns: auto 1fr auto; row-gap: 3px; }
+  .bm-presets summary > span { grid-column: 2; margin: 0; font-size: 12px; }
+  .bm-presets summary > svg:last-child { grid-area: 1 / 3 / 3 / 4; }
+}
 .bm-presets .bm-preset-grid button {
   position: relative;
   display: grid;
@@ -124,3 +141,62 @@
 .bm-preset-grid .bm-cover > svg { position: absolute; }
 .bm-preset-grid .bm-auto { color: #3368bd; background: linear-gradient(125deg, #dfeaff, #f0f6ff); }
 .bm-picked { position: absolute; top: 7px; right: 7px; color: white; padding: 3px; background: #1856c5; border-radius: 50%; box-shadow: 0 0 0 1px white; }
+
+/* Reuse each print treatment for the picker, cards and the right side of
+   Highlights. Only the background extends under the copy and controls. */
+.bm-bisu-sky { --brand-field: linear-gradient(135deg, #f1faff, #cdeaff); }
+.bm-bisu-navy { --brand-field: linear-gradient(130deg, #123b69, #081e42); }
+.bm-bisu-white { --brand-field: white; }
+.bm-bisu-silver { --brand-field: linear-gradient(130deg, #d6dce4, #f5f7fa 50%, #ccd4dd); }
+.bm-bisu-square { --brand-field: linear-gradient(120deg, #176caf, #173a71); }
+.bm-bisu-symbol { --brand-field: linear-gradient(125deg, #dbf4fa, #9dd4ef); }
+.bm-cover.bm-brand { background: var(--brand-field); }
+.bm-brand-field {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  container-type: size;
+}
+.bm-brand .bm-brand-field img { width: 80%; height: 78%; object-fit: contain; object-position: center; }
+.bm-bisu-square .bm-brand-field img, .bm-bisu-symbol .bm-brand-field img {
+  width: min(88cqi, 86cqb);
+  height: auto;
+  border-radius: 14%;
+  box-shadow: 0 3px 12px #081e421a;
+}
+.bm-bisu-symbol .bm-brand-field img { max-width: 196px; border-radius: 50%; }
+.bm-thumb .bm-brand { box-shadow: inset 0 0 0 1px #0b234716; border-radius: inherit; }
+.bm-picture .bm-brand-field { left: 56px; }
+.bm-cover.bm-brand.bm-banner {
+  --brand-width: 40%;
+  background: radial-gradient(ellipse at 62% 100%, #23699c, transparent 68%), linear-gradient(105deg, #081f40, #164776);
+}
+.bm-cover.bm-brand.bm-banner::after { content: none; }
+.bm-brand.bm-banner::before, .bm-brand.bm-banner .bm-brand-field {
+  position: absolute;
+  inset: 0 0 0 auto;
+  width: var(--brand-width);
+  clip-path: ellipse(100% 110% at 100% 50%);
+  background: var(--brand-field);
+}
+.bm-brand.bm-banner::before {
+  content: "";
+  width: calc(var(--brand-width) + 1.2%);
+  background: #ffffff21;
+}
+.bm-brand.bm-banner + .bm-hero-copy { width: 52%; }
+/* Keep the lower edge of the artwork above the slide controls. */
+.bm-hero:has(.bm-controls) .bm-banner .bm-brand-field img { max-height: calc(100% - 110px); }
+.bm-hero:has(.bm-controls) :is(.bm-bisu-square, .bm-bisu-symbol) .bm-brand-field img {
+  width: min(88cqi, 100cqb - 110px);
+}
+.bm-hero:has(.bm-brand) .bm-controls .bm-round { background: #102949b8; }
+.bm-hero:has(.bm-brand) .bm-controls .bm-round:hover { background: #102949; }
+@container media (max-width: 615px) {
+  .bm-picture .bm-brand-field { top: 45px; left: 0; }
+  .bm-cover.bm-brand.bm-banner { --brand-width: 33%; }
+  .bm-brand.bm-banner + .bm-hero-copy { width: calc(67% - 26px); }
+  .bm-brand + .bm-hero-copy .bm-action { gap: 6px; padding-inline: 10px; font-size: 12px; }
+}

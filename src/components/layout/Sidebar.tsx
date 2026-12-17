@@ -159,11 +159,7 @@ export function Sidebar({ collapsed: desktopCollapsed, mobileOpen, onCloseMobile
   const activeRoleArr: UserRole[] = activeRole ? [activeRole] : [];
   const navItems = [
     {
-      name: activeRole === UserRole.MEDIA
-        ? 'Media & Events'
-        : activeRole === UserRole.PROCESSOR_SR || activeRole === UserRole.PROCESSING_MANAGER
-          ? 'Dashboard'
-          : 'Overview',
+      name: activeRole === UserRole.MEDIA ? 'Media & Events' : 'Dashboard',
       icon: activeRole === UserRole.MEDIA ? Megaphone : LayoutGrid,
       href: '/',
       roles: ['all'] as const,
@@ -342,11 +338,11 @@ export function Sidebar({ collapsed: desktopCollapsed, mobileOpen, onCloseMobile
 
   // Keep Tasks visible for LO/LOA even under role switching edge cases
   if (activeRole === UserRole.LOAN_OFFICER || activeRole === UserRole.LOA) {
-    const taskItem = navItems.find((i) => i.name === 'Tasks');
-    if (taskItem && !mainNavItems.find((i) => i.name === 'Tasks')) {
-      const overviewIndex = mainNavItems.findIndex((i) => i.name === 'Overview');
-      if (overviewIndex !== -1) {
-        mainNavItems.splice(overviewIndex + 1, 0, taskItem);
+    const taskItem = navItems.find((i) => i.href === '/tasks');
+    if (taskItem && !mainNavItems.some((i) => i.href === '/tasks')) {
+      const homeIndex = mainNavItems.findIndex((i) => i.href === '/');
+      if (homeIndex !== -1) {
+        mainNavItems.splice(homeIndex + 1, 0, taskItem);
       } else {
         mainNavItems.push(taskItem);
       }

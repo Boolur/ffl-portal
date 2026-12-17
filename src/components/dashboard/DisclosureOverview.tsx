@@ -2,6 +2,8 @@
 
 import Link from 'next/link';
 import type { DeskSummary } from '@/lib/dashboardSummary';
+import { CompactQueue } from './CompactQueue';
+import { AdminDesk } from './AdminDesk';
 import {
   Inbox,
   Clock,
@@ -12,12 +14,17 @@ import {
   BellRing
 } from 'lucide-react';
 
-export function DisclosureOverview({ summary }: { summary: DeskSummary }) {
+export function DisclosureOverview({ summary, compact = false, adminDesk = false }: {
+  summary: DeskSummary;
+  compact?: boolean;
+  adminDesk?: boolean;
+}) {
   const { newCount, waitingMissingCount, waitingApprovalCount, loRespondedCount, completedCount } = summary;
 
-  const cards = [
+  const active = [
     {
       id: 'new-disclosure',
+      deskLabel: 'New requests',
       title: 'New Disclosure Requests',
       chipLabel: 'New',
       chipClassName: 'border-blue-200 bg-blue-50 text-blue-700 shadow-sm',
@@ -29,6 +36,7 @@ export function DisclosureOverview({ summary }: { summary: DeskSummary }) {
     },
     {
       id: 'waiting-missing',
+      deskLabel: 'Waiting on LO',
       title: 'Waiting for Missing/Incomplete Items',
       chipLabel: 'Pending LO',
       chipClassName: 'border-amber-200 bg-amber-50 text-amber-700 shadow-sm',
@@ -40,7 +48,9 @@ export function DisclosureOverview({ summary }: { summary: DeskSummary }) {
     },
     {
       id: 'lo-responded',
+      deskLabel: 'LO replied',
       title: 'LO Responded (Needs Review)',
+      shortLabel: 'LO replied',
       chipLabel: 'Needs Review',
       chipClassName: 'border-sky-200 bg-sky-50 text-sky-700 shadow-sm',
       icon: MessageSquareWarning,
@@ -51,7 +61,9 @@ export function DisclosureOverview({ summary }: { summary: DeskSummary }) {
     },
     {
       id: 'waiting-approval',
+      deskLabel: 'Awaiting approval',
       title: 'Waiting for Approval',
+      shortLabel: 'Approval',
       chipLabel: 'Awaiting Approval',
       chipClassName: 'border-indigo-200 bg-indigo-50 text-indigo-700 shadow-sm',
       icon: Hourglass,
@@ -60,18 +72,22 @@ export function DisclosureOverview({ summary }: { summary: DeskSummary }) {
       count: waitingApprovalCount,
       href: '/tasks?bucket=waiting-approval',
     },
-    {
-      id: 'completed-disclosure',
-      title: 'Completed Disclosure Requests',
-      chipLabel: 'Completed',
-      chipClassName: 'border-emerald-200 bg-emerald-50 text-emerald-700 shadow-sm',
-      icon: CheckCircle2,
-      iconClassName: 'bg-emerald-100 text-emerald-600',
-      subtitle: 'Disclosure flow finished and marked complete.',
-      count: completedCount,
-      href: '/tasks?bucket=completed-disclosure',
-    },
   ];
+  const completed = {
+    id: 'completed-disclosure',
+    title: 'Completed Disclosure Requests',
+    chipLabel: 'Completed',
+    chipClassName: 'border-emerald-200 bg-emerald-50 text-emerald-700 shadow-sm',
+    icon: CheckCircle2,
+    iconClassName: 'bg-emerald-100 text-emerald-600',
+    subtitle: 'Disclosure flow finished and marked complete.',
+    count: completedCount,
+    href: '/tasks?bucket=completed-disclosure',
+  };
+
+  if (adminDesk) return <AdminDesk title="Disclosure Desk" active={active} completed={completed} />;
+  const cards = [...active, completed];
+  if (compact) return <CompactQueue title="Disclosures" cards={cards} primary={cards[0]} />;
 
   return (
     <div className="space-y-6">

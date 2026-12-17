@@ -18,6 +18,7 @@ import { usePortalRefresh } from '@/lib/usePortalRefresh';
 import { PortalMedia } from '@/components/media/PortalMedia';
 import type { MediaFeed } from '@/lib/media';
 import styles from './CompactOverview.module.css';
+import { AdminShortcuts, OpenRequests } from './AdminDashboard';
 
 type DashboardWrapperProps = {
   mediaEnabled?: boolean;
@@ -86,33 +87,31 @@ function DashboardContent({
   JSON.stringify([initialSummary, initialRecentRequests]));
   const roleContent: Record<string, { title: string; subtitle: string }> = {
     [UserRole.LOAN_OFFICER]: {
-      title: 'Overview',
+      title: 'Dashboard',
       subtitle: 'Quick snapshot of your active requests and task workload.',
     },
     [UserRole.LOA]: {
-      title: 'LO Assistant Overview',
+      title: 'Dashboard',
       subtitle: 'Submit requests and monitor pipeline activity across all loan officers.',
     },
-    // Admins (all tiers) share the Manager overview verbatim so the Overview
-    // screen is one consistent experience for every leadership role.
     [UserRole.ADMIN]: {
-      title: 'Desk Overview',
+      title: 'Dashboard',
       subtitle: 'Monitor both Disclosure and Jr Processing queues in one view.',
     },
     [UserRole.ADMIN_I]: {
-      title: 'Desk Overview',
+      title: 'Dashboard',
       subtitle: 'Monitor both Disclosure and Jr Processing queues in one view.',
     },
     [UserRole.ADMIN_II]: {
-      title: 'Desk Overview',
+      title: 'Dashboard',
       subtitle: 'Monitor both Disclosure and Jr Processing queues in one view.',
     },
     [UserRole.ADMIN_III]: {
-      title: 'Desk Overview',
+      title: 'Dashboard',
       subtitle: 'Monitor both Disclosure and Jr Processing queues in one view.',
     },
     [UserRole.MANAGER]: {
-      title: 'Desk Overview',
+      title: 'Dashboard',
       subtitle: 'Monitor both Disclosure and Jr Processing queues in one view.',
     },
     [UserRole.DISCLOSURE_SPECIALIST]: {
@@ -154,12 +153,14 @@ function DashboardContent({
   };
 
   const currentRoleContent = roleContent[activeRole] || {
-    title: 'Overview',
+    title: 'Dashboard',
     subtitle: 'Manage your assigned work and activity.',
   };
   if (activeRole !== user.role) return <PortalLoadingState label="Opening your workspace" />;
   const isLoanDashboard = activeRole === UserRole.LOAN_OFFICER || activeRole === UserRole.LOA;
   const compactRequests = isLoanDashboard && mediaEnabled;
+  const admin = isAdmin(activeRole);
+  const manager = activeRole === UserRole.MANAGER;
   const heading = (
     <>
       <h1 className="app-page-title">{currentRoleContent.title}</h1>
@@ -168,10 +169,11 @@ function DashboardContent({
   );
   return (
     <>
-      {compactRequests ? (
+      {mediaEnabled || admin ? (
         <div className={styles.heading}>
-          <h1>{currentRoleContent.title}</h1>
-          <RequestStatus requests={summary.requests} />
+          <h1>Dashboard</h1>
+          {admin && <AdminShortcuts role={activeRole} />}
+          {isLoanDashboard && <RequestStatus requests={summary.requests} />}
         </div>
       ) : <div className="app-page-header">{heading}</div>}
       {error && <p role="status" className="text-xs text-muted-foreground">{error} <button type="button" className="app-btn-secondary" onClick={refresh}>Retry</button></p>}
@@ -192,7 +194,17 @@ function DashboardContent({
         />
       )}
 
-      {(activeRole === UserRole.MANAGER || isAdmin(activeRole)) && (
+      {(admin || (manager && mediaEnabled)) && (
+        <div className={styles.deskArea}>
+          <div className={admin ? styles.adminDesks : styles.desks}>
+            {admin && <OpenRequests requests={summary.requests} />}
+            <DisclosureOverview summary={summary.disclosure} adminDesk={admin} compact={manager} />
+            <QcOverview summary={summary.processing} adminDesk={admin} compact={manager} />
+          </div>
+        </div>
+      )}
+
+      {manager && !mediaEnabled && (
         <div className="space-y-8">
           <section className="space-y-4">
             <div className="app-page-header">
@@ -212,20 +224,20 @@ function DashboardContent({
       )}
 
       {activeRole === UserRole.PROCESSOR_JR && (
-        <QcOverview summary={summary.processing} personalStarted />
+        <QcOverview summary={summary.processing} personalStarted compact={mediaEnabled} />
       )}
 
       {(activeRole === UserRole.PROCESSOR_SR ||
         activeRole === UserRole.PROCESSING_MANAGER) && (
-        <ProcessorPipelineOverview />
+        <ProcessorPipelineOverview compact={mediaEnabled} />
       )}
 
       {activeRole === UserRole.DISCLOSURE_SPECIALIST && (
-        <DisclosureOverview summary={summary.disclosure} />
+        <DisclosureOverview summary={summary.disclosure} compact={mediaEnabled} />
       )}
 
       {activeRole === UserRole.QC && <QcOverview summary={summary.processing} />}
-      {mediaEnabled && <div className={compactRequests ? styles.feed : 'mt-8'}><PortalMedia initialFeed={initialFeed} /></div>}
+      {mediaEnabled && <div className={styles.feed}><PortalMedia initialFeed={initialFeed} /></div>}
     </>
   );
 }

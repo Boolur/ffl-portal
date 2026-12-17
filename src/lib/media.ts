@@ -1,4 +1,5 @@
 import { hasMediaAudience, validMediaAudience } from './mediaAudienceRules';
+import { bisuPresets } from './bisuArtwork';
 
 export type MediaKind = 'event' | 'announcement' | 'resource' | 'contact';
 // A single versioned announcement backs the editable first slide. Its identity
@@ -9,7 +10,10 @@ export type MediaFile = { id: string; name: string; mime: string; size: number; 
 export type MediaAudience = { roles: string[]; teams: string[]; branches: string[]; people: string[] };
 export const eventTypes = ['event', 'meeting', 'holiday', 'training', 'social'] as const;
 export type MediaEventType = typeof eventTypes[number];
-export const mediaPresets = ['teams', 'microsoft', 'meeting', 'christmas', 'halloween', 'holiday', 'federal', 'dinner', 'awards', 'gift', 'camera', 'city', 'celebrate'];
+export const mediaPresets = [
+  'teams', 'microsoft', 'meeting', 'christmas', 'halloween', 'holiday', 'federal',
+  'dinner', 'awards', 'gift', 'camera', 'city', 'celebrate', ...bisuPresets,
+];
 
 export type MediaInput = {
   kind: MediaKind;
@@ -58,6 +62,13 @@ export function safeMediaLink(value: string): boolean {
   } catch {
     return false;
   }
+}
+
+export function isTeamsJoinLink(value: string): boolean {
+  if (!safeMediaLink(value)) return false;
+  const { hostname, port, pathname } = new URL(value);
+  if (port || !['teams.microsoft.com', 'teams.cloud.microsoft', 'teams.live.com'].includes(hostname)) return false;
+  return /^\/(?:meet\/[a-z0-9_-]+|l\/meetup-join\/[^/]+(?:\/\d+)?)\/?$/i.test(pathname);
 }
 
 export function safeMediaImage(value: string): boolean {
@@ -111,6 +122,9 @@ export function validateMediaInput(input: MediaInput): string | null {
   }
   if (published && kind === 'event' && (inviteOnPublish || eventType === 'meeting') &&
       (!audience || !hasMediaAudience(audience))) return 'Choose who should receive calendar invitations.';
+  if (published && kind === 'event' && eventType === 'meeting' && !isTeamsJoinLink(url)) {
+    return 'Paste a Microsoft Teams meeting join link before publishing.';
+  }
   if (email && (email.length > 254 || !/^[\w.+-]+@[\w.-]+\.[a-z]{2,}$/i.test(email))) return 'Enter a valid email address.';
   if (published && kind === 'contact' && !email) return 'Enter a contact email before publishing.';
   if (published && kind === 'resource' && !url && !files.length) return 'Upload photos or videos, or add a resource link before publishing.';

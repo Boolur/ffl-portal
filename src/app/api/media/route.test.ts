@@ -102,41 +102,61 @@ describe('media API', () => {
     expect(db.token).not.toHaveBeenCalled();
   });
 
-  it.each(['ADMIN_I','ADMIN_II','ADMIN_III','MANAGER','PROCESSING_MANAGER','LOAN_OFFICER'])(
-    'follows the existing switch for any eligible %s without granting edit access', async role => {
-      login(role, [role, 'ADMIN_III'], { email: 'different@example.test' });
+  it.each([
+    'ADMIN', 'ADMIN_I', 'ADMIN_II', 'ADMIN_III', 'MANAGER', 'LOAN_OFFICER', 'LOA',
+    'DISCLOSURE_SPECIALIST', 'PROCESSOR_JR', 'PROCESSOR_SR', 'PROCESSING_MANAGER',
+  ])('allows %s to read staff media and RSVP with Pilot off, without editing', async role => {
+      vi.stubEnv('PILOT_VIEW_ENABLED', 'false');
+      login(role, [role], { loanOfficerPilotEnabled: false, pilotViewEnabled: false });
       expect((await read()).status).toBe(200);
-      expect((await post({action:'save',input})).status).toBe(403);
+      const audience = [{ OR: [{ recipientIds: { isEmpty: true } }, { recipientIds: { has: 'viewer' } }] }];
+      expect(db.mediaPost.findMany.mock.calls[0][0]).toMatchObject({
+        where: { published: true, AND: audience, OR: [{ kind: { not: 'event' } }, { end: { gt: expect.any(Date) } }] },
+        select: {
+          recipientIds: false, audience: false, inviteOnPublish: false,
+          responses: { where: { userId: 'viewer' }, select: { user: false } },
+        },
+      });
+      db.mediaPost.findFirst.mockResolvedValueOnce({ imageType: 'image/jpeg', imageBytes: Buffer.from([1]) });
+      expect((await read('?cover=' + id)).status).toBe(200);
+      expect(db.mediaPost.findFirst.mock.calls[0][0].where).toMatchObject({ id, published: true, AND: audience });
+      expect((await post({ action: 'rsvp', id, reply: 'maybe' })).status).toBe(200);
+      expect(db.mediaRsvp.upsert.mock.calls[0][0].create).toEqual({ postId: id, userId: 'viewer', reply: 'maybe' });
+      expect((await post({ action: 'save', input })).status).toBe(403);
+      expect((await post({ action: 'delete', id, updatedAt })).status).toBe(403);
       expect(db.mediaPost.create).not.toHaveBeenCalled();
+      expect(db.mediaPost.deleteMany).not.toHaveBeenCalled();
     });
 
-  it('rejects an ordinary officer without the switch even when a stale flag is set', async () => {
-    login('LOAN_OFFICER', ['LOAN_OFFICER']);
-    expect((await read()).status).toBe(403);
+  it('allows assigned staff when only the primary role is populated', async () => {
+    login('LOAN_OFFICER', ['LOAN_OFFICER'], { roles: [], loanOfficerPilotEnabled: false });
+    expect((await read()).status).toBe(200);
   });
 
   it.each([
-    ['LOAN_OFFICER', { loanOfficerPilotEnabled: false }],
-    ['MANAGER', { pilotViewEnabled: false }],
-    ['PROCESSOR_JR', {}],
-  ] as const)('rejects the feed, thumbnails and RSVP outside the pilot (%s)', async (role, overrides) => {
-    login(role, [role,'ADMIN_III'], overrides);
+    'ONBOARDING', 'QC', 'VA', 'VA_TITLE', 'VA_HOI', 'VA_PAYOFF', 'VA_APPRAISAL', 'UNKNOWN',
+  ])('rejects the feed, covers, invitations and RSVP under the %s role', async role => {
+    login(role, [role, 'ADMIN_III', 'MEDIA']);
     expect((await read()).status).toBe(403);
     expect((await read('?cover=' + id)).status).toBe(403);
+    expect((await read('?invitation=' + id)).status).toBe(404);
     expect((await post({action:'rsvp',id,reply:'going'})).status).toBe(403);
     expect(db.mediaPost.findMany).not.toHaveBeenCalled();
     expect(db.mediaPost.findFirst).not.toHaveBeenCalled();
     expect(db.$transaction).not.toHaveBeenCalled();
   });
 
-  it('follows the existing role-specific Pilot switch on every read', async () => {
+  it('rechecks assigned roles even after a successful read', async () => {
     const roles = ['LOAN_OFFICER','ADMIN_III'];
-    login('ADMIN_III', roles, {loanOfficerPilotEnabled:false});
+    login('ADMIN_III', roles, { pilotViewEnabled: false });
     expect((await read()).status).toBe(200);
-    login('LOAN_OFFICER', roles, {pilotViewEnabled:false});
+    login('LOAN_OFFICER', roles, { loanOfficerPilotEnabled: false });
     expect((await read()).status).toBe(200);
-    vi.stubEnv('PILOT_VIEW_ENABLED', 'false');
+    db.user.findUnique.mockResolvedValue({ active: true, role: 'ADMIN_III', roles: ['ADMIN_III'] });
     expect((await read()).status).toBe(403);
+    expect((await read('?invitation=' + id)).status).toBe(404);
+    expect((await post({ action: 'rsvp', id, reply: 'going' })).status).toBe(403);
+    expect(db.$transaction).not.toHaveBeenCalled();
   });
 
   it('lets a Media-only account edit without an Arive role or Pilot preference', async () => {
@@ -272,18 +292,22 @@ describe('media API', () => {
 
   it('checks recipient snapshots and queues meeting invitations only on intentional publication', async () => {
     login('MEDIA');
-    const meeting = { ...input, eventType: 'meeting', start: '2099-01-01T19:00:00Z', end: '2099-01-01T20:00:00Z' };
+    const meeting = { ...input, eventType: 'meeting', url: 'https://teams.microsoft.com/meet/123456789?p=sample',
+      start: '2099-01-01T19:00:00Z', end: '2099-01-01T20:00:00Z' };
     expect((await post({ action: 'save', input: meeting })).status).toBe(400);
     const targeted = { ...meeting, audience: { roles: ['LOAN_OFFICER'], branches: [], teams: [], people: [] },
       recipientIds: ['one', 'two'], emailIds: ['one'] };
+    for (const url of ['', 'https://example.com/meet/123']) {
+      expect((await post({ action: 'save', input: { ...targeted, url } })).status).toBe(400);
+    }
     db.resolve.mockResolvedValueOnce(['three', 'one']).mockResolvedValue(['one', 'two']);
     expect((await post({ action: 'save', input: targeted })).status).toBe(409);
     expect((await post({ action: 'save', input: { ...targeted, emailIds: ['three'] } })).status).toBe(400);
     expect(db.mediaPost.create).not.toHaveBeenCalled();
-    expect((await post({ action: 'save', input: { ...targeted, published: false } })).status).toBe(200);
+    expect((await post({ action: 'save', input: { ...targeted, url: '', published: false } })).status).toBe(200);
     expect(db.queue).not.toHaveBeenCalled();
     expect((await post({ action: 'save', input: targeted })).status).toBe(200);
-    expect(db.queue).toHaveBeenCalledWith(db, expect.objectContaining({ id, inviteOnPublish: true }), ['one'], 'REQUEST');
+    expect(db.queue).toHaveBeenCalledWith(db, expect.objectContaining({ id, inviteOnPublish: true, url: meeting.url }), ['one'], 'REQUEST');
     db.sender.mockReturnValue(false);
     expect((await post({ action: 'save', input: targeted })).status).toBe(503);
     expect(db.queue).toHaveBeenCalledTimes(1);

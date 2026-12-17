@@ -11,6 +11,7 @@ import { getRoleDisplayLabel } from '../../lib/roleLabels';
 import './media-audience.css';
 
 type Props = {
+  meeting?: boolean;
   value: MediaAudience;
   onChange: (value: MediaAudience) => void;
   onRecipients: (ids: string[], emailIds: string[]) => void;
@@ -117,7 +118,7 @@ function BranchEditor({ people, onClose, onRefresh }: {
   </div>;
 }
 
-export function AudiencePreview({ recipients }: { recipients: AudiencePerson[] }) {
+export function AudiencePreview({ recipients, meeting }: { recipients: AudiencePerson[]; meeting?: boolean }) {
   const emailCount = recipients.filter(person => person.canEmail).length;
   return <div className="ma-preview">
     <strong aria-live="polite">{recipients.length === 1 ? '1 person' : recipients.length + ' people'} · {emailCount} eligible for email</strong>
@@ -127,17 +128,17 @@ export function AudiencePreview({ recipients }: { recipients: AudiencePerson[] }
         {!person.canEmail && <small>Portal only</small>}
       </div>)}
     </div>
-    <span className="me-hint">Only selected staff and Media editors can see this event. Email requires a verified work address and notifications turned on.</span>
+    <span className="me-hint">Only selected staff and Media editors can see this {meeting ? 'meeting' : 'event'}. Email requires a verified work address and notifications turned on.</span>
   </div>;
 }
 
-export function MediaAudiencePicker({ value, onChange, onRecipients, onBusy }: Props) {
+export function MediaAudiencePicker({ meeting, value, onChange, onRecipients, onBusy }: Props) {
   const [directory, setDirectory] = useState<AudiencePerson[] | null>(null);
   const [revision, setRevision] = useState(0);
   const [error, setError] = useState('');
   const [open, setOpen] = useState(false);
   const [managing, setManaging] = useState(false);
-  const [field, setField] = useState<AudienceField>('roles');
+  const [field, setField] = useState<AudienceField>(meeting ? 'people' : 'roles');
   const [search, setSearch] = useState('');
   const selected = hasMediaAudience(value);
   const needsDirectory = !directory && (open || selected);
@@ -187,14 +188,16 @@ export function MediaAudiencePicker({ value, onChange, onRecipients, onBusy }: P
 
   const options = optionsFor(field, people);
   const visible = options.filter(option => matches(option.name + ' ' + (option.detail ?? ''), search));
-  return <section className="ma-picker" aria-label="Event audience">
+  const heading = meeting ? 'Invitees' : 'Event audience';
+  return <section className="ma-picker" aria-label={heading}>
     <button className="ma-toggle" type="button" aria-expanded={open} disabled={managing} onClick={() => setOpen(!open)}>
-      <Users size={17} aria-hidden /> Event audience
-      <span>{!selected ? 'All Pilot users' : !directory || stale ? 'Review' :
+      <Users size={17} aria-hidden /> {heading}
+      <span>{!selected ? (meeting ? 'Choose people' : 'All staff') : !directory || stale ? 'Review' :
         recipients.length === 1 ? '1 person' : recipients.length + ' people'}</span>
       <ChevronDown size={16} aria-hidden />
     </button>
-    {!selected && <div className="me-hint">Everyone with Media access can see this event. Choose an audience to limit access or send group invitations.</div>}
+    {!selected && <div className="me-hint">{meeting ? 'Select people, roles, teams or branches to invite.' :
+      'All staff can see this event when published. Choose an audience to limit access or send invitations.'}</div>}
     {error && needsDirectory && <div className="ma-actions">
       <span className="ma-error" role="alert">{error}</span>
       <button type="button" onClick={refresh}>Retry</button>
@@ -236,6 +239,6 @@ export function MediaAudiencePicker({ value, onChange, onRecipients, onBusy }: P
       manageBranches(false);
       setSearch('');
     }} onRefresh={refresh} />}
-    {recipients.length > 0 && <AudiencePreview recipients={recipients} />}
+    {recipients.length > 0 && <AudiencePreview recipients={recipients} meeting={meeting} />}
   </section>;
 }

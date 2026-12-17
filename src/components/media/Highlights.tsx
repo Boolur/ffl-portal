@@ -6,6 +6,8 @@ import {
 import type { MediaEventType, MediaItem, MediaKind, Reply } from '@/lib/media';
 import { eventTypes, safeMediaImage, WELCOME_PANEL_ID } from '@/lib/media';
 import { Artwork, isTheme } from './Artwork';
+import { isBisuPreset } from '../../lib/bisuArtwork';
+import { BisuCover } from './BisuCover';
 import { dayKey, display, eventDays, shortDate, time } from './dates';
 import './media-visuals.css';
 
@@ -36,6 +38,7 @@ export function themeFor(item: MediaItem) {
 
 export function Cover({ item, banner = false, preview = false }: { item: MediaItem; banner?: boolean; preview?: boolean }) {
   const [failed, setFailed] = useState('');
+  if (isBisuPreset(item.preset)) return <BisuCover preset={item.preset} banner={banner} />;
   const localPreview = preview && item.image.startsWith('blob:');
   const image = !isTheme(item.preset) && item.image !== failed && (localPreview || safeMediaImage(item.image)) && item.image;
   const theme = themeFor(item);
@@ -78,7 +81,8 @@ export function Highlights({ items, open, suspended, preview = false }: {
   const Icon = icons[item.kind];
   const event = item.kind === 'event';
   const welcome = item.id === WELCOME_PANEL_ID;
-  const label = welcome ? item.category : event ? 'Featured Event' : 'Announcement';
+  const meeting = event && item.eventType === 'meeting';
+  const label = welcome ? item.category : meeting ? 'Featured Meeting' : event ? 'Featured Event' : 'Announcement';
   const content = <span key={item.id} className="bm-slide-content">
     <Cover item={item} banner preview={preview} />
     <span className="bm-hero-copy">
@@ -86,7 +90,7 @@ export function Highlights({ items, open, suspended, preview = false }: {
       <strong className="bm-cut">{item.title || 'Your Headline'}</strong>
       {event ? <span className="bm-meta"><span><CalendarDays />{shortDate(item.start)}</span><span><Clock3 />{time(item.start)} PT</span></span>
         : item.description && <span className="bm-cut bm-lede">{item.description}</span>}
-      <span className="bm-action">{event ? 'View Event' : welcome ? 'View Message' : 'Read Announcement'} <ArrowRight size={16} /></span>
+      <span className="bm-action">{meeting ? 'View Meeting' : event ? 'View Event' : welcome ? 'View Message' : 'Read Announcement'} <ArrowRight size={16} /></span>
     </span>
   </span>;
   if (preview) return <div className="bm-hero bm-preview" aria-label="Welcome Panel Preview">{content}</div>;

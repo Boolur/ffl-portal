@@ -24,6 +24,18 @@
 }
 
 .media-editor .me-title { grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr); }
+.media-editor .me-teams {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px 10px 6px;
+  background: linear-gradient(110deg, #ecebff, #f3f7ff);
+  border-radius: 12px;
+  color: #2f3577;
+}
+.media-editor .me-teams svg { width: 64px; height: 44px; flex: none; }
+.media-editor .me-teams p { font-size: 13px; color: #475674; margin-top: 2px; }
+.media-editor .me-body textarea[rows="2"] { min-height: 60px; }
 .media-editor .me-preview {
   container: media / inline-size;
   min-width: 0;

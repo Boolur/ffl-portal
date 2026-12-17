@@ -1,8 +1,10 @@
 import React from 'react';
+import { readFileSync } from 'node:fs';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
-import { mediaPresets, type MediaItem } from '../../lib/media';
-import { Calendar, Cover } from './Highlights';
+import { mediaPresets, validateMediaInput, type MediaItem } from '../../lib/media';
+import { bisuArtwork, bisuPresets } from '../../lib/bisuArtwork';
+import { Calendar, Cover, EventCard, Highlights } from './Highlights';
 import { themeNames } from './Artwork';
 import { MediaPresetPicker } from './MediaPresets';
 
@@ -46,15 +48,53 @@ describe('Premade Thumbnails', () => {
   });
 
   it('supports every saved preset and resolves all SVG paint references', () => {
-    expect(Object.keys(themeNames).sort()).toEqual([...mediaPresets].sort());
-    const html = renderToStaticMarkup(<>{mediaPresets.map(preset =>
+    const themes = Object.keys(themeNames);
+    expect([...themes, ...bisuPresets].sort()).toEqual([...mediaPresets].sort());
+    const html = renderToStaticMarkup(<>{themes.map(preset =>
       <Cover key={preset} item={{ ...event, preset, image: 'https://example.com/photo.jpg' }} />
     )}</>);
     expect(html).not.toContain('<img');
-    expect(html.match(/<svg /g)).toHaveLength(mediaPresets.length);
+    expect(html.match(/<svg /g)).toHaveLength(themes.length);
     const ids = Array.from(html.matchAll(/ id="([^"]+)"/g), match => match[1]);
     expect(new Set(ids).size).toBe(ids.length);
     for (const match of html.matchAll(/url\(#([^)]+)\)/g)) expect(ids).toContain(match[1]);
+  });
+
+  it('only permits bundled BISU artwork keys and one cover at a time', () => {
+    expect(new Set(bisuPresets.map(key => bisuArtwork[key].src)).size).toBe(6);
+    for (const preset of ['constructor', '__proto__', '../logo.svg', 'bisu-unknown', '/media/bisu/logo-blue.svg']) {
+      expect(validateMediaInput({ ...event, preset })).toBe('Choose a thumbnail.');
+      expect(renderToStaticMarkup(<Cover item={{ ...event, preset }} />)).toContain('bm-christmas');
+    }
+    expect(validateMediaInput({ ...event, preset: 'bisu-sky', image: 'https://example.com/image.png' }))
+      .toBe('Choose only one cover.');
+    expect(validateMediaInput({ ...event, image: 'https://example.com/image.svg' }))
+      .toBe('Choose an image or use an HTTPS image link.');
+  });
+
+  it.each(bisuPresets)('uses the same %s file for saved thumbnails, cards and banners', preset => {
+    const { label, src } = bisuArtwork[preset];
+    const item = { ...event, preset };
+    expect(validateMediaInput(item)).toBeNull();
+    expect(src).toMatch(/^\/media\/bisu\/[a-z-]+\.(svg|png)$/);
+    const file = readFileSync('public' + src);
+    if (src.endsWith('.svg')) {
+      const svg = file.toString();
+      expect(svg.trim()).toMatch(/^<svg\s[\s\S]*<\/svg>$/);
+      expect(svg).not.toMatch(/<(script|foreignObject|image)\b|\b(?:on\w+|href)\s*=/i);
+    } else {
+      expect(file.subarray(0, 8).toString('hex')).toBe('89504e470d0a1a0a');
+    }
+    const picker = renderToStaticMarkup(<MediaPresetPicker value={preset} onChange={vi.fn()} />);
+    expect(picker).toContain(label);
+    const card = renderToStaticMarkup(<EventCard item={item} open={vi.fn()} />);
+    expect(card).toContain('src="' + src + '"');
+    for (const preview of [false, true]) {
+      const banner = renderToStaticMarkup(<Highlights items={[item]} open={vi.fn()} suspended preview={preview} />);
+      expect(banner).toContain('bm-banner');
+      expect(banner).toContain('src="' + src + '"');
+      expect(banner).toContain(item.title);
+    }
   });
 
   it('shows the chosen illustration in the editor and keeps custom images when the preset is cleared', () => {

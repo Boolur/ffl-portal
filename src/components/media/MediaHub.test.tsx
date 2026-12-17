@@ -51,9 +51,52 @@ describe('Welcome Panel', () => {
     expect(render('contact')).toContain('Phone Number');
     const event = render('event');
     expect(event).toContain('Premade Thumbnails');
-    expect(event).toContain('Meeting');
+    expect(event).toContain('BISU Assets');
+    expect(event).not.toContain('value="meeting"');
     expect(event).toContain('Outlook invitations');
     expect(event).toContain('Event audience');
+  });
+
+  it('uses a shorter Teams form for both new and existing meetings', () => {
+    for (const item of [undefined, { ...panel, kind: 'event' as const, eventType: 'meeting' as const }]) {
+      const html = renderToStaticMarkup(<MediaEditor kind="event" meeting={!item} item={item} onCancel={vi.fn()} onSave={commit} />);
+      expect(html).toContain('Meeting title');
+      expect(html).toContain('Microsoft Teams join link');
+      expect(html).toContain('Agenda (optional)');
+      expect(html).toContain('Invitees');
+      expect(html).toContain('Outlook invitations');
+      expect(html).toContain(item ? 'Save &amp; Update Invites' : 'Publish &amp; Invite');
+      expect(html).not.toMatch(/Event Type|Location|Category|Cover Image|Feature In Highlights|Premade Thumbnails|type="checkbox"/);
+    }
+  });
+
+  it('splits meetings from events and keeps both on the calendar and personal schedule', () => {
+    const call: MediaItem = { ...panel, id: 'sync', kind: 'event', eventType: 'meeting', title: 'Staff sync',
+      start: '2026-12-18T17:00:00Z', end: '2026-12-18T18:00:00Z', image: '', reply: 'going',
+      url: 'https://teams.microsoft.com/meet/123456789?p=sample' };
+    const event: MediaItem = { ...call, id: 'training', title: 'Teams training', eventType: 'training', reply: 'maybe' };
+    const data = [call, event, { ...call, id: 'draft', title: 'Hidden draft', published: false }];
+    const render = (editor: boolean) => renderToStaticMarkup(
+      <MediaHub items={data} editor={editor} reviewDate="2026-12-17T17:00:00Z" commit={commit} />);
+    const editor = render(true);
+    expect(editor).toContain('>Meetings</button>');
+    expect(editor).toContain('>Events</button>');
+    expect(editor).toContain('>Meeting</span>');
+    expect(editor).toContain('Hidden draft');
+    const html = render(false);
+    expect(html).not.toContain('Hidden draft');
+    expect(html).toContain('Staff sync, Teams training');
+    expect(html).toContain('My Schedule (2)');
+    const [meetings, events] = html.split('Upcoming Meetings</h3>')[1].split('Upcoming Events</h3>');
+    expect(meetings).toContain('Join Teams for Staff sync');
+    expect(meetings).not.toContain('Teams training');
+    expect(events).toContain('Teams training');
+    expect(events).not.toContain('Staff sync');
+    const details = (url: string) => renderToStaticMarkup(
+      <Details item={{ ...call, url }} review={false} busy={false} respond={vi.fn()} />);
+    expect(details(call.url)).toContain('Join Microsoft Teams');
+    expect(details('https://example.org/other')).toContain('Open Meeting Link');
+    expect(details('')).not.toContain('Join Microsoft Teams');
   });
 
   it('shows the panel first, retains featured news and removes the duplicate updates panel', () => {

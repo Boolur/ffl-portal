@@ -16,7 +16,7 @@ describe('event audience preview', () => {
     const html = renderToStaticMarkup(
       <MediaAudiencePicker value={empty} onChange={vi.fn()} onRecipients={vi.fn()} />
     );
-    expect(html).toContain('All Pilot users');
+    expect(html).toContain('All staff');
     expect(html).toContain('Choose an audience');
     expect(html).not.toContain('Loading staff');
   });

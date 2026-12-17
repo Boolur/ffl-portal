@@ -33,8 +33,22 @@ function links(role: string, collapsed = false, pilot = false) {
 }
 
 describe('active role navigation', () => {
+  it.each(['ADMIN', 'ADMIN_I', 'ADMIN_II', 'ADMIN_III', 'MANAGER', 'LOAN_OFFICER', 'LOA',
+    'DISCLOSURE_SPECIALIST', 'PROCESSOR_JR', 'PROCESSOR_SR', 'PROCESSING_MANAGER'])(
+    'labels home as Dashboard for %s in both navigation layouts', role => {
+      for (const pilot of [false, true]) {
+        expect(sidebar(role, false, pilot)).toContain('>Dashboard</span>');
+        expect(sidebar(role, true, pilot)).toMatch(/<a [^>]*aria-label="Dashboard"[^>]*href="\/"/);
+        if (role === 'LOA' || role === 'LOAN_OFFICER') {
+          expect(links(role, false, pilot).slice(0, 2)).toEqual(['/', '/tasks']);
+        }
+      }
+    }
+  );
+
   it.each([false, true])('shows only the console and four shared pages for Media (collapsed %s)', collapsed => {
     expect(links('MEDIA', collapsed)).toEqual(['/', '/leaderboard', '/lenders', '/team', '/resources']);
+    expect(sidebar('MEDIA', collapsed)).toContain('Media &amp; Events');
   });
 
   it.each(['ADMIN', 'ADMIN_I', 'ADMIN_II', 'ADMIN_III', 'MANAGER', 'LOAN_OFFICER', 'LOA',

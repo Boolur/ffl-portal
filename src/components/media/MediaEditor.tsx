@@ -9,37 +9,40 @@ import { useDiscardUnsavedFiles } from './mediaUploads';
 import { eventTypes, type MediaAudience, type MediaEventType, type MediaFile, safeMediaImage, validateMediaInput, type MediaInput, type MediaItem, type MediaKind } from '@/lib/media';
 import { fromPacificInput, toPacificInput } from './dates';
 import { Highlights } from './Highlights';
+import { Artwork } from './Artwork';
 import './media-editor.css';
 
 type EditorProps = {
   item?: MediaItem;
   kind: MediaKind;
+  meeting?: boolean;
   welcome?: boolean;
   onSave: (input: MediaInput) => Promise<void>;
   onCancel: () => void;
 };
 
-export function MediaEditor({ item, kind, welcome, onSave, onCancel }: EditorProps) {
+export function MediaEditor({ item, kind, meeting, welcome, onSave, onCancel }: EditorProps) {
+  const isEvent = kind === 'event';
+  const isMeeting = isEvent && (meeting || item?.eventType === 'meeting');
   const [preview, setPreview] = useState(welcome && kind === 'announcement' ? item : undefined);
   const [image, setImage] = useState(item?.image.startsWith('/api/media/files?') ? '' : item?.image ?? '');
   const [files, setFiles] = useState<MediaFile[]>(item?.files ?? []);
   const [covers, setCovers] = useState<MediaFile[]>(item?.coverFile ? [item.coverFile] : []);
-  const [preset, setPreset] = useState(item?.preset || '');
+  const [preset, setPreset] = useState(isMeeting && !item ? 'teams' : item?.preset ?? '');
   const [coverBusy, setCoverBusy] = useState(false);
   const [albumBusy, setAlbumBusy] = useState(false);
   const [branchBusy, setBranchBusy] = useState(false);
   const processing = coverBusy || albumBusy;
   const saved = useDiscardUnsavedFiles([...(item?.files ?? []), ...(item?.coverFile ? [item.coverFile] : [])], [...files, ...covers]);
-  const [eventType, setEventType] = useState<MediaEventType>(item?.eventType || 'event');
-  const [notify, setNotify] = useState(!!item?.inviteOnPublish && item?.eventType !== 'meeting');
-  const invite = eventType === 'meeting' || notify;
+  const [eventType, setEventType] = useState<MediaEventType>(isMeeting ? 'meeting' : item?.eventType || 'event');
+  const [notify, setNotify] = useState(!!item?.inviteOnPublish);
+  const invite = isMeeting || notify;
   const [audience, setAudience] = useState<MediaAudience>(item?.audience ?? { roles: [], teams: [], branches: [], people: [] });
   const [recipients, setRecipients] = useState<{ ids: string[]; emailIds: string[] }>({ ids: [], emailIds: [] });
   const onRecipients = useCallback((ids: string[], emailIds: string[]) => setRecipients({ ids, emailIds }), []);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const endInput = useRef<HTMLInputElement>(null);
-  const isEvent = kind === 'event';
   const isContact = kind === 'contact';
   const isResource = kind === 'resource';
   const busy = saving || processing || branchBusy;
@@ -72,9 +75,11 @@ export function MediaEditor({ item, kind, welcome, onSave, onCancel }: EditorPro
     const input: MediaInput = {
       kind, published, image: image.trim(), phone: value('phone'), preset, files, coverFile: covers[0] ?? null,
       ...(isEvent && { eventType, audience, recipientIds: recipients.ids, emailIds: recipients.emailIds, inviteOnPublish: invite }),
-      featured: !preview && data.has('featured'),
-      title: value('title'), category: value('category'), description: value('description'),
-      location: value('location'), url: value('url'), email: value('email'),
+      // Existing meetings can have custom values from the original event editor.
+      featured: isMeeting ? !!item?.featured : !preview && data.has('featured'),
+      category: isMeeting ? item?.category ?? 'Meeting' : value('category'),
+      location: isMeeting ? item?.location ?? 'Microsoft Teams' : value('location'),
+      title: value('title'), description: value('description'), url: value('url'), email: value('email'),
       start: value('start') && fromPacificInput(value('start')),
       end: value('end') && fromPacificInput(value('end')),
     };
@@ -110,9 +115,10 @@ export function MediaEditor({ item, kind, welcome, onSave, onCancel }: EditorPro
   }
 
   const relatedLink = (
-    <label>{isResource ? 'Shared Link (Optional)' : isEvent ? 'Meeting Or Event Link (Optional)' : 'Related Link (Optional)'}
-      <input name="url" type="url" maxLength={2048} defaultValue={item?.url}
-        onChange={event => updatePreview('url', event.target.value)} placeholder="https://" />
+    <label>{isMeeting ? 'Microsoft Teams join link' : isResource ? 'Shared Link (Optional)' : isEvent ? 'Event Link (Optional)' : 'Related Link (Optional)'}
+      <input name="url" type="url" required={isMeeting} maxLength={2048} defaultValue={item?.url}
+        onChange={event => updatePreview('url', event.target.value)}
+        placeholder={isMeeting ? 'Paste the join link from Microsoft Teams' : 'https://'} />
     </label>
   );
   const draft = (
@@ -129,7 +135,18 @@ export function MediaEditor({ item, kind, welcome, onSave, onCancel }: EditorPro
             <Highlights items={[{ ...preview, preset }]} suspended open={() => {}} preview />
           </div>
         )}
-        <div className="me-row me-title">
+        {isMeeting ? <>
+          <div className="me-teams">
+            <Artwork theme="teams" />
+            <div>
+              <strong>Microsoft Teams</strong>
+              <p>Publishing sends Outlook invitations with RSVP links to eligible invitees.</p>
+            </div>
+          </div>
+          <label>Meeting title
+            <input name="title" required maxLength={120} defaultValue={item?.title} placeholder="Weekly team meeting" />
+          </label>
+        </> : <div className="me-row me-title">
           <label>{preview ? 'Headline' : isContact ? 'Full Name' : 'Title'}
             <input name="title" required maxLength={120} defaultValue={item?.title}
               onChange={event => updatePreview('title', event.target.value)}
@@ -140,15 +157,16 @@ export function MediaEditor({ item, kind, welcome, onSave, onCancel }: EditorPro
               onChange={event => updatePreview('category', event.target.value)}
               placeholder={preview ? 'BISU Home Loans' : isContact ? 'PR Specialist' : isEvent ? 'Team social' : isResource ? 'Photo album' : 'Company news'} />
           </label>
-        </div>
+        </div>}
 
         {isEvent && (
           <>
-            <label>Event Type
+            {!isMeeting && <label>Event Type
               <select value={eventType} onChange={e => setEventType(e.target.value as MediaEventType)}>
-                {eventTypes.map(type => <option key={type} value={type}>{type[0].toUpperCase() + type.slice(1)}</option>)}
+                {eventTypes.filter(type => type !== 'meeting').map(type =>
+                  <option key={type} value={type}>{type[0].toUpperCase() + type.slice(1)}</option>)}
               </select>
-            </label>
+            </label>}
             <div className="me-dates">
               <div className="me-row">
                 <label>Starts
@@ -161,9 +179,9 @@ export function MediaEditor({ item, kind, welcome, onSave, onCancel }: EditorPro
               </div>
               <span><Globe2 size={13} aria-hidden /> Pacific Time</span>
             </div>
-            <label>Location
+            {!isMeeting && <label>Location
               <input name="location" maxLength={300} defaultValue={item?.location} placeholder="Venue, address or online" />
-            </label>
+            </label>}
           </>
         )}
 
@@ -183,19 +201,19 @@ export function MediaEditor({ item, kind, welcome, onSave, onCancel }: EditorPro
           </div>
         ) : !preview && relatedLink}
 
-        <label>{isContact ? 'How Can You Help?' : kind === 'announcement' ? 'Message' : 'Description'}
-          <textarea name="description" rows={3} maxLength={4000} defaultValue={item?.description}
+        <label>{isMeeting ? 'Agenda (optional)' : isContact ? 'How Can You Help?' : kind === 'announcement' ? 'Message' : 'Description'}
+          <textarea name="description" rows={isMeeting ? 2 : 3} maxLength={4000} defaultValue={item?.description}
             onChange={event => updatePreview('description', event.target.value)}
-            placeholder={isContact ? 'What should people contact you about?' : isEvent ? 'What should attendees know?' : 'Add details for the team'} />
+            placeholder={isMeeting ? 'What will you cover?' : isContact ? 'What should people contact you about?' : isEvent ? 'What should attendees know?' : 'Add details for the team'} />
         </label>
 
-        {!isContact && <fieldset disabled={coverBusy} className="me-presets">
+        {!isContact && !isMeeting && <fieldset disabled={coverBusy} className="me-presets">
           <MediaPresetPicker value={preset} onChange={value => {
             setPreset(value);
             if (value) { setCovers([]); replaceImage(''); }
           }} />
         </fieldset>}
-        <div className="me-photo" role="group" aria-label={imageLabel}>
+        {!isMeeting && <div className="me-photo" role="group" aria-label={imageLabel}>
           <span>{imageLabel}</span>
           <MediaFileEditor files={covers} cover onBusy={setCoverBusy} disabled={saving}
             onChange={next => { setCovers(next); setImage(''); if (next.length) setPreset(''); }}
@@ -222,20 +240,19 @@ export function MediaEditor({ item, kind, welcome, onSave, onCancel }: EditorPro
             )}
           </div>}
           {preview && <span className="me-hint">Use a wide image with the subject on the right. Remove it to restore the artwork.</span>}
-        </div>
+        </div>}
         {preview && relatedLink}
         {isEvent && <>
-          <MediaAudiencePicker value={audience} onChange={setAudience} onRecipients={onRecipients} onBusy={setBranchBusy} />
-          <div>
+          <MediaAudiencePicker meeting={isMeeting} value={audience} onChange={setAudience} onRecipients={onRecipients} onBusy={setBranchBusy} />
+          {!isMeeting && <div>
             <label className="me-feature">
-              <input type="checkbox" checked={invite} disabled={eventType === 'meeting'} onChange={e => setNotify(e.target.checked)} />
+              <input type="checkbox" checked={invite} onChange={e => setNotify(e.target.checked)} />
               Send Outlook invitations with RSVP links on publish
             </label>
-            <p className="me-hint">{eventType === 'meeting' ? 'Meetings require recipients and send invitations automatically.' :
-              'Choosing Going also requests an Outlook invite.'} Email preferences apply.</p>
-          </div>
+            <p className="me-hint">Choosing Going also requests an Outlook invite. Email preferences apply.</p>
+          </div>}
         </>}
-        {!preview && (isEvent || kind === 'announcement') && (
+        {!preview && !isMeeting && (isEvent || kind === 'announcement') && (
           <label className="me-feature">
             <input type="checkbox" name="featured" defaultChecked={item?.featured} />
             <Star size={16} aria-hidden /> Feature In Highlights
@@ -253,7 +270,7 @@ export function MediaEditor({ item, kind, welcome, onSave, onCancel }: EditorPro
           {!item?.published && draft}
           <button type="submit" value="publish" disabled={busy} className="me-primary">
             <Check size={16} aria-hidden /> {saving ? 'Saving…' : isEvent && invite ?
-              (item?.published ? 'Save & Update Invites' : 'Publish & Invite ' + recipients.emailIds.length) :
+              (item?.published ? 'Save & Update Invites' : isMeeting && !recipients.emailIds.length ? 'Publish & Invite' : 'Publish & Invite ' + recipients.emailIds.length) :
               item?.published ? 'Save Changes' : 'Publish'}
           </button>
           {item?.published && draft}

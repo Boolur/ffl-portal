@@ -4,7 +4,7 @@ import { authOptions } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
 import { mediaWorkspaceAvailable } from './mediaFeature';
 import { canViewTeamDirectory } from './teamAccess';
-import { mediaAccess, mediaAccessFields } from './mediaPilot';
+import { hasUiPilot, mediaAccessFields } from './mediaPilot';
 
 // Recheck the selected role against the account. A cached session may outlive a revocation.
 export async function getDirectoryActor() {
@@ -19,5 +19,5 @@ export async function getDirectoryActor() {
   if (!user?.active) return null;
   const roles = user.roles.length ? user.roles : [user.role];
   const role = roles.find(value => value === selected);
-  return role ? { id, role, name: session.user.name || 'Team Member', uiPilot: !!mediaAccess(user, role) } : null;
+  return role ? { id, role, name: session.user.name || 'Team Member', uiPilot: hasUiPilot(user, role) } : null;
 }

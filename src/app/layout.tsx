@@ -10,7 +10,7 @@ import { SpeedInsights } from "@vercel/speed-insights/next";
 import { getPortalRevisions } from '@/lib/portalRevisionQueries';
 import { PersistentDashboardShell } from '@/components/layout/DashboardShell';
 import { prisma } from '@/lib/prisma';
-import { mediaAccess, mediaAccessFields } from '@/lib/mediaPilot';
+import { hasUiPilot, mediaAccessFields } from '@/lib/mediaPilot';
 import { canUseOfficerSubmissionPilot, isPilotLeadershipRole } from '@/lib/pilotLeadership';
 
 const geistSans = Geist({
@@ -54,7 +54,7 @@ export default async function RootLayout({
     id && initialRole !== UserRole.MEDIA ? getPortalRevisions().catch(() => undefined) : undefined,
     candidate ? prisma.user.findUnique({ where: { id }, select: mediaAccessFields }).catch(() => null) : null,
   ]);
-  const pilotRole = mediaAccess(pilotUser, initialRole) ? initialRole : undefined;
+  const pilotRole = hasUiPilot(pilotUser, initialRole) ? initialRole : undefined;
 
   return (
     <html lang="en">

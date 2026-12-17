@@ -38,7 +38,7 @@ async function inviteSummary(ids: string[]) {
   return result;
 }
 
-// Callers verify the active account and either Pilot or single-event scope.
+// Callers verify the active account and the staff, editor or single-event scope.
 export async function loadMediaFeed(viewer: Viewer): Promise<MediaFeed> {
   // Keep image bytes out of the list, including after each RSVP. Staff queries
   // only read the viewer's own reply and an anonymous count of those attending.
