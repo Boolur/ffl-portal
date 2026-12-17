@@ -316,6 +316,41 @@ export function matchesPilotWhere(row: unknown, where: unknown): boolean {
   });
 }
 
+// Return a superset of in-range rows. A source date alone is insufficient:
+// Pilot can correct it or route a previously unfunded loan into Fundings.
+// Keep every in-range original so an invalidated identity or stale connection
+// can still fall back to the staff record. Read only dates for other potential
+// overrides, and only for IDs in the authorized source set.
+async function fundingDateCandidates(
+  source: Prisma.ProcessingPipelineLoanWhereInput,
+  fundedAt: Prisma.ProcessingPipelineLoanWhereInput['fundedAt'],
+): Promise<Prisma.ProcessingPipelineLoanWhereInput> {
+  if (!fundedAt || typeof fundedAt !== 'object' || fundedAt instanceof Date) return {};
+  const { gte, lte } = fundedAt;
+  if (!(gte instanceof Date || lte instanceof Date)) return {};
+  const overrides = await prisma.processingPipelineLoan.findMany({
+    where: { AND: [source, {
+      pilotArive: { is: { enrollmentStatus: 'VERIFIED', collectedAt: { not: null }, ariveGuid: { not: null } } },
+      OR: [
+        { fundedAt: null },
+        ...(gte instanceof Date ? [{ fundedAt: { lt: gte } }] : []),
+        ...(lte instanceof Date ? [{ fundedAt: { gt: lte } }] : []),
+      ],
+    }] },
+    select: { id: true },
+  });
+  if (!overrides.length) return { fundedAt };
+  const dates = await prisma.$queryRaw<{ id: string; date: string | null }[]>`
+    SELECT "pipelineId" AS id, "snapshot"#>>'{managed,fundedAt}' AS date
+    FROM "PilotAriveProjection" WHERE "pipelineId" IN (${Prisma.join(overrides.map((row) => row.id))})`;
+  const ids = dates.flatMap(({ id, date }) => {
+    if (date === null) return [];
+    const parsed = new Date(date);
+    return !Number.isFinite(+parsed) || matchesPilotWhere(parsed, fundedAt) ? [id] : [];
+  });
+  return { OR: [{ fundedAt }, { id: { in: ids } }] };
+}
+
 /** Reauthorize the source set, then form the manifest using effective values before ordering and slicing.
  * The index is private to this call. No documents, application data or notes are loaded. */
 export async function pilotReadIndex(
@@ -328,8 +363,13 @@ export async function pilotReadIndex(
   const bucket = clauses.find((part) => part.sheet !== undefined)?.sheet;
   const bucketScope: Prisma.ProcessingPipelineLoanWhereInput =
     typeof bucket === 'string' ? { OR: [{ sheet: bucket }, { pilotArive: { is: { sheet: bucket } } }] } : {};
+  const source = { AND: [buildProcessingPipelineScopeWhere(actor), bucketScope] };
+  // Only push down a mandatory predicate, never a date inside OR/search.
+  const dateScope = bucket === 'FUNDING'
+    ? await fundingDateCandidates(source, clauses.find((part) => part.fundedAt !== undefined)?.fundedAt)
+    : {};
   const rows = await prisma.processingPipelineLoan.findMany({
-    where: { AND: [buildProcessingPipelineScopeWhere(actor), bucketScope] },
+    where: { AND: [source, dateScope] },
     include: {
       loan: {
         select: {

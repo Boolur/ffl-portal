@@ -556,6 +556,9 @@ export async function getProcessingPipelineRows(input: { ids: string[]; viewScop
   return {
     success: true as const,
     rows,
+    viewerId: actor.id,
+    role: actor.role,
+    pilotMode: actor.canViewGeneralizedArive,
   };
 }
 
@@ -647,6 +650,11 @@ export async function getProcessingPipeline(input?: {
 
   // Keep full-result ordering/filtering, but transfer detailed rows in bounded chunks.
   // A stable ID manifest prevents concurrent edits from shifting offset pages.
+  // Sample before building the manifest. A change during this read must
+  // still be seen by the next poll, even if the last page arrives later.
+  const pilotRevision = actor.canViewGeneralizedArive
+    ? String((await prisma.pilotAriveControl.findUnique({ where: { id: 'company' }, select: { revision: true } }))?.revision ?? 0)
+    : undefined;
   const orderedIds = actor.canViewGeneralizedArive
     ? orderPilotRows(await pilotReadIndex(actor, where), input?.sortBy, input?.sortDirection)
     : await prisma.processingPipelineLoan.findMany({
@@ -668,6 +676,8 @@ export async function getProcessingPipeline(input?: {
     remainingIds: ids.slice(PIPELINE_ROW_BATCH_SIZE),
     canEdit: !actor.canViewGeneralizedArive && (access.canEdit || actor.role === UserRole.LOAN_OFFICER),
     pilotMode: actor.canViewGeneralizedArive,
+    pilotRevision,
+    viewerId: actor.id,
     role: actor.role,
   };
 }

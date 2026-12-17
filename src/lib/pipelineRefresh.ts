@@ -5,6 +5,8 @@ export function createPipelineRefresh<Input, Result>(options: {
   onSuccess: (result: Result) => void;
   onError: (timedOut: boolean) => void;
   onIdle: () => void;
+  /** Opt into a nonterminal warning for slow, read-only requests. */
+  onSlowChange?: (slow: boolean) => void;
   timeoutMs?: number;
 }) {
   let active = false;
@@ -18,7 +20,15 @@ export function createPipelineRefresh<Input, Result>(options: {
     const request = queued;
     queued = null;
     active = true;
+    let slow = false;
     timer = setTimeout(() => {
+      // The grid can keep waiting without stacking retries. Its latest queued
+      // sheet runs as soon as this action settles, even after a slow response.
+      if (options.onSlowChange) {
+        slow = true;
+        options.onSlowChange(true);
+        return;
+      }
       // Server actions cannot be cancelled. Stop issuing more until the page
       // reloads, and ignore any eventual response from this stalled request.
       stopped = true;
@@ -35,6 +45,7 @@ export function createPipelineRefresh<Input, Result>(options: {
       clearTimeout(timer);
       active = false;
       if (!stopped) {
+        if (slow) options.onSlowChange?.(false);
         if (queued) void drain();
         else options.onIdle();
       }

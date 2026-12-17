@@ -75,7 +75,7 @@ import {
   PROCESSING_METHOD_THIRD_PARTY,
 } from '@/lib/processingRouting';
 import { isAdmin } from '@/lib/adminTiers';
-import { createProgressivePipelineRefresh } from '@/lib/progressivePipelineRefresh';
+import { checkPipelineReadScope, createPipelineRevisionPoll, createProgressivePipelineRefresh } from '@/lib/progressivePipelineRefresh';
 import { appendPipelineRows } from '@/lib/processingPipelinePagination';
 import { processingPipelineResultsQueryKey, selectProcessingPipelineViewResults } from '@/lib/processingPipelineViewResults';
 import { invalidatePipelineWorkspaceCache, pipelineWorkspaceCacheEpoch, pipelineWorkspaceCacheRevision, setPipelineWorkspaceCachedScroll, writePipelineWorkspaceCache } from '@/lib/pipelineWorkspaceCache';
@@ -686,7 +686,10 @@ export function ProcessingPipelineGrid({
   const lastRowsLoadedAtRef = useRef(restoredObservedAt || Date.now());
   const pendingBackgroundRefreshRef = useRef(Boolean(restoredStale));
   const refreshIsBackgroundRef = useRef(false);
-  const refreshTimedOutRef = useRef(false);
+  const loadedPilotRevisionRef = useRef(initialData.pilotRevision);
+  const loadingPilotRevisionRef = useRef(initialData.pilotRevision);
+  const editedDuringRefreshRef = useRef(false);
+  const replacingVisibleRowsRef = useRef(false);
   const backgroundRowsRef = useRef<ProcessingPipelineRow[]>([]);
   const backgroundTotalRef = useRef(0);
   const flushBackgroundRef = useRef<() => void>(() => {});
@@ -792,7 +795,7 @@ export function ProcessingPipelineGrid({
   }>>([]);
   const [isPending, setIsPending] = useState(false);
   const [refreshError, setRefreshError] = useState('');
-  const [refreshNeedsReload, setRefreshNeedsReload] = useState(false);
+  const [refreshSlow, setRefreshSlow] = useState(false);
   const rowRefreshRef = useRef<ReturnType<
     typeof createProgressivePipelineRefresh<PipelineRefreshInput, ProcessingPipelineRow>
   > | null>(null);
@@ -935,21 +938,25 @@ export function ProcessingPipelineGrid({
   );
 
   useEffect(() => {
-    if (refreshTimedOutRef.current) return;
+    const scope = { viewerId: initialData.viewerId, role, pilotMode: initialData.pilotMode };
     const refresh = createProgressivePipelineRefresh<PipelineRefreshInput, ProcessingPipelineRow>({
-      loadInitial: getProcessingPipeline,
-      loadMore: (ids, view) => getProcessingPipelineRows({ ids, viewScope: view?.viewScope }),
+      loadInitial: async (view) => checkPipelineReadScope(await getProcessingPipeline(view), scope),
+      loadMore: async (ids, view) => checkPipelineReadScope(await getProcessingPipelineRows({ ids, viewScope: view?.viewScope }), scope),
+      onSlowChange: setRefreshSlow,
       onStart: () => {
         if (!refreshIsBackgroundRef.current) setIsPending(true);
         setRefreshError('');
       },
-      onPage: ({ view, rows: nextRows, append, remaining, remainingIds, total: nextTotal, removed }) => {
+      onPage: ({ view, rows: nextRows, append, remaining, remainingIds, total: nextTotal, removed, pilotRevision }) => {
+        if (cacheEpochRef.current !== pipelineWorkspaceCacheEpoch()) return false;
         // An update may finish after a person starts editing; do not apply it then.
-        if (refreshIsBackgroundRef.current && interactionBlockedRef.current()) {
+        const replacesRows = refreshIsBackgroundRef.current || (!append && replacingVisibleRowsRef.current);
+        if (replacesRows && (editedDuringRefreshRef.current || interactionBlockedRef.current())) {
           pendingBackgroundRefreshRef.current = true;
           progressRef.current = { view, remainingIds: null };
           return false;
         }
+        if (!append) loadingPilotRevisionRef.current = pilotRevision;
         progressRef.current = { view, remainingIds };
         if (refreshIsBackgroundRef.current) {
           backgroundRowsRef.current = append ? appendPipelineRows(backgroundRowsRef.current, nextRows) : nextRows;
@@ -965,23 +972,22 @@ export function ProcessingPipelineGrid({
           else if (removed) setTotal((current) => Math.max(0, current - removed));
         }
         setResolvedQueryKey(processingPipelineResultsQueryKey(view));
-        if (!remaining) { lastRowsLoadedAtRef.current = Date.now(); observedCacheRevisionRef.current = pipelineWorkspaceCacheRevision(); }
+        if (!remaining) {
+          loadedPilotRevisionRef.current = loadingPilotRevisionRef.current;
+          lastRowsLoadedAtRef.current = Date.now();
+          observedCacheRevisionRef.current = pipelineWorkspaceCacheRevision();
+        }
         setRemainingCount(remaining);
         setIsPending(false);
         setRefreshError('');
         setMessage('');
       },
       onFailure: (error) => setRefreshError(error),
-      onError: (timedOut) => {
-        refreshTimedOutRef.current = timedOut;
-        setRefreshNeedsReload(timedOut);
-        setRefreshError(timedOut
-          ? 'The pipeline refresh took too long. Reload the page to reconnect.'
-          : 'Unable to refresh the pipeline. Check your connection and try Refresh again.');
-      },
+      onError: () => setRefreshError('Unable to refresh the pipeline. Check your connection and try Refresh again.'),
       onIdle: () => { setIsPending(false); window.setTimeout(() => flushBackgroundRef.current(), 0); },
     });
     rowRefreshRef.current = refresh;
+    setRefreshSlow(false);
     if (progressRef.current.remainingIds === null) {
       if (refreshIsBackgroundRef.current && interactionBlockedRef.current()) pendingBackgroundRefreshRef.current = true;
       else refresh.request(progressRef.current.view);
@@ -992,7 +998,7 @@ export function ProcessingPipelineGrid({
       rowRefreshRef.current = null;
     };
     // Activity reactivation resumes current progress, never the original view.
-  }, []);
+  }, [role, initialData.pilotMode, initialData.viewerId]);
 
   const loadRows = (
     nextSheet = sheet,
@@ -1007,7 +1013,10 @@ export function ProcessingPipelineGrid({
     lastRequestedSearchRef.current = nextSearch;
     const nextView = viewInput(nextSheet, nextSearch, nextSortBy, nextSortDirection, nextFilters, nextViewScope);
     // Only a matching sheet can stay visible while a full background update is buffered.
-    refreshIsBackgroundRef.current = background && resolvedQueryKey === processingPipelineResultsQueryKey(nextView);
+    pendingBackgroundRefreshRef.current = false;
+    editedDuringRefreshRef.current = false;
+    replacingVisibleRowsRef.current = resolvedQueryKey === processingPipelineResultsQueryKey(nextView);
+    refreshIsBackgroundRef.current = background && replacingVisibleRowsRef.current;
     if (refreshIsBackgroundRef.current) { backgroundRowsRef.current = []; backgroundTotalRef.current = 0; }
     progressRef.current = { view: nextView, remainingIds: null };
     rowRefreshRef.current?.request(nextView);
@@ -1025,6 +1034,7 @@ export function ProcessingPipelineGrid({
     flushBackgroundRef.current();
   };
   const announcePipelineSave = () => {
+    editedDuringRefreshRef.current = true;
     invalidatePipelineWorkspaceCache(cacheScope);
     publishPortalUpdates(['pipeline', 'overview']);
   };
@@ -1047,7 +1057,7 @@ export function ProcessingPipelineGrid({
     const query = viewInput(sheet, search, sortBy, sortDirection, appliedFilters, activeLayout?.config.scope || 'GLOBAL');
     if (remainingCount || isPending || editorOpen || rowRefreshRef.current?.isBusy() || progressRef.current.remainingIds === null || resolvedQueryKey !== processingPipelineResultsQueryKey(query)) return;
     const persist = () => writePipelineWorkspaceCache(cacheScope, {
-      workspace: { success: true, data: { ...initialData, rows, total, remainingIds: [] }, layouts },
+      workspace: { success: true, data: { ...initialData, rows, total, remainingIds: [], pilotRevision: loadedPilotRevisionRef.current }, layouts },
       tab: active ? 'processing' : 'pre-processing',
       view: {
         sheet, search, filtersExpanded, fundingRangePreset, appliedFilters, draftFilters, selectedTeamIds,
@@ -1062,24 +1072,21 @@ export function ProcessingPipelineGrid({
 
   useEffect(() => {
     if (!active || !initialData.pilotMode) return;
-    let cancelled = false, checking = false, revision: string | undefined;
-    const check = async () => {
-      if (checking || document.visibilityState !== 'visible') return;
-      checking = true;
-      try {
-        const result = await getLeadershipPilotRevision();
-        if (cancelled) return;
-        if (!result.success) { window.location.reload(); return; }
-        setPilotCollectionEnabled(result.collecting);
-        if (revision !== result.revision) refreshCurrentViewRef.current();
-        revision = result.revision;
-      } catch { /* The last successful view stays visible during a connection failure. */ }
-      finally { checking = false; }
-    };
-    void check();
-    const timer = window.setInterval(check,5_000);
-    document.addEventListener('visibilitychange',check);
-    return () => { cancelled = true; window.clearInterval(timer); document.removeEventListener('visibilitychange',check); };
+    const poll = createPipelineRevisionPoll({
+      idleView: () => cacheEpochRef.current === pipelineWorkspaceCacheEpoch() &&
+        !rowRefreshRef.current?.isBusy() && !interactionBlockedRef.current() ? progressRef.current : null,
+      read: getLeadershipPilotRevision,
+      loadedRevision: () => loadedPilotRevisionRef.current,
+      onChecked(collecting, changed) {
+        setPilotCollectionEnabled(collecting);
+        if (changed) refreshCurrentViewRef.current();
+      },
+      onAccessChanged: () => window.location.reload(),
+    });
+    void poll.check();
+    const timer = window.setInterval(poll.check, 5_000);
+    document.addEventListener('visibilitychange', poll.check);
+    return () => { poll.dispose(); window.clearInterval(timer); document.removeEventListener('visibilitychange', poll.check); };
   }, [active, initialData.pilotMode]);
 
   const showAriveConflict = (result: { error: string; ariveConflict?: unknown }) => {
@@ -2971,7 +2978,7 @@ export function ProcessingPipelineGrid({
               type="button"
               className="app-btn-secondary !h-10 !rounded-xl"
               onClick={() => loadRows()}
-              disabled={isPending || refreshNeedsReload}
+              disabled={isPending || refreshSlow}
             >
               <RefreshCw className={`h-4 w-4 ${isPending ? 'motion-safe:animate-spin' : ''}`} />
               Refresh
@@ -3317,6 +3324,14 @@ export function ProcessingPipelineGrid({
         )}
       </div>
 
+      {refreshSlow && (
+        <div role="status" className="app-surface-card flex flex-wrap items-center justify-between gap-3 text-sm">
+          <span>This refresh is taking longer than usual. Your latest view will load automatically.</span>
+          {!editorOpen && !savingRows.size && (
+            <button type="button" className="app-btn-secondary" onClick={() => window.location.reload()}>Reload page</button>
+          )}
+        </div>
+      )}
       {refreshError && (
         <div role="alert" className="app-surface-card flex flex-wrap items-center justify-between gap-3 text-sm">
           <div>
@@ -3327,8 +3342,8 @@ export function ProcessingPipelineGrid({
                 : 'This view could not be loaded. Try again to see its loans.'}
             </p>
           </div>
-          <button type="button" className="app-btn-secondary" onClick={() => refreshNeedsReload ? window.location.reload() : loadRows()}>
-            {refreshNeedsReload ? 'Reload page' : 'Try again'}
+          <button type="button" className="app-btn-secondary" onClick={() => loadRows()}>
+            Try again
           </button>
         </div>
       )}

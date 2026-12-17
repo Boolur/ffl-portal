@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({
     processingPipelineLoan: { findFirst: vi.fn(), findMany: vi.fn(), updateMany: vi.fn(), count: vi.fn() },
     arivePipelineSync: { findUnique: vi.fn(), update: vi.fn(), groupBy: vi.fn() },
     ariveRolloutControl: { findUnique: vi.fn() },
+    pilotAriveControl: { findUnique: vi.fn() },
     pilotAriveRenderAck: { createMany: vi.fn() },
     auditLog: { create: vi.fn(), findMany: vi.fn() },
     loan: { update: vi.fn() }, task: { update: vi.fn() }, leadUserTeam: { findMany: vi.fn() },
@@ -255,7 +256,9 @@ describe('isolated leadership projection', () => {
   }
   it.each([UserRole.ADMIN_I,UserRole.ADMIN_II,UserRole.ADMIN_III,UserRole.MANAGER,UserRole.PROCESSING_MANAGER])('applies the verified projection before searching and paging for %s', async activeRole => {
     role(activeRole); projection();
-    expect(await getProcessingPipeline()).toMatchObject({success:true,pilotMode:true,total:0,rows:[]});
+    mocks.db.pilotAriveControl.findUnique.mockResolvedValue({ revision: BigInt(31) });
+    expect(await getProcessingPipeline()).toMatchObject({success:true,pilotMode:true,pilotRevision:'31',total:0,rows:[]});
+    expect(mocks.db.pilotAriveControl.findUnique).toHaveBeenCalledBefore(mocks.db.processingPipelineLoan.findMany);
     const filters = {ariveStages:['LOAN_FUNDED'],titleStatuses:['RECEIVED' as const],loanAmountMin:245000};
     const match = await getProcessingPipeline({sheet:'FUNDING',filters});
     expect(match).toMatchObject({success:true,pilotMode:true,canEdit:false,total:1,rows:[{canEdit:false,finalRevenue:null,sheet:'FUNDING',titleStatus:'RECEIVED',

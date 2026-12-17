@@ -123,7 +123,7 @@ describe.skipIf(!setup.url)('isolated Pilot and Standard server actions against 
         sheet: 'FUNDING',
         pipelineStatus: 'FUNDED',
         snapshot: {
-          managed: { sheet: 'FUNDING', pipelineStatus: 'FUNDED', titleStatus: 'RECEIVED' },
+          managed: { sheet: 'FUNDING', pipelineStatus: 'FUNDED', titleStatus: 'RECEIVED', fundedAt: '2026-12-06T09:00:00Z' },
           source: { stage: 'LOAN_FUNDED', stageLabel: 'Loan funded' },
           canonicalLoan: { amount: '270000' },
           noteChangeEvidence: [{ noteId: 'new-note', parentNoteId: null, createdAt: createdAt.toISOString() }],
@@ -137,7 +137,7 @@ describe.skipIf(!setup.url)('isolated Pilot and Standard server actions against 
     expect(await getProcessingPipeline()).toMatchObject({ success: true, rows: [], total: 0 });
     const projected = await getProcessingPipeline({
       sheet: 'FUNDING',
-      filters: { ariveStages: ['LOAN_FUNDED'], titleStatuses: ['RECEIVED'] },
+      filters: { ariveStages: ['LOAN_FUNDED'], titleStatuses: ['RECEIVED'], fundedFrom: '2026-12-01', fundedTo: '2026-12-31' },
     });
     expect(projected).toMatchObject({
       success: true,

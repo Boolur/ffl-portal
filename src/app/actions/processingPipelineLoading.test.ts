@@ -58,7 +58,9 @@ describe('bounded processing pipeline reads', () => {
 
   it('reauthorizes supplied continuation IDs and preserves scope even when IDs are forged', async () => {
     mocks.db.processingPipelineLoan.findMany.mockResolvedValue([]);
-    expect(await getProcessingPipelineRows({ ids: ['foreign-loan'], viewScope: 'GLOBAL' })).toEqual({ success: true, rows: [] });
+    expect(await getProcessingPipelineRows({ ids: ['foreign-loan'], viewScope: 'GLOBAL' })).toEqual({
+      success: true, rows: [], viewerId: 'actor', role: UserRole.LOAN_OFFICER, pilotMode: false,
+    });
     const query = mocks.db.processingPipelineLoan.findMany.mock.calls[0][0];
     expect(query.where.AND[1]).toEqual({ id: { in: ['foreign-loan'] } });
     expect(JSON.stringify(query.where.AND[0])).toContain('actor');
