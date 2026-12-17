@@ -87,7 +87,10 @@ function inspectSignal(data: unknown, event: PilotHookEvent) {
       if (!guid && !idKeys.has(name) && !(loan && (name === 'id' || name === 'number'))) continue;
       if (typeof raw !== 'string' && !Number.isSafeInteger(raw)) { invalid = true; continue; }
       const id = String(raw).trim();
-      if (!guid && /^[1-9]\d{0,14}$/.test(id)) numbers.add(id);
+      // The tracker webhook can put the numeric display ID in sysGUID.
+      // Treat it solely as a queue hint. A conflicting loan number is
+      // ambiguous, and the worker still pins the stored UUID on the GET.
+      if ((!guid || name === 'sysguid') && /^[1-9]\d{0,14}$/.test(id)) numbers.add(id);
       else if ((guid || name.endsWith('id')) && /^[a-zA-Z0-9-]{1,100}$/.test(id) && (guid || /[a-zA-Z-]/.test(id)))
         guids.add(canonicalUuid(id) ?? id);
       else invalid = true;
@@ -130,7 +133,7 @@ export async function receivePilotWebhook(request: Request, db = prisma) {
   const { signal, shape, issue } = inspectSignal(await readPayload(request), event);
   const number = signal?.number ?? null, guid = signal?.guid ?? null;
   const uuid = guid && canonicalUuid(guid);
-  const format = !guid ? 'NONE' : uuid ? 'UUID' : /^[0-9]+$/.test(guid) ? 'NUMERIC' : 'OPAQUE';
+  const format = !guid ? (number ? 'DISPLAY_ID' : 'NONE') : uuid ? 'UUID' : /^[0-9]+$/.test(guid) ? 'NUMERIC' : 'OPAQUE';
   // Never perform a provider read here. Keep one pending hint even if a current
   // read is in flight. Replays cannot accumulate work or override backoff.
   try {

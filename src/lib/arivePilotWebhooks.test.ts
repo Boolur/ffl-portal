@@ -134,6 +134,9 @@ describe('Pilot webhook receiver', () => {
           FROM "PilotAriveControl"`)).rows[0];
       };
       expect(await deliver({ ...signal, LoanId: 43 })).toEqual({ outcome:'NO_MATCH', queued:0 });
+      expect(await deliver({ sysGUID: 43 })).toEqual({ outcome:'NO_MATCH', queued:0 });
+      expect(await deliver({ sysGUID: '42' })).toEqual({ outcome:'QUEUED', queued:1 });
+      await pg.exec(`UPDATE "PilotAriveProjection" SET "lastWebhookAt"=NULL,"hintRequestedAt"=NULL;`);
       expect(await deliver()).toEqual({ outcome:'QUEUED', queued:1 });
       expect(await deliver()).toEqual({ outcome:'COALESCED', queued:1 });
       await pg.exec(`UPDATE "PilotAriveProjection" SET "lastWebhookAt"=NULL,"hintRequestedAt"=NULL;
@@ -144,6 +147,15 @@ describe('Pilot webhook receiver', () => {
       expect(await deliver()).toEqual({ outcome:null, queued:0 });
     } finally { await pg.close(); }
   }, 30000);
+  it('uses a numeric sysGUID only as a display ID hint and rejects contradictory loan numbers', () => {
+    for (const event of [stage, tracker]) {
+      expect(parsePilotSignal({ sysGUID: '42' }, event)).toEqual({ number:'42', guid:null });
+      expect(parsePilotSignal({ sysGuid: 42, loanId: '42' }, event)).toEqual({ number:'42', guid:null });
+      expect(parsePilotSignal({ sysGUID: 42, loanNumber: 43 }, event)).toBeNull();
+      expect(parsePilotSignal({ sysGUID: 42, loan: { guid:'opaque' } }, event)).toEqual({ number:'42', guid:'opaque' });
+      expect(parsePilotSignal({ loanGuid:'42' }, event)).toEqual({ number:null, guid:'42' });
+    }
+  });
   it('canonicalizes only UUIDs in tracker signals without accepting ambiguous identities', () => {
     const guid = '01234567-89ab-cdef-0123-456789abcdef';
     const compact = guid.replaceAll('-', '').toUpperCase();
