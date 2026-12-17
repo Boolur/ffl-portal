@@ -11,7 +11,7 @@ const m = vi.hoisted(() => {
     pilotAriveProjection: { findFirst: vi.fn() },
     arivePracticeLoan: { findMany: vi.fn(), upsert: vi.fn() }, auditLog: { create: vi.fn() },
   };
-  const db = { $transaction: vi.fn(), $queryRaw: vi.fn(), user: { findUnique: vi.fn(), findMany: vi.fn(), count: vi.fn() }, loan: { findFirst: vi.fn() }, task: { findUnique: vi.fn(), findFirst: vi.fn(), updateMany: vi.fn() }, taskAttachment: { findMany: vi.fn() }, notificationOutbox: { create: vi.fn(), findMany: vi.fn(), updateMany: vi.fn() } };
+  const db = { $transaction: vi.fn(), $queryRaw: vi.fn(), user: { findUnique: vi.fn(), findMany: vi.fn(), count: vi.fn() }, loan: { findFirst: vi.fn(), findMany: vi.fn(), create: vi.fn() }, task: { create: vi.fn(), findUnique: vi.fn(), findFirst: vi.fn(), updateMany: vi.fn() }, taskAttachment: { findMany: vi.fn() }, notificationOutbox: { create: vi.fn(), findMany: vi.fn(), updateMany: vi.fn() } };
   return { db, tx, session: vi.fn(), requirePilot: vi.fn(), viewer: vi.fn(), docs: vi.fn(), verify: vi.fn(), number: vi.fn() };
 });
 vi.mock('next-auth', () => ({ getServerSession: m.session }));
@@ -48,14 +48,14 @@ vi.mock('@/lib/emailPreferences', () => ({}));
 vi.mock('@/lib/perf', () => ({ recordPerfMetric: vi.fn() }));
 vi.mock('@/lib/taskPermissions', () => ({}));
 vi.mock('@/lib/loanOfficerVisibility', () => ({}));
-vi.mock('@/lib/payrollLenderOptions', () => ({ PAYROLL_LENDER_OPTIONS: [] }));
+vi.mock('@/lib/payrollLenderOptions', () => ({ PAYROLL_LENDER_OPTIONS: ['Test Lender'] }));
 vi.mock('@/lib/taskBucketQueries', () => ({}));
 vi.mock('@/lib/processingPipelineService', () => ({ lockProcessingPipelineForTask: vi.fn() }));
 vi.mock('@/lib/leadPipelineSync', () => ({ leadStatusForTaskKind: () => null }));
 vi.mock('@/lib/pipelineSubmissionShortcuts', () => ({}));
 vi.mock('@/lib/processingManagerNotifications', () => ({}));
 
-import { checkLeadershipSubmissionNumber, checkLeadershipSubmissionStage, createLeadershipTestSubmission, createSubmissionTask, requestInfoFromLoanOfficer, resolveLeadershipMismoOfficer, respondToDisclosureRequest, startQcRequest } from './taskActions';
+import { checkLeadershipSubmissionNumber, checkLeadershipSubmissionStage, createLeadershipTestSubmission, createPlusOneSubmission, createSubmissionTask, requestInfoFromLoanOfficer, resolveLeadershipMismoOfficer, respondToDisclosureRequest, startQcRequest } from './taskActions';
 
 const leader = { id: 'manager', name: 'Example Leader', role: 'MANAGER', roles: ['MANAGER'], active: true, pilotViewEnabled: true };
 const officer = { id: 'lo', name: 'Example Originator', email: 'lo@example.test', role: 'LOAN_OFFICER', roles: ['LOAN_OFFICER'] };
@@ -87,6 +87,68 @@ beforeEach(() => {
   m.db.$transaction.mockImplementation(async run => run(m.tx));
   m.db.notificationOutbox.findMany.mockResolvedValue([]); m.db.$queryRaw.mockResolvedValue([]);
   m.db.taskAttachment.findMany.mockResolvedValue([]);
+});
+
+describe('loan amounts on task submission', () => {
+  const formatted = {
+    ...payload, loanAmount: '$125,000.50', processingDocuments: undefined,
+    submissionData: { ...payload.submissionData, loanAmount: '$125,000.50' },
+  };
+
+  it('saves decimal text for both the loan and the standard task without calling Arive', async () => {
+    expect(await createSubmissionTask(formatted)).toMatchObject({ success: true });
+    expect(m.tx.loan.create.mock.calls[0][0].data.amount).toBe('125000.50');
+    expect(m.tx.task.create.mock.calls[0][0].data.submissionData.loanAmount).toBe('125000.50');
+    expect(m.verify).not.toHaveBeenCalled();
+  });
+
+  it('still verifies Pilot submissions with formatted amounts', async () => {
+    expect(await createLeadershipTestSubmission({ ...formatted, processingDocuments: [] })).toMatchObject({ success: true });
+    expect(m.verify).toHaveBeenCalledOnce();
+    expect(m.tx.task.create.mock.calls[1][0].data.submissionData).toMatchObject({
+      loanAmount: '125000.50', leadershipPilotTest: true,
+    });
+  });
+
+  it('keeps the disclosure task and automatic +1 consistent', async () => {
+    m.db.task.create.mockResolvedValue({ id: 'auto', kind: 'SUBMIT_PLUS_ONE' });
+    const result = await createSubmissionTask({
+      ...formatted, submissionType: 'DISCLOSURES',
+      submissionData: { ...formatted.submissionData, qualificationStatus: 'Yes', loanProgram: 'Purchase',
+        incomeProfile: { hasAnyIncomeItems: true, hasEmploymentIncome: false },
+        yearBuiltProperty: '2001', mannerInWhichTitleWillBeHeld: 'Individual' },
+    });
+    expect(result).toMatchObject({ success: true });
+    expect(m.tx.task.create.mock.calls[0][0].data.submissionData.loanAmount).toBe('125000.50');
+    expect(m.db.task.create.mock.calls[0][0].data.submissionData.loanAmount).toBe('125000.50');
+  });
+
+  it('uses the same amount for a direct +1', async () => {
+    m.session.mockResolvedValue({ user: officer });
+    m.db.loan.findMany.mockResolvedValue([]);
+    m.db.loan.create.mockResolvedValue(loan);
+    m.db.task.create.mockResolvedValue({ id: 'standalone', kind: 'SUBMIT_PLUS_ONE' });
+    expect(await createPlusOneSubmission({
+      ...formatted, submissionData: { ...formatted.submissionData, lender: 'Test Lender', nextMilestone: 'Test',
+        borrowerFirstName: 'Test', borrowerLastName: 'Applicant', arriveLoanNumber: loan.loanNumber, loanType: 'Heloc' },
+    })).toMatchObject({ success: true });
+    expect(m.db.loan.create.mock.calls[0][0].data.amount).toBe('125000.50');
+    expect(m.db.task.create.mock.calls[0][0].data.submissionData.loanAmount).toBe('125000.50');
+  });
+
+  it('blocks malformed amounts before verification or writes on every path', async () => {
+    const bad = { ...formatted, loanAmount: '1,23' };
+    const error = { success: false, error: expect.stringContaining('Loan Amount') };
+    expect(await createSubmissionTask(bad)).toMatchObject(error);
+    expect(await createSubmissionTask({ ...bad, submissionType: 'DISCLOSURES' })).toMatchObject(error);
+    expect(await createLeadershipTestSubmission(bad)).toMatchObject(error);
+    m.session.mockResolvedValue({ user: officer });
+    expect(await createPlusOneSubmission(bad)).toMatchObject(error);
+    expect(m.verify).not.toHaveBeenCalled();
+    expect(m.db.$transaction).not.toHaveBeenCalled();
+    expect(m.db.loan.create).not.toHaveBeenCalled();
+    expect(m.db.task.create).not.toHaveBeenCalled();
+  });
 });
 
 describe('shared leadership submission workflow', () => {

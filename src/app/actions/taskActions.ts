@@ -6,6 +6,7 @@ import { officerDocumentAccess, ownsOfficerSubmissionTarget, ownsOfficerTestRequ
 import { pilotReviewChecklist, pilotDecisionError } from '@/lib/pilotReviewChecklist';
 import { verifyProcessingSubmissionDocuments } from '@/lib/processingSubmissionDocuments';
 
+import { parseLoanAmount } from '../../lib/loanAmount';
 import { prisma } from '@/lib/prisma';
 import {
   DisclosureDecisionReason,
@@ -2852,6 +2853,8 @@ export async function createPlusOneSubmission(payload: PlusOnePayload) {
     if (!normalizedArriveLoanNumber) {
       return { success: false, error: 'Arrive Loan Number is required.' };
     }
+    const amount = parseLoanAmount(payload.loanAmount);
+    if (!amount.success) return amount;
     const normalizedArriveLoanKey = normalizeAriveLoanNumber(normalizedArriveLoanNumber);
     const existingLoanWithAriveNumber = await prisma.loan.findMany({
       where: {
@@ -2981,7 +2984,7 @@ export async function createPlusOneSubmission(payload: PlusOnePayload) {
           borrowerLastName: payload.borrowerLastName.trim() || null,
           borrowerPhone: payload.borrowerPhone?.trim() || null,
           borrowerEmail: payload.borrowerEmail?.trim() || null,
-          amount: parseMoneyNumber(payload.loanAmount),
+          amount: amount.value,
           program: String(submissionObject.loanProgram ?? '').trim() || null,
           loanOfficerId: loanOfficerUser.id,
           secondaryLoanOfficerId: normalizedSecondaryLoanOfficerId,
@@ -3039,7 +3042,7 @@ export async function createPlusOneSubmission(payload: PlusOnePayload) {
       borrowerPhone: payload.borrowerPhone || '',
       borrowerEmail: payload.borrowerEmail || '',
       lender: resolvedLenderName,
-      loanAmount: payload.loanAmount || String(submissionObject.loanAmount ?? ''),
+      loanAmount: amount.value,
       notes: payload.notes || String(submissionObject.notes ?? ''),
     };
     if (role === UserRole.LOA && session?.user?.email) {
@@ -3299,6 +3302,10 @@ async function createPortalSubmission(payload: SubmissionPayload, leadershipTest
         error: 'Arrive Loan Number is required. Please enter the exact Arrive loan number.',
       };
     }
+
+    const amount = parseLoanAmount(loanAmount);
+    if (!amount.success) return amount;
+    const normalizedLoanAmount = amount.value;
 
     if (submissionType === 'DISCLOSURES') {
       const submissionObject =
@@ -3800,7 +3807,7 @@ async function createPortalSubmission(payload: SubmissionPayload, leadershipTest
             borrowerLastName: borrowerLastName.trim() || null,
             borrowerPhone: borrowerPhone?.trim() || null,
             borrowerEmail: borrowerEmail?.trim() || null,
-            amount: Number(loanAmount || 0),
+            amount: normalizedLoanAmount,
             program: processingLoanProgram || null,
             propertyAddress: processingPropertyAddress || null,
             loanOfficerId: loanOfficerUser!.id,
@@ -3986,6 +3993,7 @@ async function createPortalSubmission(payload: SubmissionPayload, leadershipTest
         submissionData: { submissionPilot: documentPackage as unknown as Prisma.InputJsonValue },
       } }) : null;
       const safeSubmissionData: Record<string, Prisma.InputJsonValue | null> = finalSubmissionData && typeof finalSubmissionData === 'object' && !Array.isArray(finalSubmissionData) ? { ...(finalSubmissionData as Record<string, Prisma.InputJsonValue | null>) } : {};
+      safeSubmissionData.loanAmount = normalizedLoanAmount;
       delete safeSubmissionData.submissionPilot;
       delete safeSubmissionData.processingDocumentTaskId;
       delete safeSubmissionData.leadershipPilotTest;
@@ -4090,7 +4098,7 @@ async function createPortalSubmission(payload: SubmissionPayload, leadershipTest
           borrowerPhone: borrowerPhone || '',
           borrowerEmail: borrowerEmail || '',
           lender: resolveLenderDisplayName(disclosureDataObj.lender ?? disclosureDataObj.investor),
-          loanAmount: loanAmount || String(disclosureDataObj.loanAmount ?? ''),
+          loanAmount: normalizedLoanAmount,
           nextMilestone: String(disclosureDataObj.nextMilestone ?? 'Submitting to disclosures'),
           notes: notes || String(disclosureDataObj.notes ?? ''),
         };

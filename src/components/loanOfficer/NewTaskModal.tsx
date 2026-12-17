@@ -6,6 +6,7 @@ import { useRouter } from 'next/navigation';
 import { createPlusOneSubmission, createSubmissionTask } from '@/app/actions/taskActions';
 import { createTaskAttachmentUploadUrl, finalizeTaskAttachment } from '@/app/actions/attachmentActions';
 import { PAYROLL_LENDER_OPTIONS } from '@/lib/payrollLenderOptions';
+import { parseLoanAmount } from '@/lib/loanAmount';
 import { normalizeProcessingZip } from '@/lib/processingBorrowerDetails';
 import { selectMismoAriveLoanNumber } from '@/lib/mismoAriveLoanNumber';
 import { leadershipApplicantContact, leadershipApplicants, leadershipDocumentIdentity, leadershipOriginatorEmail, readLeadershipMismoExport, sameLeadershipDocumentLoan } from '@/lib/leadershipMismoExport';
@@ -939,6 +940,7 @@ function PlusOneForm({
     notes: '',
   });
 
+  const loanAmountField = useLoanAmountField(form.loanAmount);
   const update = (key: keyof typeof form, value: string) =>
     setForm((prev) => ({ ...prev, [key]: value }));
   const lenderNames = PAYROLL_LENDER_OPTIONS;
@@ -1008,6 +1010,7 @@ function PlusOneForm({
     setShowValidationErrors(true);
     setSubmitMessage('');
     setSubmitErrorCode(null);
+    if (!loanAmountField.validate()) return;
     const missingLabels = requiredFields
       .filter(({ key }) => !String(form[key] ?? '').trim())
       .map(({ label }) => label);
@@ -1140,7 +1143,7 @@ function PlusOneForm({
             <Select label="Lender / Investor" value={form.lender} onChange={(v) => update('lender', v)} options={lenderNames} required invalid={highlightedMissingFields.has('lender')} />
             <Select label="Loan Type" value={form.loanType} onChange={(v) => update('loanType', v)} options={loanTypeOptions} required invalid={highlightedMissingFields.has('loanType')} />
             <Select label="Loan Program" value={form.loanProgram} onChange={(v) => update('loanProgram', v)} options={['Cash out', 'Rate and Term', 'IRRRL', 'Streamline', 'Purchase']} />
-            <Input label="Loan Amount" value={form.loanAmount} onChange={(v) => update('loanAmount', v)} required invalid={highlightedMissingFields.has('loanAmount')} />
+            <Input {...loanAmountField.props} label="Loan Amount" value={form.loanAmount} onChange={(v) => update('loanAmount', v)} required invalid={highlightedMissingFields.has('loanAmount')} />
             <Input label="Projected Revenue" value={form.projectedRevenue} onChange={(v) => update('projectedRevenue', v)} required invalid={highlightedMissingFields.has('projectedRevenue')} />
             <Select
               label="Lead Source"
@@ -1292,6 +1295,7 @@ function DisclosuresForm({
   });
   const disclosureStep = currentStep;
 
+  const loanAmountField = useLoanAmountField(form.loanAmount);
   const update = (key: keyof typeof form, value: string) =>
     setForm((prev) => ({ ...prev, [key]: value }));
 
@@ -1432,6 +1436,7 @@ function DisclosuresForm({
     setSubmitError('');
     setShowValidationErrors(true);
 
+    if (!loanAmountField.validate()) return;
     const missingEntryLabels = requiredEntryFields
       .filter(({ key }) => {
         if (key === 'investor') return investorSelectionInvalid;
@@ -1772,7 +1777,7 @@ function DisclosuresForm({
         <Input label="Borrower Email" value={form.borrowerEmail} onChange={(v) => update('borrowerEmail', v)} required invalid={highlightedMissingFields.has('borrowerEmail')} />
         <Select label="Loan Type" value={form.loanType} onChange={(v) => update('loanType', v)} options={loanTypeOptions} required invalid={highlightedMissingFields.has('loanType')} />
         <Select label="Loan Program" value={form.loanProgram} onChange={(v) => update('loanProgram', v)} options={['Cash out', 'Rate and Term', 'IRRRL', 'Streamline', 'Purchase']} required invalid={highlightedMissingFields.has('loanProgram')} />
-        <Input label="Loan Amount" value={form.loanAmount} onChange={(v) => update('loanAmount', v)} required invalid={highlightedMissingFields.has('loanAmount')} />
+        <Input {...loanAmountField.props} label="Loan Amount" value={form.loanAmount} onChange={(v) => update('loanAmount', v)} required invalid={highlightedMissingFields.has('loanAmount')} />
         <Input label="Projected Revenue" value={form.projectedRevenue} onChange={(v) => update('projectedRevenue', v)} required invalid={highlightedMissingFields.has('projectedRevenue')} />
         <Input label="Home Value" value={form.homeValue} onChange={(v) => update('homeValue', v)} required invalid={highlightedMissingFields.has('homeValue')} />
         <Select label="AUS" value={form.aus} onChange={(v) => update('aus', v)} options={['DU', 'LP', 'Manual UW']} required invalid={highlightedMissingFields.has('aus')} />
@@ -2105,6 +2110,7 @@ function QcForm({
     setDocuments(next);
   }
 
+  const loanAmountField = useLoanAmountField(form.loanAmount);
   const update = (key: keyof typeof form, value: string) =>
     setForm((prev) => ({ ...prev, [key]: value }));
   const normalizedInvestor = form.investor.trim().toUpperCase();
@@ -2209,6 +2215,7 @@ function QcForm({
     setSubmitError('');
     setShowValidationErrors(true);
 
+    if (!loanAmountField.validate()) return;
     const missingEntryLabels = requiredEntryFields
       .filter(({ key }) => {
         if (key === 'investor') return investorSelectionInvalid;
@@ -2540,7 +2547,7 @@ function QcForm({
         )}
         <Select label="Loan Type" value={form.loanType} onChange={(v) => update('loanType', v)} options={loanTypeOptions} required invalid={highlightedMissingFields.has('loanType')} />
         <Select label="Loan Program" value={form.loanProgram} onChange={(v) => update('loanProgram', v)} options={['Cash out', 'Rate and Term', 'IRRRL', 'Streamline', 'Purchase']} required invalid={highlightedMissingFields.has('loanProgram')} />
-        <Input label="Loan Amount" value={form.loanAmount} onChange={(v) => update('loanAmount', v)} required invalid={highlightedMissingFields.has('loanAmount')} />
+        <Input {...loanAmountField.props} label="Loan Amount" value={form.loanAmount} onChange={(v) => update('loanAmount', v)} required invalid={highlightedMissingFields.has('loanAmount')} />
         <Input label="Subject Property Street" value={form.propertyStreet} onChange={(v) => update('propertyStreet', v)} required invalid={highlightedMissingFields.has('propertyStreet')} />
         <Input label="Unit / Apt" value={form.propertyUnit} onChange={(v) => update('propertyUnit', v)} />
         <Input label="Subject Property City" value={form.propertyCity} onChange={(v) => update('propertyCity', v)} required invalid={highlightedMissingFields.has('propertyCity')} />
@@ -3091,7 +3098,31 @@ function ReadonlyRequiredField({
   );
 }
 
+function useLoanAmountField(value: string) {
+  const inputRef = useRef<HTMLInputElement>(null);
+  const [touched, setTouched] = useState(false);
+  const parsed = parseLoanAmount(value);
+
+  return {
+    validate() {
+      if (parsed.success) return true;
+      setTouched(true);
+      inputRef.current?.focus();
+      return false;
+    },
+    props: {
+      inputRef,
+      onBlur: () => setTouched(true),
+      error: touched && !parsed.success ? parsed.error : undefined,
+      inputMode: 'decimal' as const,
+    },
+  };
+}
+
 function Input({
+  inputRef,
+  inputMode,
+  error,
   label,
   value,
   onChange,
@@ -3102,6 +3133,9 @@ function Input({
   placeholder,
   readOnly = false,
 }: {
+  inputRef?: React.Ref<HTMLInputElement>;
+  inputMode?: React.HTMLAttributes<HTMLInputElement>['inputMode'];
+  error?: string;
   label: string;
   value: string;
   onChange: (v: string) => void;
@@ -3112,27 +3146,33 @@ function Input({
   placeholder?: string;
   readOnly?: boolean;
 }) {
+  const errorId = React.useId();
+  const hasError = invalid || !!error;
   return (
     <label className="space-y-1 text-sm">
-      <span className={invalid ? 'font-medium text-red-700' : 'text-slate-700 font-medium'}>
+      <span className={hasError ? 'font-medium text-red-700' : 'text-slate-700 font-medium'}>
         {label}
         {required ? ' *' : ''}
       </span>
       <input
+        ref={inputRef}
+        inputMode={inputMode}
+        aria-invalid={hasError || undefined}
         className={`w-full rounded-lg bg-white px-3 py-2 text-sm focus:outline-none focus:ring-2 ${
-          invalid
+          hasError
             ? 'border border-red-300 bg-red-50/40 text-red-900 focus:border-red-500 focus:ring-red-500/20'
             : 'border border-slate-200 focus:border-blue-500 focus:ring-blue-500/20'
         }`}
         value={value}
         onChange={(e) => onChange(e.target.value)}
         onBlur={onBlur}
-        aria-describedby={describedBy}
+        aria-describedby={error ? errorId : describedBy}
         required={required}
         placeholder={placeholder}
         readOnly={readOnly}
         aria-readonly={readOnly}
       />
+      {error && <span id={errorId} role="alert" className="block text-xs font-medium text-red-700">{error}</span>}
     </label>
   );
 }
