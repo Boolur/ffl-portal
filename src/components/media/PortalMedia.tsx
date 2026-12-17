@@ -71,6 +71,8 @@ export function PortalMedia({ editor = false }: { editor?: boolean }) {
   return <>
     {error && <p role="alert" className="text-sm text-slate-600">{error} <button type="button" className="text-blue-600 underline" onClick={refresh}>Retry</button></p>}
     {feed ? <MediaHub items={feed.items} editor={editor} commit={commit} /> :
-      !error && <div className="app-surface-card text-sm text-slate-500" role="status">Loading announcements…</div>}
+      !error && <div className="app-surface-card text-sm text-slate-500" role="status">
+        {editor ? 'Opening Media & Events…' : 'Loading announcements…'}
+      </div>}
   </>;
 }

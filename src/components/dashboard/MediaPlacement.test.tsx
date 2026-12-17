@@ -18,8 +18,8 @@ vi.mock('@/components/dashboard/ProcessorPipelineOverview', () => ({ ProcessorPi
 vi.mock('@/components/media/PortalMedia', () => ({ PortalMedia: ({editor}: {editor?: boolean}) => <div>{editor ? 'Editor' : 'Announcements'}</div> }));
 import { DashboardWrapper } from './DashboardWrapper';
 
-function render(role: string, enabled: boolean) {
-  scope.role = role;
+function render(role: string, enabled: boolean, activeRole = role) {
+  scope.role = activeRole;
   const desk = { newCount: 0, startedCount: 0, waitingMissingCount: 0, waitingApprovalCount: 0, loRespondedCount: 0, completedCount: 0 };
   return renderToStaticMarkup(<DashboardWrapper
     user={{role,id:'review', name:'Test User'}} mediaEnabled={enabled}
@@ -28,6 +28,17 @@ function render(role: string, enabled: boolean) {
   />);
 }
 describe('dashboard rollout', () => {
+  it.each(['LOAN_OFFICER', 'MANAGER', 'PROCESSOR_SR', 'MEDIA'])(
+    'opens only the editor when the active role becomes Media on a %s page', role => {
+      for (const pilot of [false, true]) {
+        expect(render(role, pilot, 'MEDIA')).toBe('<div>Editor</div>');
+      }
+    },
+  );
+  it('does not give another role an editor from a stale Media page', () => {
+    expect(render('MEDIA', true, 'LOAN_OFFICER')).not.toContain('Editor');
+  });
+
   it.each(['LOAN_OFFICER', 'LOA'])('preserves %s request buttons and counts, replacing only the list', role => {
     const before = render(role, false);
     expect(before).toContain('Recent Task Requests');

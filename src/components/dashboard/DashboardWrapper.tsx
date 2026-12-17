@@ -195,6 +195,11 @@ function DashboardContent({
 }
 
 export function DashboardWrapper(props: DashboardWrapperProps) {
+  const { activeRole } = useImpersonation();
+  // A session refresh can switch an open dashboard to Media before the server
+  // page is replaced. Unmount the loan workspace and its refresh subscriptions.
+  if (activeRole === UserRole.MEDIA) return <PortalMedia editor />;
+
   return (
     <DashboardShell user={props.user}>
       <DashboardContent key={`${props.user.id}:${props.user.role}`} {...props} />

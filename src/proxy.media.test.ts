@@ -58,7 +58,8 @@ describe('Media role', () => {
     expect((await run('/', 'POST'))?.status).toBe(307);
   });
 
-  it.each(['/tasks', '/tasks/123', '/pipeline', '/payroll', '/resources', '/lenders', '/admin/users',
+  it.each(['/tasks', '/tasks/123', '/pipeline', '/leads', '/admin/leads', '/admin/leads/all',
+    '/payroll', '/resources', '/lenders', '/admin/users',
     '/admin/support', '/admin/users/onboarding/example.case', '/leaderboard', '/api/portal/revisions', '/api/processing-submission/request'])(
     'denies %s before broader role fallbacks', async path => {
       expect((await run(path))?.status).toBe(307);
