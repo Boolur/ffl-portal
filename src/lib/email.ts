@@ -126,8 +126,8 @@ async function fetchWithTimeout(input: string, init: RequestInit, timeoutMs: num
   }
 }
 
-export async function getAccessToken() {
-  if (cachedToken && cachedToken.expiresAt > Date.now()) {
+export async function getAccessToken(rejectedToken?: string) {
+  if (cachedToken && cachedToken.value !== rejectedToken && cachedToken.expiresAt > Date.now()) {
     return cachedToken.value;
   }
 
@@ -146,6 +146,7 @@ export async function getAccessToken() {
     `https://login.microsoftonline.com/${tenantId}/oauth2/v2.0/token`,
     {
       method: 'POST',
+      cache: 'no-store',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
       body,
     },

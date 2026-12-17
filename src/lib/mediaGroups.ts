@@ -4,6 +4,7 @@ import { prisma } from './prisma';
 import { verifiedTeamAliases } from './teamProfiles';
 
 const graph = 'https://graph.microsoft.com';
+class DirectoryAccessError extends Error {}
 const bisuAddress = /^[^@\s]+@bisuhomeloans\.com$/i;
 export const groupIdPattern = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
 
@@ -24,6 +25,7 @@ async function collection(path: string, query: string, token: string, signal: Ab
       headers: { Authorization: 'Bearer ' + token, ConsistencyLevel: 'eventual' },
       cache: 'no-store', redirect: 'error', signal,
     });
+    if (response.status === 401 || response.status === 403) throw new DirectoryAccessError();
     if (!response.ok) throw Error('Directory unavailable.');
     const page = await response.json();
     if (!Array.isArray(page?.value)) throw Error('Invalid response.');
@@ -63,6 +65,17 @@ async function matchMembers(members: Map<string, Record<string, unknown>>) {
 
 export async function distributionAudience(id: string | null) {
   const token = await getAccessToken();
+  try {
+    return await lookup(id, token);
+  } catch (error) {
+    // A warm worker may hold an unexpired token from before admin consent.
+    // Retry only these reads, once, revalidating the list with the new token.
+    if (!(error instanceof DirectoryAccessError)) throw error;
+    return lookup(id, await getAccessToken(token));
+  }
+}
+
+async function lookup(id: string | null, token: string) {
   const signal = AbortSignal.timeout(12_000);
   const lists = await collection('/v1.0/groups',
     '$filter=mailEnabled eq true and securityEnabled eq false&$top=999' +

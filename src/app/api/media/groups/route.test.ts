@@ -97,6 +97,17 @@ describe('Microsoft distribution lists', () => {
     expect(mocks.users).toHaveBeenCalledWith(expect.objectContaining({ where: { active: true } }));
   });
 
+  it.each([401, 403])('refreshes a rejected app token once after a %i and revalidates the list', async status => {
+    mocks.token.mockResolvedValueOnce('old').mockResolvedValueOnce('fresh');
+    mocks.fetch.mockResolvedValueOnce(page([list])).mockResolvedValueOnce(new Response(null, { status }))
+      .mockResolvedValueOnce(page([list])).mockResolvedValueOnce(page([]));
+    expect(await (await get(query)).json()).toEqual({ people: [], unmatched: 0 });
+    expect(mocks.token).toHaveBeenNthCalledWith(2, 'old');
+    expect(mocks.fetch.mock.calls.map(call => call[1].headers.Authorization))
+      .toEqual(['Bearer old', 'Bearer old', 'Bearer fresh', 'Bearer fresh']);
+    expect(mocks.fetch.mock.calls[2][0]).toEqual(mocks.fetch.mock.calls[0][0]);
+  });
+
   it('refuses unsafe or circular continuations and never exposes partial data or provider details', async () => {
     for (const unsafe of ['https://example.org/v1.0/groups', graph + '/other', 'http://graph.microsoft.com/v1.0/groups']) {
       mocks.fetch.mockResolvedValueOnce(page([list], unsafe));
@@ -107,8 +118,11 @@ describe('Microsoft distribution lists', () => {
     mocks.fetch.mockResolvedValueOnce(page([list], next)).mockResolvedValueOnce(page([list], next));
     expect((await get()).status).toBe(503);
     expect(mocks.fetch).toHaveBeenCalledTimes(5);
-    mocks.fetch.mockResolvedValueOnce(page([list])).mockResolvedValueOnce(new Response('private', { status: 403 }));
+    mocks.token.mockClear();
+    mocks.fetch.mockResolvedValueOnce(page([list])).mockResolvedValueOnce(new Response('private', { status: 403 }))
+      .mockResolvedValueOnce(new Response('private', { status: 403 }));
     const denied = await get(query);
+    expect(mocks.token).toHaveBeenCalledTimes(2);
     expect(denied.status).toBe(503);
     expect(await denied.text()).not.toMatch(/private|token|Example/);
     expect(mocks.users).not.toHaveBeenCalled();
