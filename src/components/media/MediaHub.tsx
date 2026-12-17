@@ -147,6 +147,10 @@ function Management({ items, show }: { items: MediaItem[]; show: (panel: Panel) 
         {item.start && <small>{display(item.start, {dateStyle:'medium'})} · {time(item.start)} PT</small>}
       </div>
       <div className="bm-pair">
+        {item.kind === 'resource' && !!item.files?.length &&
+          <button className="bm-btn" aria-label={'Preview album ' + item.title} onClick={() => show({view:'detail',item})}>
+            <Eye size={16}/> Preview
+          </button>}
         {item.kind === 'event' && <button className="bm-btn" onClick={() => show({view:'responses',item})}>
           <UsersRound size={16}/>{item.responses?.length || 0} RSVPs</button>}
         <button className="bm-round" aria-label={'Edit ' + item.title} title="Edit" onClick={() => show({view:'edit',item,kind:item.kind})}><Pencil /></button>

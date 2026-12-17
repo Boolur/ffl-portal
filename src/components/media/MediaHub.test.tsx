@@ -18,6 +18,19 @@ const items = [news, panel];
 const commit = vi.fn();
 
 describe('Welcome Panel', () => {
+  it('lets Media check the actual download links without publishing a draft album', () => {
+    const album: MediaItem = { ...panel, id: 'album', kind: 'resource', title: 'Draft album', published: false,
+      files: [{ id: 'photo', name: 'test.png', mime: 'image/png', size: 1540600, cover: false },
+        { id: 'video', name: 'test.webm', mime: 'video/webm', size: 8200000, cover: false }] };
+    const admin = renderToStaticMarkup(<MediaHub editor items={[album]} commit={commit}/>);
+    expect(admin).toContain('Preview album Draft album');
+    const preview = renderToStaticMarkup(<Details item={album} review busy respond={vi.fn()} />);
+    expect(preview).toContain('Download all');
+    for (const id of ['photo', 'video']) expect(preview).toContain('/api/media/files?id=' + id + '&amp;download=1');
+    const staff = renderToStaticMarkup(<MediaHub items={[album]} commit={commit}/>);
+    expect(staff).not.toContain('Draft album');
+  });
+
   it('limits the album list and keeps contact numbers visible and callable', () => {
     const contact = { ...panel, id: 'person', kind: 'contact' as const, phone: '(555) 123-4567', email: 'test@example.org' };
     const resources = [1,2,3,4].map(n => ({ ...panel, id: String(n), kind: 'resource' as const, title: 'Album ' + n }));
