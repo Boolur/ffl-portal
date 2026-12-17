@@ -731,6 +731,12 @@ async function collect(db: typeof prisma, job: Claim, options: Options) {
     const deferred = error instanceof AriveTransportError;
     const now = clock();
     const changedDuringRead = error instanceof PilotSourceChanged;
+    // A local wait for a free HTTP slot never issued this request. Keep an
+    // already overdue verified file in its place rather than sending it to the
+    // back of another full sweep. Admission still enforces the per-file retry
+    // floor, provider cooldown, pause, lease ownership and all request limits.
+    const localBusy = deferred && error.code === 'BUSY' && job.reason === 'ACTIVE' &&
+      row.enrollmentStatus === 'VERIFIED' && validOld && !row.failureCount && !row.lastError;
     const message = review || changedDuringRead || accessFailure
       ? error.message
       : deferred
@@ -741,7 +747,8 @@ async function collect(db: typeof prisma, job: Claim, options: Options) {
         ? error.retryAt
         : new Date(+now + (review || accessFailure ? 24 * HOUR : Math.min(HOUR, (changedDuringRead ? 2_000 : 30_000) * 2 ** Math.min(row.failureCount, 6))));
     await db.$transaction(async (tx) => {
-      await lock(tx);
+      if (localBusy) await tx.$executeRaw`SELECT pg_advisory_xact_lock_shared(hashtext('arive-leadership-pilot'))`;
+      else await lock(tx);
       const control = await tx.pilotAriveControl.findUnique({ where: { id: CONNECTION } });
       if (!control?.enabled || control.generation !== job.generation) {
         await tx.pilotAriveProjection.updateMany({ where: owner, data: { leaseUntil: null, leaseToken: null } });
@@ -771,7 +778,8 @@ async function collect(db: typeof prisma, job: Claim, options: Options) {
           failureCount: { increment: 1 },
           leaseUntil: null,
           leaseToken: null,
-          nextAttemptAt: retry,
+          nextAttemptAt: localBusy && control.accelerated && control.capacityLevel > 0 && control.cohortLimit === null
+            ? new Date(Math.min(+retry, +(row.nextAttemptAt ?? retry), +row.collectedAt! + 30_000)) : retry,
         },
       });
       if (changed.count) {

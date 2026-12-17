@@ -48,6 +48,83 @@ function operatorFixture(limit = 120) {
 }
 
 describe('shared Arive request budget', () => {
+  it('keeps four Pilot admission tickets through BUSY waits and hands them off in FIFO order before HTTP finishes', async () => {
+    const h = operatorFixture();
+    const waits = Array.from({ length: 4 }, () => deferred<void>());
+    let waitCount = 0;
+    const sleep = vi.fn(() => waits[waitCount++].promise);
+    const slot = { generation: 1, encryptedToken: h.options.encrypt('test-token') };
+    let blocked = true;
+    const fast = h.options.store.reservePilotGet = vi.fn(async () => {
+      if (blocked) throw new AriveTransportError('BUSY', 'Waiting');
+      return slot;
+    });
+    const http = deferred<void>();
+    h.fetcher.mockImplementation(async () => { await http.promise; return Response.json({}); });
+    const api = await createAriveTransportSession({ ...h.options, sleep, leadershipPilot: true, readOnly: true });
+    const reads = Array.from({ length: 8 }, (_, i) => api('/loans/test-' + i));
+    await vi.waitFor(() => expect(sleep).toHaveBeenCalledTimes(4));
+    expect(fast).toHaveBeenCalledTimes(4);
+    expect(h.fetcher).not.toHaveBeenCalled();
+    blocked = false;
+    waits[0].resolve();
+    await vi.waitFor(() => expect(h.fetcher).toHaveBeenCalledTimes(5));
+    expect(h.fetcher.mock.calls.map(([url]) => String(url).split('-').at(-1))).toEqual(['0','4','5','6','7']);
+    http.resolve();
+    waits.forEach(wait => wait.resolve());
+    await Promise.all(reads);
+    expect(h.fetcher).toHaveBeenCalledTimes(8);
+    expect(fast).toHaveBeenCalledTimes(12);
+  });
+  it('withdraws timed-out Pilot callers without issuing or charging them and releases tickets after a failed reservation', async () => {
+    const h = operatorFixture();
+    const held = deferred<void>();
+    let blocked = true;
+    const fast = h.options.store.reservePilotGet = vi.fn(async () => {
+      if (blocked) { await held.promise; throw new AriveTransportError('COOLDOWN','Paused'); }
+      return { generation: 1, encryptedToken: h.options.encrypt('test-token') };
+    });
+    const api = await createAriveTransportSession({ ...h.options, leadershipPilot: true, readOnly: true });
+    vi.useFakeTimers();
+    try {
+      const reads = Promise.allSettled(Array.from({ length: 4 }, () => api('/loans/held')));
+      const expired = expect(api('/loans/expired')).rejects.toMatchObject({code:'BUSY'});
+      await vi.advanceTimersByTimeAsync(5000);
+      await expired;
+      held.resolve();
+      expect(await reads).toEqual(Array(4).fill({status:'rejected', reason:expect.objectContaining({code:'COOLDOWN'})}));
+      expect(fast).toHaveBeenCalledTimes(4);
+      expect(h.fetcher).not.toHaveBeenCalled();
+      blocked = false;
+      await api('/loans/next');
+      expect(h.fetcher).toHaveBeenCalledTimes(1);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally { vi.useRealTimers(); }
+  });
+  it('wakes a waiting Pilot reader on confirmed completion, then checks the database again without a leftover timer', async () => {
+    const h = operatorFixture();
+    const first = deferred<Response>();
+    h.fetcher.mockImplementationOnce(() => first.promise);
+    let active = false;
+    const fast = h.options.store.reservePilotGet = vi.fn(async () => {
+      if (active) throw new AriveTransportError('BUSY','Waiting');
+      active = true;
+      return { generation:1, encryptedToken:h.options.encrypt('test-token') };
+    });
+    h.options.store.finishPilotGet = async () => { active = false; };
+    const api = await createAriveTransportSession({ ...h.options, sleep:undefined, leadershipPilot:true, readOnly:true });
+    vi.useFakeTimers();
+    try {
+      const reads = Promise.all([api('/loans/one'), api('/loans/two')]);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(h.fetcher).toHaveBeenCalledTimes(1);
+      expect(vi.getTimerCount()).toBe(1);
+      first.resolve(Response.json({}));
+      await reads;
+      expect(fast).toHaveBeenCalledTimes(3);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally { vi.useRealTimers(); }
+  });
   it('staggers delayed Pilot reservations without sending a request before a slot is available', async () => {
     const h = operatorFixture();
     const reserve = vi.fn(async () => { throw new AriveTransportError('BUSY','Waiting'); });

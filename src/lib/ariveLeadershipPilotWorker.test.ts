@@ -164,7 +164,8 @@ function harness() {
   };
 }
 describe('accelerated leadership collector', () => {
-  async function accelerated(duringRead?: (h: ReturnType<typeof harness>) => void, ordinary=true, stamp?:string) {
+  async function accelerated(duringRead?: (h: ReturnType<typeof harness>) => void, ordinary=true, stamp?:string,
+    reason:'MANUAL'|'ACTIVE'='MANUAL') {
     const h = harness();
     expect((await h.run()).succeeded).toBe(1);
     h.advance();
@@ -179,7 +180,7 @@ describe('accelerated leadership collector', () => {
       if (parts.join('?').includes('bisu_pilot.claim_file')) {
         Object.assign(h.row,{leaseToken:params[1],leaseUntil:new Date(+started+180_000),lastAttemptAt:started});
         return [{outcome:'claimed',file_id:'file',generation_id:1,config_at:revision,started,
-          manual_at:new Date(+started-500),hint_at:null,reason:'MANUAL'}];
+          manual_at:reason==='MANUAL' ? new Date(+started-500) : null,hint_at:null,reason}];
       }
       if (parts.join('?').includes('AS projection')) {
         if (++loads === 2) duringRead?.(h);
@@ -226,6 +227,18 @@ describe('accelerated leadership collector', () => {
     expect((await h.run()).succeeded).toBe(1);
     expect(h.db.$executeRaw).toHaveBeenCalledTimes(2);
     expect(h.db.$transaction).not.toHaveBeenCalled();
+  });
+  it.each(['BUSY','COOLDOWN'] as const)('retains queue position only on an unissued local wait (%s)', async code=>{
+    const h=await accelerated(undefined,true,undefined,'ACTIVE');
+    Object.assign(h.control,{capacityLevel:3});
+    const last=h.row.collectedAt;
+    const due=h.row.nextAttemptAt;
+    const retry=new Date('2026-04-15T12:01:12Z');
+    h.api.mockRejectedValueOnce(new AriveTransportError(code,'Wait',retry));
+    expect((await h.run()).deferred).toBe(1);
+    expect(h.row.collectedAt).toEqual(last);
+    expect(h.row.nextAttemptAt).toEqual(code==='BUSY' ? due : retry);
+    expect(h.row.leaseToken).toBeNull();
   });
   it.each(['pause','version','identity','generation'])('holds a publication after a %s change',async action=>{
     const h = await accelerated(({control,row,pipeline})=>{

@@ -40,6 +40,50 @@ const BASE = 'https://gwapiconnect.myarive.com/api';
 const REQUEST_LEASE_MS = 45_000;
 const TOKEN_LEASE_MS = 60_000;
 const TOKEN_SKEW_MS = 60_000;
+const SLOT_WAIT_MS = 5000;
+
+function pilotBusy(now: Date) {
+  return new AriveTransportError('BUSY', 'Arive Pilot reads are busy. Please retry shortly.', new Date(+now + 1000));
+}
+
+// A local ticket only permits an attempt at the authoritative database
+// reservation. Keep it through BUSY waits, then hand it to the oldest caller
+// before starting HTTP. Separate sessions still share all database limits.
+function pilotAdmissionQueue(clock: () => Date) {
+  const queued = new Set<() => void>();
+  const sleeping = new Set<() => void>();
+  let active = 0;
+  return {
+    async run<T>(reserve: () => Promise<T>) {
+      if (active < 4) active++;
+      else await new Promise<void>((resolve, reject) => {
+        const enter = () => { clearTimeout(timer); resolve(); };
+        const timer = setTimeout(() => {
+          queued.delete(enter);
+          reject(pilotBusy(clock()));
+        }, SLOT_WAIT_MS);
+        queued.add(enter);
+      });
+      try {
+        return await reserve();
+      } finally {
+        const next = queued.values().next().value;
+        if (next) { queued.delete(next); next(); }
+        else active--;
+      }
+    },
+    // A completed local read can wake one contender early. The timer is
+    // still needed when another worker owns all outstanding requests.
+    pause(ms: number) {
+      return new Promise<void>(resolve => {
+        const wake = () => { clearTimeout(timer); sleeping.delete(wake); resolve(); };
+        const timer = setTimeout(wake, ms);
+        sleeping.add(wake);
+      });
+    },
+    wake() { sleeping.values().next().value?.(); },
+  };
+}
 
 export function ariveTransportFingerprint(credentials: TransportCredentials, encryptionSecret: string, kind: 'key' | 'credentials') {
   if (encryptionSecret.length < 32) throw new AriveTransportError('ENCRYPTION_UNAVAILABLE', 'Server encryption configuration is unavailable.');
@@ -114,6 +158,7 @@ export async function createAriveTransportSession(options: AriveTransportOptions
   }
   let pilotGeneration: number | undefined;
   const clock = options.now ?? (() => new Date());
+  const admissions = options.leadershipPilot && options.store.reservePilotGet ? pilotAdmissionQueue(clock) : null;
   const fetcher = options.fetch ?? fetch;
   const sleep = options.sleep ?? (ms => new Promise(resolve => setTimeout(resolve, ms)));
   const fingerprint = (c: TransportCredentials, kind: 'key' | 'credentials') => ariveTransportFingerprint(c, options.encryptionSecret, kind);
@@ -194,9 +239,13 @@ export async function createAriveTransportSession(options: AriveTransportOptions
       return reserveStandard();
     };
     const waitStarted = clock().getTime();
+    const pilotRead = (kind === 'GET' || kind === 'GET_RETRY') ? admissions : null;
     const reserveWhenAvailable = async () => {
       let refreshed = false;
       for (let attempt = 0; ; attempt++) {
+        // Include time spent in the local queue. Never abandon a reservation
+        // already sent to the database, which might have charged the request.
+        if (pilotRead && +clock() - waitStarted >= SLOT_WAIT_MS) throw pilotBusy(clock());
         try { return await reserve(); }
         catch (error) {
           if (error instanceof AriveTransportError && error.code === 'TOKEN_REQUIRED' && !refreshed) {
@@ -209,16 +258,17 @@ export async function createAriveTransportSession(options: AriveTransportOptions
           // Wait only for an unreserved slot. Nothing was sent or charged, so
           // this never retries a write or bypasses cooldown/key/budget checks.
           const elapsed = clock().getTime() - waitStarted;
-          const pilotRead = options.leadershipPilot && options.store.reservePilotGet && (kind === 'GET' || kind === 'GET_RETRY');
-          if (!(error instanceof AriveTransportError) || error.code !== 'BUSY' || elapsed >= 5000 || attempt >= (pilotRead ? 36 : 12)) throw error;
+          if (!(error instanceof AriveTransportError) || error.code !== 'BUSY' || elapsed >= SLOT_WAIT_MS || attempt >= (pilotRead ? 36 : 12)) throw error;
           // Stagger only unissued Pilot GETs. Retries of sent requests and all
           // provider cooldown rules are independent of this local wait.
           const delay = pilotRead ? 90 + Math.floor(Math.random() * 100) : 400;
-          await sleep(Math.min(delay, Math.max(1, 5000 - elapsed)));
+          const duration = Math.min(delay, Math.max(1, SLOT_WAIT_MS - elapsed));
+          if (pilotRead && !options.sleep) await pilotRead.pause(duration);
+          else await sleep(duration);
         }
       }
     };
-    const authorization = await reserveWhenAvailable();
+    const authorization = await (pilotRead ? pilotRead.run(reserveWhenAvailable) : reserveWhenAvailable());
     let status: number | null = null;
     let responseMs: number | undefined;
     const started = clock().getTime();
@@ -277,6 +327,7 @@ export async function createAriveTransportSession(options: AriveTransportOptions
       throw error;
     } finally {
       await finish(status, responseMs);
+      if (accelerated) pilotRead?.wake();
     }
   }
 
