@@ -38,13 +38,18 @@ type ExecuteClient = Pick<Prisma.TransactionClient, '$executeRaw'>;
 type State = { pool: Pool; key: string; retryAt: number };
 const globalPool = globalThis as typeof globalThis & { bisuPilotPg?: State };
 let desiredConnections = 2;
+const checkoutTimeout = () => desiredConnections > 2 ? 6000 : 1500;
 
 // Only the scheduled collector sets this, from the saved operator control.
 // Resize the existing Pilot pool so overlapping runs never stack new pools.
 // A reduction stops new connections immediately, then drains idle clients.
 export function setPilotPoolCapacity(level: number) {
-  desiredConnections = level === 3 ? 6 : level === 2 ? 5 : level === 1 ? 4 : 2;
-  if (globalPool.bisuPilotPg) globalPool.bisuPilotPg.pool.options.max = desiredConnections;
+  desiredConnections = level === 3 ? 8 : level === 2 ? 5 : level === 1 ? 4 : 2;
+  const options = globalPool.bisuPilotPg?.pool.options;
+  if (options) {
+    options.max = desiredConnections;
+    options.connectionTimeoutMillis = checkoutTimeout();
+  }
 }
 
 function connectionConfig(raw: string): PoolConfig | null {
@@ -60,7 +65,7 @@ function connectionConfig(raw: string): PoolConfig | null {
     user: decodeURIComponent(url.username), password: decodeURIComponent(url.password),
     ssl: { ca: poolerCertificate, rejectUnauthorized: true, servername: url.hostname },
     application_name: 'bisu_pilot', max: desiredConnections, idleTimeoutMillis: 5000,
-    connectionTimeoutMillis: 1500, query_timeout: 10000, allowExitOnIdle: true,
+    connectionTimeoutMillis: checkoutTimeout(), query_timeout: 10000, allowExitOnIdle: true,
     // Match Prisma raw-query values without changing global pg parsers.
     // pg preserves nulls without invoking a parser. Do not use Number for
     // bigint revisions, which can exceed JS's safe integer range.
@@ -75,7 +80,7 @@ function connectionConfig(raw: string): PoolConfig | null {
   };
 }
 
-async function checkout(db: QueryClient | ExecuteClient): Promise<PoolClient | null> {
+async function checkout(db: QueryClient | ExecuteClient, retryBusy = true): Promise<PoolClient | null> {
   if (db !== prisma || process.env.VERCEL_ENV !== 'production' || process.env.ARIVE_SHARED_TRANSPORT_ENABLED !== 'true') return null;
   const raw = process.env.DATABASE_URL;
   if (!raw) return null;
@@ -93,7 +98,14 @@ async function checkout(db: QueryClient | ExecuteClient): Promise<PoolClient | n
     }
     if (state.key !== key || Date.now() < state.retryAt) return null;
     return await state.pool.connect();
-  } catch {
+  } catch (error) {
+    // pg-pool reports a queue timeout separately from a failed connection.
+    // A long Pilot lock must not divert all workers to the staff pool for
+    // 30 seconds. Rejoin the Pilot queue once, only before sending any SQL.
+    if (desiredConnections > 2 && error instanceof Error && error.message === 'timeout exceeded when trying to connect') {
+      if (retryBusy) return checkout(db, false);
+      throw new Error('Pilot database pool is busy. Retry on the next pass.');
+    }
     // No SQL has been sent. Use the existing Prisma connection until the next
     // connection probe instead of making every lane wait on the same failure.
     if (state) state.retryAt = Date.now() + 30_000;

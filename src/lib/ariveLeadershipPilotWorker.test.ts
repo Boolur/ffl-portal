@@ -164,7 +164,7 @@ function harness() {
   };
 }
 describe('accelerated leadership collector', () => {
-  async function accelerated(duringRead?: (h: ReturnType<typeof harness>) => void) {
+  async function accelerated(duringRead?: (h: ReturnType<typeof harness>) => void, ordinary=true, stamp?:string) {
     const h = harness();
     expect((await h.run()).succeeded).toBe(1);
     h.advance();
@@ -186,7 +186,7 @@ describe('accelerated leadership collector', () => {
         if (!h.control.enabled) return [];
         const {pipeline,...projection} = JSON.parse(JSON.stringify(h.row));
         const {loan,ariveSync:canonical,...file} = pipeline;
-        return [{projection,pipeline:file,loan,canonical,generation:h.control.generation,revision,ordinary:true}];
+        return [{projection,pipeline:file,loan,canonical,generation:h.control.generation,revision,ordinary,stamp}];
       }
       throw new Error('Unexpected operation');
     });
@@ -201,6 +201,31 @@ describe('accelerated leadership collector', () => {
     expect(h.row).toMatchObject({lastQueueMs:500,lastReadMs:2000,lastIntervalMs:60_000,
       lastRefreshReason:'MANUAL',fastFailureCount:0,hintRequestedAt:new Date('2026-04-15T12:00:59Z')});
     expect(h.pipeline.sheet).toBe('PIPELINE');
+  });
+  it('shares the fence for a verified nonordinary pin but still rechecks practice eligibility and ownership',async()=>{
+    const h = await accelerated(undefined,false);
+    h.db.$executeRaw.mockClear();
+    h.db.arivePracticeLoan.findFirst.mockClear();
+    expect((await h.run()).succeeded).toBe(1);
+    expect(h.db.arivePracticeLoan.findFirst).toHaveBeenCalledTimes(3);
+    expect(h.db.loan.count).toHaveBeenCalled();
+    expect(h.db.$executeRaw.mock.calls[0][0].join('')).toContain('pg_advisory_xact_lock_shared');
+  });
+  it.each(['ariveGuid','ariveLoanId','identityHash','enrollmentStatus','connectionRevision'])(
+    'holds a nonordinary publication when the verified %s changes',async field=>{
+      const h = await accelerated(({row})=>{row[field] = field === 'connectionRevision' ? '2026-05-01' : 'changed';},false);
+      const before = h.row.collectedAt;
+      expect((await h.run()).succeeded).toBe(0);
+      expect(h.row.collectedAt).toEqual(before);
+      expect(h.row.leaseToken).toBeNull();
+    });
+  it('retries a missed unchanged write once before starting a long transaction',async()=>{
+    const h = await accelerated(undefined,true,'stamp');
+    h.db.$executeRaw.mockClear().mockResolvedValueOnce(0).mockResolvedValueOnce(1);
+    h.db.$transaction.mockClear();
+    expect((await h.run()).succeeded).toBe(1);
+    expect(h.db.$executeRaw).toHaveBeenCalledTimes(2);
+    expect(h.db.$transaction).not.toHaveBeenCalled();
   });
   it.each(['pause','version','identity','generation'])('holds a publication after a %s change',async action=>{
     const h = await accelerated(({control,row,pipeline})=>{

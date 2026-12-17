@@ -7,6 +7,25 @@ vi.mock('@/lib/prisma', () => ({ prisma: {} }));
 vi.mock('@/lib/ariveCrypto', () => ({ decryptAriveCredentials: vi.fn() }));
 
 describe('private Pilot discovery', () => {
+  it('avoids blocking publishers on an empty tick, but rechecks new files under the lock', async () => {
+    const control = { enabled:true, generation:2, accelerated:true, cohortLimit:null, capacityLevel:3 };
+    const db = {
+      pilotAriveControl: { findUnique: vi.fn(async()=>control) },
+      processingPipelineLoan: { findFirst: vi.fn().mockResolvedValueOnce(null).mockResolvedValueOnce({id:'new'}),
+        findMany: vi.fn(async()=>[]) },
+      $queryRaw: vi.fn(async()=>[]), $executeRaw:vi.fn(),
+      $transaction:vi.fn(async work=>work(db)),
+    };
+    const options = { db:db as never, sleep:async()=>{}, session:vi.fn() };
+    await runLeadershipPilotCollection(options);
+    expect(db.$transaction).not.toHaveBeenCalled();
+    await runLeadershipPilotCollection(options);
+    expect(db.$transaction).toHaveBeenCalledTimes(1);
+    expect(db.$executeRaw.mock.calls[0][0].join('')).toContain('pg_advisory_xact_lock(');
+    expect(db.processingPipelineLoan.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where:db.processingPipelineLoan.findFirst.mock.calls[1][0].where,
+    }));
+  });
   it('resumes across runs while provider collection is at capacity', async () => {
     const loans = Array.from({ length: 103 }, (_, i) => ({
       id: `pipeline-${i}`, loanId: `loan-${i}`, loan: { loanNumber: String(i + 1) }, ariveSync: null,

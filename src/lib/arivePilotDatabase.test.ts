@@ -48,10 +48,12 @@ describe('Pilot transaction-pooler statements', () => {
     await pilotQuery(mock.prisma)`SELECT 1`;
     const config = mock.options.mock.calls[0][0];
     expect(config.max).toBe(4);
-    for (const [level, expected] of [[2,5],[3,6],[1,4],[0,2],[999,2]]) {
+    expect(config.connectionTimeoutMillis).toBe(6000);
+    for (const [level, expected] of [[2,5],[3,8],[1,4],[0,2],[999,2]]) {
       setPilotPoolCapacity(level);
       await pilotQuery(mock.prisma)`SELECT 1`;
       expect(config.max).toBe(expected);
+      expect(config.connectionTimeoutMillis).toBe(expected > 2 ? 6000 : 1500);
     }
     expect(mock.options).toHaveBeenCalledTimes(1);
   });
@@ -106,7 +108,26 @@ describe('Pilot transaction-pooler statements', () => {
     await pilotQuery(mock.prisma)`SELECT 1`;
     expect(mock.connect).not.toHaveBeenCalled();
   });
-  it('backs off on connection refusal and only then falls back to Prisma before sending SQL', async () => {
+  it('requeues a saturated collector once without spilling work to the staff pool or duplicating SQL', async () => {
+    setPilotPoolCapacity(3);
+    mock.connect.mockRejectedValueOnce(new Error('timeout exceeded when trying to connect'));
+    expect(await pilotExecute(mock.prisma)`UPDATE example SET state=${'changed'}`).toBe(1);
+    expect(mock.connect).toHaveBeenCalledTimes(2);
+    expect(mock.query).toHaveBeenCalledTimes(1);
+    expect(mock.prisma.$executeRaw).not.toHaveBeenCalled();
+  });
+  it('bounds repeated queue waits and lets the next Pilot checkout proceed immediately', async () => {
+    setPilotPoolCapacity(1);
+    const busy = new Error('timeout exceeded when trying to connect');
+    mock.connect.mockRejectedValueOnce(busy).mockRejectedValueOnce(busy);
+    await expect(pilotQuery(mock.prisma)`SELECT 1`).rejects.toThrow('Pilot database pool is busy');
+    expect(mock.connect).toHaveBeenCalledTimes(2);
+    expect(mock.query).not.toHaveBeenCalled();
+    expect(await pilotQuery(mock.prisma)`SELECT 1`).toEqual([{ ok:true }]);
+    expect(mock.prisma.$queryRaw).not.toHaveBeenCalled();
+  });
+  it.each([0,3])('backs off on a connection refusal at level %i before sending SQL', async level => {
+    setPilotPoolCapacity(level);
     mock.connect.mockRejectedValueOnce(new Error('TLS verification failed'));
     expect(await pilotQuery(mock.prisma)`SELECT 1`).toEqual([{ original: true }]);
     expect(await pilotExecute(mock.prisma)`UPDATE example SET state=${'changed'}`).toBe(1);

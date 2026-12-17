@@ -148,6 +148,19 @@ async function practiceEligibility(
 // Seed lightweight private queue rows. Existing Standard tasks, notifications,
 // loan rows and enrollment exceptions are only read.
 async function discover(db: typeof prisma, now: Date) {
+  // Most cron ticks have nothing to enroll. A read-only preflight must never
+  // stall already-running files. Actual enrollment still repeats both checks
+  // under the exclusive lock, and each claim independently checks the mode.
+  if (db.pilotAriveControl && db.processingPipelineLoan) {
+    const control = await db.pilotAriveControl.findUnique({ where: { id: CONNECTION },
+      select: { enabled: true, accelerated: true, capacityLevel: true, cohortLimit: true } });
+    if (control?.enabled && control.accelerated && control.capacityLevel > 0 && control.cohortLimit === null) {
+      const candidate = await db.processingPipelineLoan.findFirst({
+        where: { ...ariveRolloutCohortWhere(now), pilotArive: null }, select: { id: true },
+      });
+      if (!candidate) return { capacity: control.capacityLevel };
+    }
+  }
   return db.$transaction(async (tx) => {
     await lock(tx);
     const control = await tx.pilotAriveControl.findUnique({ where: { id: CONNECTION } });
@@ -633,19 +646,30 @@ async function collect(db: typeof prisma, job: Claim, options: Options) {
         (isEligible(row.pipeline, started) || !!row.manualRefreshRequestedAt || jsonRecord(row.routingProvenance).kind === 'ARCHIVE')) {
       const sampled = clock();
       const preview = project(row, sampled);
-      if (!preview.changed && await finishUnchanged(db, { ...job, stamp: job.stamp, reason: job.reason },
-          sampled, new Date(Math.max(+sampled, +started + preview.next)))) return 'verified' as const;
+      if (!preview.changed) {
+        const unchanged = { ...job, stamp: job.stamp, reason: job.reason };
+        const next = new Date(Math.max(+sampled, +started + preview.next));
+        if (await finishUnchanged(db, unchanged, sampled, next)) return 'verified' as const;
+        // SKIP LOCKED can miss during a short revision bump on another file.
+        // Recheck the same stamp once. Never retry an unconfirmed write.
+        await wait(50 + Math.floor(Math.random() * 50));
+        if (await finishUnchanged(db, unchanged, sampled, next)) return 'verified' as const;
+      }
     }
+    const pinnedPublication = !!(job.reason && validOld && !candidate && row.enrollmentStatus === 'VERIFIED' &&
+      row.ariveGuid === permanentGuid && row.ariveLoanId === number);
     return await db.$transaction(async (tx) => {
-      // Independent pinned publications share the pause fence. Discovery,
-      // operator changes and new/reviewed identities still take it exclusively.
-      if (ordinary) await tx.$executeRaw`SELECT pg_advisory_xact_lock_shared(hashtext('arive-leadership-pilot'))`;
+      // An existing pin can publish under its own row lock, even when its
+      // receipt or test registration still needs the full checks below.
+      // Pauses, enrollment and changes to identity are still exclusive.
+      if (ordinary || pinnedPublication) await tx.$executeRaw`SELECT pg_advisory_xact_lock_shared(hashtext('arive-leadership-pilot'))`;
       else await lock(tx);
       const source = await currentPilotSource(tx, job, matchHash, clock);
-      const stillOrdinary = ordinary && source?.ordinary && source.current.ariveGuid === permanentGuid &&
-        source.current.ariveLoanId === number && source.current.enrollmentStatus === 'VERIFIED' &&
-        source.current.identityHash === row.identityHash;
-      if (!source || (ordinary ? !stillOrdinary : !(await practiceEligibility(tx, source.current.pipeline, number, permanentGuid)).allowed)) {
+      const stillPinned = source && source.current.ariveGuid === permanentGuid && source.current.ariveLoanId === number &&
+        source.current.enrollmentStatus === 'VERIFIED' && source.current.identityHash === row.identityHash &&
+        source.current.connectionRevision?.getTime() === +job.revision && pilotLinkMatches(source.current.pipeline.loan,source.current);
+      if (!source || ((ordinary || pinnedPublication) && !stillPinned) ||
+          (ordinary ? !source.ordinary : !(await practiceEligibility(tx, source.current.pipeline, number, permanentGuid)).allowed)) {
         await tx.pilotAriveProjection.updateMany({ where: owner, data: { leaseUntil: null, leaseToken: null } });
         return 'held' as const;
       }
