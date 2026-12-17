@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { getBisuPublicDirectory } from './bisuPublicDirectory';
+import { getBisuPublicDirectory, getBisuStaffDirectory } from './bisuPublicDirectory';
 
 vi.mock('server-only', () => ({}));
 
@@ -29,11 +29,13 @@ describe('BISU public contact cards', () => {
       card(website + '/officer/second', '/officers/second.jpg', 'second@bisuhomeloans.com'));
     expect(await getBisuPublicDirectory()).toEqual({
       [contact]: {
+        email:contact, name:'Sample Person', bio:'Example biography.',
         profileUrl: website + '/officer/sample-person',
         photoUrl: website + '/_next/image?url=%2Fofficers%2Fsample-person.png&w=256&q=75',
         title: 'Loan Officer & Manager', nmls: '1234567',
       },
       'second@bisuhomeloans.com': {
+        email:'second@bisuhomeloans.com', name:'Sample Person', bio:'Example biography.',
         profileUrl: website + '/officer/second',
         photoUrl: website + '/officers/second.jpg',
         title: 'Loan Officer & Manager', nmls: '1234567',
@@ -43,6 +45,25 @@ describe('BISU public contact cards', () => {
     expect(request).toHaveBeenCalledWith(website + '/officer', {
       redirect: 'error', credentials: 'omit', next: { revalidate: 600 }, signal: expect.any(AbortSignal),
     });
+  });
+  it('recognizes only visible staff cards, gives an individual link priority and rejects duplicate names', async () => {
+    const leader = (name: string, slug: string) => '<button><div><img alt="' + name + '" src="/team/' + slug +
+      '.png"></div><div></div><div><div><svg></svg>Partner</div><div><div><h3>' + name +
+      '</h3><p>Leadership bio.</p></div></div></div></button>';
+    const operator = '<a href="/operations/example-person"><h3>Example Person</h3><p>Partner</p><p>Operations bio.</p></a>';
+    const pages = new Map([
+      [website + '/team', '<div id="founders">' + leader('Sample Founder','sample-founder') +
+        '<section id="leadership">' + leader('Example Person','example-person') +
+        leader('Other Leader','other-leader') + leader('Wrong Person','someone-else') + '</section></div>'],
+      [website + '/operations', operator + '<a href="/operations/sample-operator"><h3>Sample Operator</h3><p>Processor</p></a>'.repeat(2)],
+    ]);
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => new Response(pages.get(url), {headers:{'content-type':'text/html'}})));
+    const staff = await getBisuStaffDirectory();
+    expect(staff.get('sample founder')?.profileUrl).toBe(website + '/team#founders');
+    expect(staff.get('other leader')?.profileUrl).toBe(website + '/team#leadership');
+    expect(staff.get('example person')?.profileUrl).toBe(website + '/operations/example-person');
+    expect(staff.get('wrong person')).toBeUndefined();
+    expect(staff.get('sample operator')).toBeNull();
   });
 
   it('rejects ambiguous emails, out-of-domain addresses, and absent contact fields', async () => {

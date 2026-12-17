@@ -9,7 +9,8 @@ export function TeamPortraitSetup() {
   const [status, setStatus] = useState('');
   const [busy, setBusy] = useState(false);
   const [saved, setSaved] = useState(false);
-  if (!profiles || Object.values(profiles).some(item => item.photoUrl?.startsWith('data:'))) return null;
+  if (!profiles || Object.values(profiles).some(item =>
+    item.photoUrl?.startsWith('data:') || item.fallbackPhotoUrl?.startsWith('data:'))) return null;
   return <details className="mt-8 text-xs text-slate-600">
     <summary className="cursor-pointer font-medium">Set Up Team Portraits</summary>
     <p className="my-2">Import a verified BISU directory once. Only active matches are saved in private storage. This leaves sign-in details and roles unchanged.</p>

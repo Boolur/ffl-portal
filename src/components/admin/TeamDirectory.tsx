@@ -1,11 +1,12 @@
 'use client';
 
 import { useEffect, useId, useMemo, useState, type ReactNode } from 'react';
-import { ArrowUpRight, BriefcaseBusiness, Check, CheckSquare, ChevronDown, ChevronRight, Copy, LayoutGrid, List, Mail, Search, UsersRound, X } from 'lucide-react';
+import { ArrowUpRight, BriefcaseBusiness, Check, CheckSquare, ChevronDown, ChevronRight, Copy, LayoutGrid, List, Mail, Phone, Search, UsersRound, X } from 'lucide-react';
 import type { TeamMemberSummary } from '@/app/actions/teamActions';
+import { getTeamProfileDetails } from '../../app/actions/teamProfileActions';
 import { getRoleDisplayLabel } from '@/lib/roleLabels';
 import { TeamDialog } from './TeamDialog';
-import { useTeamProfiles } from './TeamProfilesProvider';
+import { useTeamPortraits, useTeamProfiles } from './TeamProfilesProvider';
 import './teamDirectory.css';
 
 type Contact = Pick<TeamMemberSummary, 'name' | 'role' | 'email'>;
@@ -53,18 +54,21 @@ export function ContactEmail({ email }: { email: string }) {
 
 type Profiles = NonNullable<ReturnType<typeof useTeamProfiles>>;
 
-// Published names and email addresses never replace account data in admin actions.
-function displayMember(member: Contact, profiles: Profiles | null, admin: boolean) {
+function nmlsId(value?: string) {
+  const id = value?.trim().replace(/^(?:NMLS\s*)?#?\s*/i, '');
+  return id && /^\d{1,10}$/.test(id) ? id : undefined;
+}
+
+// Only presentation changes. Actions receive the original account object.
+function displayMember(member: Contact, profiles: Profiles | null) {
   const profile = profiles?.[member.email.trim().toLowerCase()];
-  const email = (!admin && profile?.email?.trim()) || member.email;
-  const name = (!admin && profile?.name?.trim()) || member.name || email;
-  const role = roleTitle(member.role);
+  const email = profile?.email?.trim() || member.email;
   return {
-    name, email, role,
-    title: profile?.title?.trim() || role,
-    nmls: profile?.nmls?.trim().replace(/^(?:NMLS\s*)?#?\s*/i, ''),
-    photoUrl: profile?.photoUrl,
-    profileUrl: profile?.profileUrl,
+    ...profile,
+    email,
+    name: profile?.name?.trim() || member.name || email,
+    title: profile?.title?.trim() || roleTitle(member.role),
+    nmls: nmlsId(profile?.nmls),
   };
 }
 
@@ -79,64 +83,110 @@ function portraitUrl(value: string | undefined, profileLink = false) {
   } catch { return; }
 }
 
-function Portrait({ name, photoUrl, large = false }: { name: string; photoUrl?: string; large?: boolean }) {
-  const [failed, setFailed] = useState<string>();
-  const src = portraitUrl(photoUrl);
+function Portrait({ name, photoUrl, fallbackPhotoUrl, large = false }: {
+  name: string; photoUrl?: string; fallbackPhotoUrl?: string; large?: boolean;
+}) {
+  const [failed, setFailed] = useState<string[]>([]);
+  const src = [portraitUrl(photoUrl), portraitUrl(fallbackPhotoUrl)].find(url => url && !failed.includes(url));
   return <span className="team-portrait" aria-hidden="true">
-    {src && src !== failed
+    {src
       // Signed portraits must not be proxied or cached by the image optimizer.
       // eslint-disable-next-line @next/next/no-img-element
       ? <img src={src} alt="" width={large ? 300 : 184} height={large ? 300 : 184}
           loading={large ? 'eager' : 'lazy'} decoding="async" referrerPolicy="no-referrer"
-          onError={() => setFailed(src)}/>
+          onError={() => setFailed(previous => [...previous, src])}/>
       : <Avatar name={name}/>}
   </span>;
 }
 
-export function TeamProfileDetails({ member, profiles, admin, children }: {
-  member: Contact; profiles: Profiles; admin?: boolean; children?: ReactNode;
+type Details = Awaited<ReturnType<typeof getTeamProfileDetails>>;
+
+function workPhone(value?: string) {
+  if (!value || !/^\+?[\d().\s-]+$/.test(value)) return;
+  const digits = value.replace(/\D/g, '').replace(/^1(?=\d{10}$)/, '');
+  if (!/^\d{10}$/.test(digits)) return;
+  return { href: 'tel:+1' + digits, label: '(' + digits.slice(0, 3) + ') ' + digits.slice(3, 6) + '-' + digits.slice(6) };
+}
+
+export function TeamProfileDetails({ member, profiles, children }: {
+  member: Contact; profiles: Profiles; children?: ReactNode;
 }) {
-  const info = displayMember(member, profiles, !!admin);
+  const portraits = useTeamPortraits();
+  const info = displayMember(member, profiles);
   const href = portraitUrl(info.profileUrl, true);
+  const [loaded, setLoaded] = useState<{ email: string; details: Details }>();
+  const email = member.email;
+  useEffect(() => {
+    let current = true;
+    getTeamProfileDetails(email).then(details => {
+      if (current) setLoaded({ email, details });
+    }).catch(() => {
+      if (current) setLoaded({ email, details: {} });
+    });
+    return () => { current = false; };
+  }, [email]);
+  const details = loaded?.email === email ? loaded.details : undefined;
+  const phone = workPhone(details?.phone) || workPhone(info.phone);
+  const nmls = nmlsId(details?.nmls) || info.nmls;
+  const bio = details?.bio?.trim() || info.bio?.trim();
+  const facts = [
+    ['Location', details?.city?.trim()],
+    ['Specialties', details?.specialties?.join(' · ')],
+    ['Languages', details?.languages?.join(', ')],
+    ['Licensed in', details?.licensedStates?.join(', ')],
+  ].filter(([, value]) => value);
   return <div className="team-profile-detail">
     <div className="team-profile-bio">
-      <Portrait name={info.name} photoUrl={info.photoUrl} large/>
+      {portraits ? <Portrait name={info.name} photoUrl={info.photoUrl} fallbackPhotoUrl={info.fallbackPhotoUrl} large/>
+        : <Avatar name={info.name}/>}
       <div>
         <h3>{info.name}</h3>
-        {(!admin || info.title !== info.role) && <p>{info.title}</p>}
-        {info.nmls && <span className="team-nmls">{'NMLS #' + info.nmls}</span>}
-        {children}
+        <p>{info.title}</p>
+        {nmls && <span className="team-nmls">{'NMLS #' + nmls}</span>}
         {href && <a className="team-external" href={href} target="_blank" rel="noopener noreferrer">
           View BISU Profile <ArrowUpRight size={16} aria-hidden="true"/>
         </a>}
       </div>
     </div>
     <ContactEmail email={info.email}/>
+    {phone && <a className="team-phone" href={phone.href}>
+      <Phone size={15} aria-hidden="true"/>{phone.href === 'tel:+18555173388' && 'BISU main line '}{phone.label}
+    </a>}
+    {!details && <p className="team-profile-loading" role="status">Loading contact details…</p>}
+    {facts.length > 0 && <dl className="team-profile-facts">
+      {facts.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}
+    </dl>}
+    {bio && <p className="team-profile-summary">{bio}</p>}
+    {children}
   </div>;
 }
 
 export function TeamDirectory({ members, onManage }: DirectoryProps) {
   const profiles = useTeamProfiles();
+  const portraits = useTeamPortraits();
   const [search, setSearch] = useState('');
-  const [role, setRole] = useState('');
+  const [titleFilter, setTitle] = useState('');
   const [status, setStatus] = useState('');
   const [list, setList] = useState(false);
-  const [selected, select] = useState<Contact | null>(null);
+  const [selectedEmail, select] = useState<string | null>(null);
+  const selected = members.find(member => member.email === selectedEmail);
   const id = useId();
-  const roles = useMemo(() => Array.from(new Set(members.map(m => roleTitle(m.role)))).sort(), [members]);
+  const entries = useMemo(() => members.map(person => ({ person, info: displayMember(person, profiles) })), [members, profiles]);
+  const titles = useMemo(() => Array.from(new Set(entries.map(({ info }) => info.title))).sort(), [entries]);
+  const currentTitle = titles.includes(titleFilter) ? titleFilter : '';
   const filtered = useMemo(() => {
     const terms = search.trim().toLowerCase().split(/\s+/);
-    return members.map(person => ({ person, info: displayMember(person, profiles, !!onManage) })).filter(({ person: m, info }) => {
-      if (role && info.role !== role) return false;
+    return entries.filter(({ person: m, info }) => {
+      if (currentTitle && info.title !== currentTitle) return false;
       if (status && 'active' in m && m.active !== (status === 'active')) return false;
-      const text = [info.name, info.email, info.role, info.title, info.nmls && 'NMLS #' + info.nmls].join(' ').toLowerCase();
+      const text = [info.name, info.email, info.title, info.nmls && 'NMLS #' + info.nmls].join(' ').toLowerCase();
       return terms.every(term => text.includes(term));
     });
-  }, [members, search, role, status, profiles, onManage]);
-  const hasFilters = Boolean(search || role || status);
-  function reset() { setSearch(''); setRole(''); setStatus(''); }
+  }, [entries, search, currentTitle, status]);
+  const hasFilters = Boolean(search || currentTitle || status);
+  function reset() { setSearch(''); setTitle(''); setStatus(''); }
 
-  return <section className={profiles ? 'team-directory team-portraits' : 'team-directory'} aria-labelledby={id}>
+  return <section className={portraits ? 'team-directory team-portraits' : 'team-directory'} aria-labelledby={id}>
     <header className="team-heading">
       <div>
         <h1 id={id}>Team</h1>
@@ -149,12 +199,12 @@ export function TeamDirectory({ members, onManage }: DirectoryProps) {
     </header>
     <div className="team-toolbar">
       <label className="team-search"><Search size={17}/>
-        <input type="search" aria-label="Search team" placeholder={profiles ? 'Search by name, email, or NMLS' : 'Search by name, role, or email'} value={search} onChange={e => setSearch(e.target.value)}/>
+        <input type="search" aria-label="Search team" placeholder="Name, title, email, or NMLS" value={search} onChange={e => setSearch(e.target.value)}/>
       </label>
       <label className="team-select">
-        <select aria-label="Filter by role" value={role} onChange={e => setRole(e.target.value)}>
-          <option value="">All Roles</option>
-          {roles.map(label => <option key={label}>{label}</option>)}
+        <select aria-label="Filter by title" value={currentTitle} onChange={e => setTitle(e.target.value)}>
+          <option value="">All Titles</option>
+          {titles.map(label => <option key={label}>{label}</option>)}
         </select>
         <ChevronDown size={16}/>
       </label>
@@ -177,9 +227,9 @@ export function TeamDirectory({ members, onManage }: DirectoryProps) {
         const admin = onManage && 'loanCount' in person ? person as TeamMemberSummary : null;
         const { name, title, nmls, photoUrl, email } = info;
         return <li key={person.email} className="team-person">
-          <button type="button" className="team-profile" onClick={() => admin && onManage ? onManage(admin) : select(person)}
+          <button type="button" className="team-profile" onClick={() => admin && onManage ? onManage(admin) : select(person.email)}
             aria-label={'View ' + name} aria-haspopup="dialog">
-            {profiles ? <Portrait name={name} photoUrl={photoUrl}/> : <Avatar name={name}/>}
+            {portraits ? <Portrait name={name} photoUrl={photoUrl} fallbackPhotoUrl={info.fallbackPhotoUrl}/> : <Avatar name={name}/>}
             <span className="team-identity">
               <strong title={name}>{name}</strong>
               <span>{title}{admin && !admin.active && <em>Inactive</em>}</span>

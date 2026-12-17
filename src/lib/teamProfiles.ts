@@ -1,5 +1,5 @@
 import 'server-only';
-import { getBisuPublicDirectory, type TeamProfile } from './bisuPublicDirectory';
+import { directoryName, getBisuPublicDirectory, getBisuStaffDirectory, type TeamProfile } from './bisuPublicDirectory';
 import { getSupabaseAdmin } from './supabaseAdmin';
 import { toBisuPublicEmail } from './websitePublicContact';
 import { canViewTeamDirectory } from './teamAccess';
@@ -9,7 +9,6 @@ const object = 'directory-v1.json';
 export const importLimit = 950_000;
 type Contact = { name: string; email: string; role: string; active?: boolean };
 type Listing = { email: string; name: string; webp?: string };
-type DisplayProfile = TeamProfile & { name?: string; email?: string };
 const normalize = (email: string) => email.trim().toLowerCase();
 const workEmail = /^[a-z0-9._+-]+@bisuhomeloans\.com$/;
 
@@ -102,22 +101,43 @@ export async function importTeamContacts(members: Contact[], text: string) {
   return { contacts: matched.length, portraits };
 }
 
-export async function loadTeamProfiles(members: Contact[]): Promise<Record<string, DisplayProfile>> {
-  const [published, contacts] = await Promise.all([getBisuPublicDirectory(), readContacts()]);
-  const profiles: Record<string, DisplayProfile> = {};
-  for (const [email, member] of accounts(members)) {
+export async function loadTeamProfiles(members: Contact[], portraits = true): Promise<Record<string, TeamProfile>> {
+  const [published, staff, contacts] = await Promise.all([
+    getBisuPublicDirectory(), getBisuStaffDirectory(),
+    portraits || members.some(m => normalize(m.email).endsWith('@federalfirstlending.com'))
+      ? readContacts() : new Map<string, Listing>(),
+  ]);
+  const profiles: Record<string, TeamProfile> = {};
+  const roster = accounts(members);
+  const names = new Map<string, number>();
+  for (const m of members) {
+    if (m.active === false) continue;
+    const name = directoryName(m.name);
+    names.set(name, (names.get(name) || 0) + 1);
+  }
+  for (const [email, member] of roster) {
     if (!member) continue;
     const key = normalize(member.email);
     const row = contacts.get(email);
     const contact = row && samePerson(member, row) ? row : undefined;
     if (key !== email && !contact) continue;
-    const profile = published[email];
-    if (!profile && !contact) continue;
-    profiles[key] = {
-      ...profile,
-      ...(contact && { name: contact.name, email }),
-      ...(contact?.webp && { photoUrl: 'data:image/webp;base64,' + contact.webp }),
-    };
+    const officer = published[email];
+    const name = directoryName(member.name);
+    const staffCard = names.get(name) === 1 && (!officer?.name || directoryName(officer.name) === name)
+      ? staff.get(name) : undefined;
+    if (!officer && !staffCard && !contact) continue;
+    // Use leadership/operations titles and preserve the individual officer
+    // link and license for people who are published in both directories.
+    const profile: TeamProfile = { ...officer, ...staffCard, email };
+    if (officer?.profileUrl) profile.profileUrl = officer.profileUrl;
+    if (!profile.name && contact) profile.name = contact.name;
+    if (!portraits) delete profile.photoUrl;
+    else if (contact?.webp) {
+      const fallback = 'data:image/webp;base64,' + contact.webp;
+      if (profile.photoUrl) profile.fallbackPhotoUrl = fallback;
+      else profile.photoUrl = fallback;
+    }
+    profiles[key] = profile;
   }
   return profiles;
 }

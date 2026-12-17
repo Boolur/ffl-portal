@@ -11,6 +11,12 @@ import { TeamManagement } from '@/components/admin/TeamManagement';
 import { TeamProfilesProvider } from '../../components/admin/TeamProfilesProvider';
 import { TeamPortraitSetup } from '../../components/admin/TeamPortraitSetup';
 import { loadTeamProfiles } from '../../lib/teamProfiles';
+import { hasTeamOfficePhones } from '../../lib/teamOfficePhones';
+import { TeamOfficePhoneSetup } from '../../components/admin/TeamOfficePhoneSetup';
+
+async function OfficePhoneSetup() {
+  return await hasTeamOfficePhones() ? null : <TeamOfficePhoneSetup />;
+}
 
 export default async function TeamPage() {
   const actor = await getDirectoryActor();
@@ -21,12 +27,11 @@ export default async function TeamPage() {
     const panel = <TeamManagement members={members} currentUserId={actor.id} />;
     return (
       <DashboardShell user={user}>
-        {actor.uiPilot ? (
-          <TeamProfilesProvider feed={loadTeamProfiles(members)}>
-            {panel}
-            <TeamPortraitSetup />
-          </TeamProfilesProvider>
-        ) : panel}
+        <TeamProfilesProvider feed={loadTeamProfiles(members, actor.uiPilot)} portraits={actor.uiPilot}>
+          {panel}
+          {actor.uiPilot && <TeamPortraitSetup />}
+          <React.Suspense fallback={null}><OfficePhoneSetup /></React.Suspense>
+        </TeamProfilesProvider>
       </DashboardShell>
     );
   }
@@ -41,9 +46,9 @@ export default async function TeamPage() {
   const directory = <TeamDirectory members={members} />;
   return (
     <DashboardShell user={user}>
-      {actor.uiPilot ? (
-        <TeamProfilesProvider feed={loadTeamProfiles(members)}>{directory}</TeamProfilesProvider>
-      ) : directory}
+      <TeamProfilesProvider feed={loadTeamProfiles(members, actor.uiPilot)} portraits={actor.uiPilot}>
+        {directory}
+      </TeamProfilesProvider>
     </DashboardShell>
   );
 }

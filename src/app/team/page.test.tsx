@@ -11,6 +11,9 @@ const db = vi.hoisted(() => ({
   session: vi.fn(), account: vi.fn(), list: vi.fn(), loans: vi.fn(), tasks: vi.fn(), update: vi.fn(), profiles: vi.fn(),
 }));
 vi.mock('../../lib/teamProfiles', () => ({ loadTeamProfiles: db.profiles, importLimit: 950_000, importTeamContacts: vi.fn() }));
+vi.mock('../actions/teamProfileActions', () => ({ getTeamProfileDetails: vi.fn() }));
+vi.mock('../../lib/teamOfficePhones', () => ({ hasTeamOfficePhones: async () => true }));
+vi.mock('../../components/admin/TeamOfficePhoneSetup', () => ({ TeamOfficePhoneSetup: () => null }));
 vi.mock('next-auth', () => ({ getServerSession: db.session }));
 vi.mock('next/navigation', () => ({ redirect: () => { throw Error('redirect'); } }));
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
@@ -64,7 +67,7 @@ describe('Team access', () => {
     expect(db.loans).not.toHaveBeenCalled();
     expect(db.tasks).not.toHaveBeenCalled();
     expect(db.update).not.toHaveBeenCalled();
-    expect(db.profiles).toHaveBeenCalledTimes(role === 'MEDIA' ? 1 : 0);
+    expect(db.profiles).toHaveBeenCalledWith([contact], role === 'MEDIA');
   });
   it('filters the management roster and member lookup without removing dual-role officer cards', async () => {
     signIn('ADMIN_III');
@@ -100,16 +103,16 @@ describe('Team access', () => {
       expect(db.list).not.toHaveBeenCalled();
     } finally { vi.unstubAllEnvs(); }
   });
-  it('only starts the portrait feed for the selected role with its own pilot switch on', async () => {
+  it('shares public details but only loads portraits for a selected role with its pilot switch on', async () => {
     vi.stubEnv('PILOT_VIEW_ENABLED','true');
     try {
       signIn('MANAGER',['MANAGER','LOAN_OFFICER']);
       db.account.mockResolvedValue({ id: 'staff', role: 'MANAGER', roles:['MANAGER','LOAN_OFFICER'], active:true, pilotViewEnabled:true, loanOfficerPilotEnabled:false });
       expect(renderToStaticMarkup(await TeamPage())).toContain('team-portraits');
-      expect(db.profiles).toHaveBeenCalledWith([contact]);
+      expect(db.profiles).toHaveBeenCalledWith([contact], true);
       db.session.mockResolvedValue({ user:{ id:'staff', role:'MANAGER', activeRole:'LOAN_OFFICER' } });
       expect(renderToStaticMarkup(await TeamPage())).not.toContain('team-portraits');
-      expect(db.profiles).toHaveBeenCalledTimes(1);
+      expect(db.profiles).toHaveBeenLastCalledWith([contact], false);
     } finally { vi.unstubAllEnvs(); }
   });
   it('rejects signed out, inactive, revoked, and disabled accounts before reading any directory', async () => {

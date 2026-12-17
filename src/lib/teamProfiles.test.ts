@@ -6,7 +6,10 @@ const store = vi.hoisted(() => ({
 }));
 vi.mock('server-only', () => ({}));
 vi.mock('./supabaseAdmin', () => ({ getSupabaseAdmin: () => ({ storage: { ...store, from: () => store } }) }));
-vi.mock('./bisuPublicDirectory', () => ({ getBisuPublicDirectory: store.directory }));
+const staff = vi.hoisted(() => vi.fn());
+vi.mock('./bisuPublicDirectory', () => ({
+  getBisuPublicDirectory: store.directory, getBisuStaffDirectory: staff, directoryName: (s:string) => s.trim().toLowerCase(),
+}));
 
 const member = { email: 'tester@bisuhomeloans.com', role: 'LOAN_OFFICER', name: 'Example Person' };
 const legacy = { ...member, email: 'Tester@FederalFirstLending.com' };
@@ -20,6 +23,7 @@ const snapshot = JSON.stringify([item]);
 describe('Staff portrait privacy', () => {
   beforeEach(() => {
     vi.resetAllMocks();
+    staff.mockResolvedValue(new Map());
     store.getBucket.mockResolvedValue({ data: { public:false } });
     store.download.mockResolvedValue({ data: new Blob([snapshot]) });
     store.upload.mockResolvedValue({ error: null });
@@ -27,7 +31,8 @@ describe('Staff portrait privacy', () => {
   });
   it('limits the response to matched, active roles and preserves the portal key on a verified legacy address', async () => {
     expect(await loadTeamProfiles([legacy])).toEqual({
-      [legacy.email.toLowerCase()]: { profileUrl: link, name: item.name, email: member.email, photoUrl: 'data:image/webp;base64,' + item.webp },
+      [legacy.email.toLowerCase()]: { profileUrl: link, name: item.name, email: member.email,
+        photoUrl: 'https://www.bisuhomeloans.com/officers/tester.png', fallbackPhotoUrl: 'data:image/webp;base64,' + item.webp },
     });
     expect(await loadTeamProfiles([])).toEqual({});
     expect(await loadTeamProfiles([{...member, active:false}])).toEqual({});
@@ -35,6 +40,16 @@ describe('Staff portrait privacy', () => {
     expect(await loadTeamProfiles([{...member, email:'tester@example.test'}])).toEqual({});
     expect(await loadTeamProfiles([{...legacy, name:'Different Person'}])).toEqual({});
     expect(await loadTeamProfiles([legacy, member])).toEqual({});
+  });
+  it('uses a unique leadership title without losing the officer number or individual link', async () => {
+    staff.mockResolvedValue(new Map([['example person', { name:member.name, title:'Partner', profileUrl:'https://www.bisuhomeloans.com/team#founders' }]]));
+    store.directory.mockResolvedValue({ [member.email]: { name:member.name, title:'Originator', profileUrl:link, nmls:'12345' } });
+    expect((await loadTeamProfiles([member], false))[member.email]).toEqual({
+      email:member.email, name:member.name, title:'Partner', profileUrl:link, nmls:'12345',
+    });
+    expect(store.download).not.toHaveBeenCalled();
+    const other = { ...member, email:'second@bisuhomeloans.com' };
+    expect((await loadTeamProfiles([member, other], false))[member.email].title).toBe('Originator');
   });
   it('keeps a published link when private storage is unavailable and refuses a public destination', async () => {
     store.getBucket.mockResolvedValue({ data: { public:true } });

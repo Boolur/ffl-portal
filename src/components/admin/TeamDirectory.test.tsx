@@ -4,7 +4,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { TeamDirectory, TeamProfileDetails } from './TeamDirectory';
 
 const profiles = vi.hoisted(() => vi.fn());
-vi.mock('./TeamProfilesProvider', () => ({ useTeamProfiles: profiles }));
+const portraits = vi.hoisted(() => vi.fn());
+vi.mock('./TeamProfilesProvider', () => ({ useTeamProfiles: profiles, useTeamPortraits: portraits }));
+vi.mock('../../app/actions/teamProfileActions', () => ({ getTeamProfileDetails: vi.fn() }));
 vi.mock('@/lib/roleLabels', async () => import('../../lib/roleLabels'));
 
 const member = { name: 'Account Name', email: 'Officer@EXAMPLE.test', role: 'LOAN_OFFICER' as const };
@@ -17,14 +19,23 @@ const matches = { 'officer@example.test': published };
 const render = () => renderToStaticMarkup(<TeamDirectory members={[member]}/>);
 
 describe('Team portrait preview', () => {
-  beforeEach(() => { profiles.mockReturnValue(matches); });
+  beforeEach(() => {
+    profiles.mockReturnValue(matches);
+    portraits.mockReturnValue(true);
+  });
 
-  it('keeps the initials-only directory when the Pilot is off', () => {
-    profiles.mockReturnValue(null);
+  it('shows published contact information with initials when the Pilot is off', () => {
+    portraits.mockReturnValue(false);
     const page = render();
-    expect(page).toContain('Account Name');
-    expect(page).toContain('Officer@EXAMPLE.test');
-    expect(page).not.toMatch(/team-portrait|Display Name|<img|NMLS|View BISU Profile/);
+    expect(page).toContain('Display Name');
+    expect(page).toContain('work@example.test');
+    expect(page).toContain('Mortgage Loan Originator');
+    expect(page).toContain('team-avatar');
+    expect(page).not.toMatch(/team-portrait|<img|Account Name/);
+    const dialog = renderToStaticMarkup(<TeamProfileDetails member={member} profiles={matches}/>);
+    expect(dialog).toContain('View BISU Profile');
+    expect(dialog).toContain('NMLS #01234');
+    expect(dialog).not.toMatch(/<img|team-portrait/);
   });
 
   it('shows a stable initials fallback until an exact email match is available', () => {
@@ -41,22 +52,40 @@ describe('Team portrait preview', () => {
     expect(page).toContain('Display Name');
     expect(page).toContain('mailto:work@example.test');
     expect(page).toContain('Mortgage Loan Originator');
+    expect(page).toContain('aria-label="Filter by title"');
+    expect(page).toContain('<option>Mortgage Loan Originator</option>');
+    expect(page).not.toContain('Loan Officer');
     expect(page).toContain('NMLS #01234');
     expect(page).toContain(published.photoUrl);
     expect(page).toContain('aria-haspopup="dialog"');
     expect(page).not.toMatch(/Account Name|Officer@EXAMPLE|Filter by status|team-work|Reassign|Delete/);
   });
 
-  it('retains the portal account identity, counts and status filter for admins', () => {
+  it('shows public details to admins while retaining account totals and status filter', () => {
     const entry = { ...member, id: 'example', active: true, canReceiveLoans: true, loanCount: 2, taskCount: 1 };
     const page = renderToStaticMarkup(<TeamDirectory members={[entry]} onManage={vi.fn()}/>);
-    expect(page).toContain('Account Name');
-    expect(page).toContain('Officer@EXAMPLE.test');
+    expect(page).toContain('Display Name');
+    expect(page).toContain('work@example.test');
     expect(page).toContain('Filter by status');
     expect(page).toContain('2 Loans');
     expect(page).toContain('1 Task');
     expect(page).toContain(published.photoUrl);
-    expect(page).not.toMatch(/Display Name|work@example/);
+    expect(page).not.toMatch(/Account Name|Officer@EXAMPLE|Loan Officer/);
+  });
+
+  it('shows a call link, biography and ID only for the matching person', () => {
+    const details = { ...published, phone: '+1 (202) 555-0143', bio: 'Example biography.' };
+    const data = { 'officer@example.test': details };
+    const dialog = renderToStaticMarkup(<TeamProfileDetails member={member} profiles={data}/>);
+    expect(dialog).toContain('href="tel:+12025550143"');
+    expect(dialog).toContain('(202) 555-0143');
+    expect(dialog).toContain('Example biography.');
+    expect(dialog).toContain('NMLS #01234');
+    const other = renderToStaticMarkup(<TeamProfileDetails member={{...member, email:'other@example.test'}} profiles={data}/>);
+    expect(other).not.toMatch(/tel:|NMLS|Example biography|View BISU Profile/);
+    const bad = { ...details, phone: '2025550143?redirect=true', nmls: 'NMLS #N/A' };
+    const invalid = renderToStaticMarkup(<TeamProfileDetails member={member} profiles={{ 'officer@example.test': bad }}/>);
+    expect(invalid).not.toMatch(/tel:|NMLS/);
   });
 
   it('links only to a supplied BISU profile and accepts protected WebP data', () => {

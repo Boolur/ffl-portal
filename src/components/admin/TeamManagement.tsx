@@ -108,8 +108,9 @@ function MemberPanel({ member, members, currentUserId, close }: TeamProps & {
     }
   }
 
-  const account = <div className="mt-1.5 flex flex-wrap items-center gap-2">
-    <span className={badge}>{roleTitle(member.role)}</span>
+  const account = <div className="mt-3 flex flex-wrap items-center gap-2 text-left">
+    <span className={badge}>Portal account</span>
+    <span className={muted}>{member.name} · {member.email} · {roleTitle(member.role)}</span>
     {!member.active && <span className="text-xs text-amber-800">Inactive</span>}
     {details && <span className={muted}>Joined <FormatDate date={details.user.createdAt} /></span>}
   </div>;
@@ -117,7 +118,7 @@ function MemberPanel({ member, members, currentUserId, close }: TeamProps & {
   return (
     <TeamDialog title="Member Details" onClose={() => { if (!saving) close(); }} wide>
       <div className="space-y-5 text-sm text-[#13233c] [overflow-wrap:anywhere]">
-        {profiles ? <TeamProfileDetails member={member} profiles={profiles} admin>{account}</TeamProfileDetails> : <div className="space-y-3.5">
+        {profiles ? <TeamProfileDetails member={member} profiles={profiles}>{account}</TeamProfileDetails> : <div className="space-y-3.5">
           <div className="flex items-center gap-3.5">
             <Avatar name={member.name} />
             <div className="min-w-0">
@@ -152,13 +153,13 @@ function MemberPanel({ member, members, currentUserId, close }: TeamProps & {
                   </select>
                 </label>
                 {!recipients.length && <p className={muted}>No other active loan officers are available.</p>}
-                {recipient && <p>Move all loans assigned to {member.name} to <strong>{recipient.name}</strong> ({recipient.email})? This includes every stage of the pipeline.</p>}
+                {recipient && <p>Move all loans assigned to {member.name} ({member.email}) to <strong>{recipient.name}</strong> ({recipient.email})? This includes every stage of the pipeline.</p>}
               </>
             ) : (
               <>
                 <h3 className="text-base font-semibold tracking-tight">{action.kind === 'remove' ? 'Delete This Account?' : 'Delete This Task?'}</h3>
                 {action.kind === 'remove'
-                  ? <p>This permanently deletes {member.name}’s account, intake leads and related account records. Assigned tasks will become unassigned.</p>
+                  ? <p>This permanently deletes the account for {member.name} ({member.email}), intake leads and related account records. Assigned tasks will become unassigned.</p>
                   : <p>This permanently deletes <strong>{action.task.title}</strong> for {action.task.loan.borrowerName} and its direct handoff tasks.</p>}
                 <p className="font-medium text-red-700">This cannot be undone.</p>
               </>
