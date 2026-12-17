@@ -6,7 +6,7 @@ import {
   Clock3, Eye, FolderOpen, Mail, MapPin, Pencil, Plus, Settings2, Star, Trash2, UsersRound, X,
 } from 'lucide-react';
 import type { MediaCommand, MediaItem, MediaKind, Reply } from '@/lib/media';
-import { safeMediaImage, safeMediaLink } from '@/lib/media';
+import { safeMediaImage, safeMediaLink, WELCOME_PANEL_ID } from '@/lib/media';
 import { Calendar, Cover, EventCard, Highlights, icons, names, replies, type OpenItem } from './Highlights';
 import { dayKey, display, eventFile, shortDate, time } from './dates';
 import { MediaEditor } from './MediaEditor';
@@ -151,11 +151,14 @@ export function MediaHub({ items, editor = false, commit, reviewDate }: Props) {
     const timer = window.setInterval(() => setNow(new Date().toISOString()), 30000);
     return () => window.clearInterval(timer);
   }, [reviewDate]);
-  const active = items.filter(i => i.published && (i.kind !== 'event' || Date.parse(i.end) > Date.parse(now)));
+  const welcome = items.find(i => i.id === WELCOME_PANEL_ID);
+  const posts = items.filter(i => i.id !== WELCOME_PANEL_ID);
+  const active = posts.filter(i => i.published && (i.kind !== 'event' || Date.parse(i.end) > Date.parse(now)));
   const events = active.filter(i => i.kind === 'event').sort((a,b) => Date.parse(a.start) - Date.parse(b.start));
   const news = active.filter(i => i.kind === 'announcement');
   const featured = active.filter(i => i.featured && (i.kind === 'announcement' || i.kind === 'event'));
-  const slides = featured.length ? featured : news.length ? news : events;
+  const highlights = (featured.length ? featured : news.length ? news : events).slice(0,6);
+  const slides = welcome?.published ? [welcome, ...highlights] : highlights;
   const links = active.filter(i => i.kind === 'resource');
   const contacts = active.filter(i => i.kind === 'contact');
   const mine = events.filter(i => i.reply === 'going' || i.reply === 'maybe');
@@ -175,6 +178,13 @@ export function MediaHub({ items, editor = false, commit, reviewDate }: Props) {
     } finally { setBusy(false); }
   }
   const selected = panel && 'item' in panel ? items.find(i => i.id === panel.item?.id) : undefined;
+  const updates = news.length > 0 && <section>
+    <div className="bm-between bm-subhead"><h3>Company Updates</h3>
+      {news.length > 3 && <button className="bm-link" onClick={() => list('Company Updates',news)}>See All <ArrowRight size={15}/></button>}
+    </div>
+    <div className="bm-box"><ItemList entries={news.slice(0,3)} open={open}/></div>
+  </section>;
+  const sidebarContent = links.length > 0 || contacts.length > 0;
   return <section className="bisu-media" aria-label="BISU Media And Events">
     <div className="bm-head bm-between">
       <h2>{manage ? 'Media & Events' : 'Announcements'}</h2>
@@ -186,9 +196,26 @@ export function MediaHub({ items, editor = false, commit, reviewDate }: Props) {
     {editor && !reviewDate && <p className="bm-note bm-pilot-note">
       <b>Dashboard Pilot</b> · Published updates are visible only to Media and the invited pilot account. Drafts stay with Media.
     </p>}
-    {manage && editor ? <Management items={items} show={show}/> :
-      <div className="bm-grid">
-        <Highlights items={slides.slice(0,6)} open={open} suspended={!!panel}/>
+    {manage && editor ? <>
+      {welcome && <section className="bm-box bm-welcome-admin">
+        <div className="bm-welcome-sample">
+          <Highlights items={[welcome]} open={open} suspended preview />
+        </div>
+        <div className="bm-welcome-tools">
+          <div className="bm-badges"><span className={welcome.published ? 'bm-published' : 'bm-draft'}>
+            {welcome.published ? 'Published' : 'Hidden'}
+          </span></div>
+          <h3>Welcome Panel</h3>
+          <p>{welcome.published ? 'This message appears first in Announcements.' : 'Publish this panel to show it first in Announcements.'}</p>
+          <button className="bm-btn" onClick={() => show({view:'edit', item:welcome, kind:'announcement'})}>
+            <Pencil size={15} /> Edit Welcome Panel
+          </button>
+        </div>
+      </section>}
+      <Management items={posts} show={show}/>
+    </> :
+      <div className={'bm-grid' + (slides.length ? '' : ' bm-no-slides')}>
+        <Highlights items={slides} open={open} suspended={!!panel}/>
         <Calendar events={events} today={dayKey(now)} choose={(date, matching) =>
           matching.length === 1 ? open(matching[0]) : list(shortDate(date), matching)}/>
         <div className="bm-column">
@@ -199,14 +226,10 @@ export function MediaHub({ items, editor = false, commit, reviewDate }: Props) {
             {events.length ? <div className="bm-cards">{events.slice(0,3).map(i => <EventCard key={i.id} item={i} open={open}/>)}</div> :
               <div className="bm-box bm-empty">No upcoming events.</div>}
           </section>
-          {!!news.length && <section>
-            <div className="bm-between bm-subhead"><h3>Company Updates</h3>
-              {news.length > 3 && <button className="bm-link" onClick={() => list('Company Updates',news)}>See All <ArrowRight size={15}/></button>}
-            </div>
-            <div className="bm-box"><ItemList entries={news.slice(0,3)} open={open}/></div>
-          </section>}
+          {sidebarContent && updates}
         </div>
         <div className="bm-column">
+          {!sidebarContent && updates}
           {!!links.length && <section>
             <div className="bm-between bm-subhead"><h3>Media & Content</h3>
               {links.length > 3 && <button className="bm-link" onClick={() => list('Media & Content',links)}>See All <ArrowRight size={15}/></button>}
@@ -232,8 +255,8 @@ export function MediaHub({ items, editor = false, commit, reviewDate }: Props) {
         </div>
       </div>}
     {panel && <Dialog key={panel.view} close={close} busy={busy} title={
-      panel.view === 'edit' ? (panel.item ? 'Edit ' : 'New ') + names[panel.kind] :
-      panel.view === 'detail' ? names[panel.item.kind] + ' Details' :
+      panel.view === 'edit' ? (panel.item?.id === WELCOME_PANEL_ID ? 'Edit Welcome Panel' : (panel.item ? 'Edit ' : 'New ') + names[panel.kind]) :
+      panel.view === 'detail' ? (panel.item.id === WELCOME_PANEL_ID ? 'Welcome Message' : names[panel.item.kind] + ' Details') :
       panel.view === 'list' ? panel.title : panel.view === 'create' ? 'Create Content' :
       panel.view === 'responses' ? 'Event Responses' : 'Delete Post?'}>
       {panel.view === 'list' && (panel.entries.length ? <ItemList entries={panel.entries} open={open}/> :
@@ -247,7 +270,7 @@ export function MediaHub({ items, editor = false, commit, reviewDate }: Props) {
           <ChevronRight size={17} />
         </button>;
       })}
-      {editor && panel.view === 'edit' && <MediaEditor item={panel.item} kind={panel.kind} onCancel={close}
+      {editor && panel.view === 'edit' && <MediaEditor item={panel.item} kind={panel.kind} onCancel={close} welcome={panel.item?.id === WELCOME_PANEL_ID}
         onSave={input => save({action:'save',id:panel.item?.id,updatedAt:panel.item?.updatedAt,input})}/>}
       {editor && panel.view === 'responses' && <div className="bm-padding bm-stack">
         <h3>{panel.item.title}</h3>

@@ -5,12 +5,12 @@ import { prisma } from '@/lib/prisma';
 import { decodePortalSession } from '@/lib/sessionGeneration';
 import { mediaWorkspaceAvailable } from '@/lib/mediaFeature';
 import { mediaAccess, mediaAccessFields } from '@/lib/mediaPilot';
+import { loadMediaFeed, visibility, type Viewer } from '@/lib/mediaFeed';
 import {
-  isMediaInstant, validateMediaInput,
-  type MediaCommand, type MediaFeed, type MediaInput,
+  isMediaInstant, validateMediaInput, WELCOME_PANEL_ID,
+  type MediaCommand, type MediaInput,
 } from '@/lib/media';
 
-type Viewer = { id: string; editor: boolean };
 const headers = { 'Cache-Control': 'private, no-store' };
 const failure = (status: number, error: string) => NextResponse.json({ error }, { status, headers });
 const unavailable = () => failure(503, 'Media and events are temporarily unavailable. Please try again.');
@@ -31,41 +31,8 @@ async function authorize(req: NextRequest): Promise<Viewer | NextResponse> {
   return { id: token.id, editor: access === 'editor' };
 }
 
-function visibility({ editor }: Viewer) {
-  return editor ? {} : {
-    published: true,
-    OR: [{ kind: { not: 'event' as const } }, { end: { gt: new Date() } }],
-  };
-}
-
 async function feed(viewer: Viewer) {
-  // Keep image bytes out of the list, including after each RSVP. Staff queries
-  // only read the viewer's own reply and an anonymous count of those attending.
-  const rows = await prisma.mediaPost.findMany({
-    where: visibility(viewer),
-    orderBy: [{ featured: 'desc' }, { updatedAt: 'desc' }, { id: 'asc' }],
-    select: {
-      id: true, kind: true, title: true, description: true, category: true,
-      url: true, location: true, email: true, start: true, end: true, featured: true,
-      published: true, updatedAt: true, imageType: true, imageUrl: true,
-      _count: { select: { responses: { where: { reply: 'going' } } } },
-      responses: {
-        where: viewer.editor ? {} : { userId: viewer.id },
-        select: { reply: true, userId: true, user: viewer.editor && { select: { name: true } } },
-      },
-    },
-  });
-  const items = rows.map(({ imageType, imageUrl, start, end, updatedAt, responses, _count, ...item }) => ({
-    ...item,
-    start: start?.toISOString() || '',
-    end: end?.toISOString() || '',
-    updatedAt: updatedAt.toISOString(),
-    image: imageType ? `/api/media?cover=${item.id}&v=${updatedAt.getTime()}` : imageUrl,
-    going: _count.responses,
-    reply: responses.find(r => r.userId === viewer.id)?.reply ?? null,
-    ...(viewer.editor ? { responses: responses.map(r => ({ name: r.user.name, reply: r.reply })) } : {}),
-  }));
-  return NextResponse.json<MediaFeed>({ items }, { headers });
+  return NextResponse.json(await loadMediaFeed(viewer), { headers });
 }
 
 export async function GET(req: NextRequest) {
@@ -140,9 +107,15 @@ async function applyCommand(command: MediaCommand, viewer: Viewer) {
 
   if (!viewer.editor) return failure(403, 'Only Media can edit this dashboard.');
   if (command.action !== 'save' && command.action !== 'delete') return failure(400, 'Invalid action.');
+  if (id === WELCOME_PANEL_ID && command.action === 'delete') {
+    return failure(400, 'Hide the Welcome Panel to remove it from Announcements.');
+  }
   if (command.action === 'save') {
     const error = validateMediaInput(command.input);
     if (error) return failure(400, error);
+    if (id === WELCOME_PANEL_ID && (command.input.kind !== 'announcement' || command.input.featured)) {
+      return failure(400, 'The Welcome Panel has its own spot in Highlights.');
+    }
     if (command.input.image.startsWith('/') && (!id || !command.input.image.startsWith(`/api/media?cover=${id}&`))) {
       return failure(400, 'Upload the cover for this item.');
     }

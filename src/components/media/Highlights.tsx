@@ -4,7 +4,7 @@ import {
   MapPin, Megaphone, Pause, Play, UsersRound,
 } from 'lucide-react';
 import type { MediaItem, MediaKind, Reply } from '@/lib/media';
-import { safeMediaImage } from '@/lib/media';
+import { safeMediaImage, WELCOME_PANEL_ID } from '@/lib/media';
 import { Artwork } from './Artwork';
 import { dayKey, display, eventDays, shortDate, time } from './dates';
 
@@ -35,22 +35,25 @@ export function Cover({ item, banner = false }: { item: MediaItem; banner?: bool
   </div>;
 }
 
-export function Highlights({ items, open, suspended }: { items: MediaItem[]; open: OpenItem; suspended: boolean }) {
+export function Highlights({ items, open, suspended, preview = false }: {
+  items: MediaItem[]; open: OpenItem; suspended: boolean; preview?: boolean;
+}) {
   const [index, setIndex] = useState(0);
   const [paused, setPaused] = useState(false);
   const [hover, setHover] = useState(false);
   const [focused, setFocused] = useState(false);
   const [reduced, setReduced] = useState(true);
   const count = items.length;
-  const current = index % count;
+  const current = count ? index % count : 0;
   const item = items[current];
   useEffect(() => {
+    if (preview) return;
     const query = matchMedia('(prefers-reduced-motion: reduce)');
     const update = () => setReduced(query.matches);
     update();
     query.addEventListener('change', update);
     return () => query.removeEventListener('change', update);
-  }, []);
+  }, [preview]);
   useEffect(() => {
     if (count < 2 || reduced || paused || hover || focused || suspended) return;
     const timer = window.setInterval(() => {
@@ -58,33 +61,26 @@ export function Highlights({ items, open, suspended }: { items: MediaItem[]; ope
     }, 9000);
     return () => window.clearInterval(timer);
   }, [count, reduced, paused, hover, focused, suspended]);
-  if (!item) return <section className="bm-hero" aria-label="Highlights">
-    <div className="bm-cover bm-banner bm-city" aria-hidden="true">
-      <div className="bm-art"><Artwork theme="city" /></div>
-    </div>
-    <div className="bm-hero-copy">
-      <span className="bm-kicker"><Megaphone size={16} />BISU Home Loans</span>
-      <strong>Welcome to Announcements</strong>
-      <span className="bm-lede">Company updates and upcoming events will appear here as the Media team publishes them.</span>
-    </div>
-  </section>;
+  if (!item) return null;
   const Icon = icons[item.kind];
   const event = item.kind === 'event';
+  const welcome = item.id === WELCOME_PANEL_ID;
+  const label = welcome ? item.category : event ? 'Featured Event' : 'Announcement';
+  const content = <span key={item.id} className="bm-slide-content">
+    <Cover item={item} banner />
+    <span className="bm-hero-copy">
+      {label && <span className="bm-kicker"><Icon size={16} /><span>{label}</span></span>}
+      <strong className="bm-cut">{item.title || 'Your Headline'}</strong>
+      {event ? <span className="bm-meta"><span><CalendarDays />{shortDate(item.start)}</span><span><Clock3 />{time(item.start)} PT</span></span>
+        : item.description && <span className="bm-cut bm-lede">{item.description}</span>}
+      <span className="bm-action">{event ? 'View Event' : welcome ? 'View Message' : 'Read Announcement'} <ArrowRight size={16} /></span>
+    </span>
+  </span>;
+  if (preview) return <div className="bm-hero bm-preview" aria-label="Welcome Panel Preview">{content}</div>;
   return <section className="bm-hero" aria-label="Highlights" aria-roledescription="carousel"
     onMouseEnter={() => setHover(true)} onMouseLeave={() => setHover(false)}
     onFocus={() => setFocused(true)} onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget)) setFocused(false); }}>
-    <button className="bm-slide" type="button" onClick={() => open(item)}>
-      <span key={item.id} className="bm-slide-content">
-        <Cover item={item} banner />
-        <span className="bm-hero-copy">
-          <span className="bm-kicker"><Icon size={16} />{event ? 'Featured Event' : 'Announcement'}</span>
-          <strong className="bm-cut">{item.title}</strong>
-          {event ? <span className="bm-meta"><span><CalendarDays />{shortDate(item.start)}</span><span><Clock3 />{time(item.start)} PT</span></span>
-            : <span className="bm-cut bm-lede">{item.description}</span>}
-          <span className="bm-action">{event ? 'View Event' : 'Read Announcement'} <ArrowRight size={16} /></span>
-        </span>
-      </span>
-    </button>
+    <button className="bm-slide" type="button" onClick={() => open(item)}>{content}</button>
     {count > 1 && <div className="bm-controls">
       <div className="bm-dots">
         {items.map((slide, i) => <button key={slide.id} type="button" aria-label={'Show ' + slide.title} aria-current={current === i} onClick={() => setIndex(i)} />)}

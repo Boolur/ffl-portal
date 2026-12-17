@@ -15,9 +15,11 @@ import type { DashboardSummary, DashboardRequestPage } from '@/lib/dashboardSumm
 import { loadDashboardSnapshot } from '@/app/actions/dashboardActions';
 import { usePortalRefresh } from '@/lib/usePortalRefresh';
 import { PortalMedia } from '@/components/media/PortalMedia';
+import type { MediaFeed } from '@/lib/media';
 
 type DashboardWrapperProps = {
   mediaEnabled?: boolean;
+  initialFeed?: Promise<MediaFeed | null>;
   summary: DashboardSummary;
   recentRequests: DashboardRequestPage;
   loanOfficerOptions?: Array<{
@@ -40,8 +42,30 @@ type DashboardWrapperProps = {
   };
 };
 
+function RequestStatus({ requests }: { requests: DashboardSummary['requests'] }) {
+  const statuses = [
+    { label: 'Pending', count: requests.pendingCount, dot: 'bg-amber-500' },
+    { label: 'In Progress', count: requests.inProgressCount, dot: 'bg-blue-500' },
+    { label: 'Completed', count: requests.completedCount, dot: 'bg-emerald-500' },
+  ];
+  return (
+    <ul aria-label="Request Status" className="grid max-w-full grid-cols-3 divide-x divide-slate-200 rounded-xl border border-slate-200 bg-white py-2 text-xs font-medium text-slate-600 sm:flex">
+      {statuses.map(({ label, count, dot }) => (
+        <li key={label} className="flex flex-col items-center gap-0.5 px-2 text-center sm:flex-row sm:gap-1.5 sm:px-3.5">
+          <span className="flex items-center gap-1.5 text-sm font-bold tabular-nums text-slate-900">
+            <span aria-hidden="true" className={`size-1.5 rounded-full ${dot}`} />
+            {count}
+          </span>
+          {label}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 function DashboardContent({
   mediaEnabled,
+  initialFeed,
   summary: initialSummary,
   recentRequests: initialRecentRequests,
   user,
@@ -132,17 +156,29 @@ function DashboardContent({
     subtitle: 'Manage your assigned work and activity.',
   };
   if (activeRole !== user.role) return <PortalLoadingState label="Opening your workspace" />;
+  const isLoanDashboard = activeRole === UserRole.LOAN_OFFICER || activeRole === UserRole.LOA;
+  const compactRequests = isLoanDashboard && mediaEnabled;
+  const heading = (
+    <>
+      <h1 className="app-page-title">{currentRoleContent.title}</h1>
+      <p className="app-page-subtitle">{currentRoleContent.subtitle}</p>
+    </>
+  );
   return (
     <>
       <div className="app-page-header">
-        <h1 className="app-page-title">{currentRoleContent.title}</h1>
-        <p className="app-page-subtitle">{currentRoleContent.subtitle}</p>
+        {compactRequests ? (
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>{heading}</div>
+            <RequestStatus requests={summary.requests} />
+          </div>
+        ) : heading}
       </div>
       {error && <p role="status" className="text-xs text-muted-foreground">{error} <button type="button" className="app-btn-secondary" onClick={refresh}>Retry</button></p>}
 
-      {(activeRole === UserRole.LOAN_OFFICER || activeRole === UserRole.LOA) && (
+      {isLoanDashboard && (
         <LoanOfficerDashboard
-          hideRecentRequests={mediaEnabled}
+          compactRequests={compactRequests}
           key={JSON.stringify([user.id, activeRole, Boolean(user.officerSubmissionPilot)])}
           pilotOfficer={user.officerSubmissionPilot && user.id && activeRole === UserRole.LOAN_OFFICER ? { id: user.id, name: user.name } : undefined}
           recentRequests={recentRequests}
@@ -189,7 +225,7 @@ function DashboardContent({
       )}
 
       {activeRole === UserRole.QC && <QcOverview summary={summary.processing} />}
-      {mediaEnabled && <div className="mt-8"><PortalMedia /></div>}
+      {mediaEnabled && <div className="mt-8"><PortalMedia initialFeed={initialFeed} /></div>}
     </>
   );
 }

@@ -19,7 +19,6 @@
 .bisu-media :focus-visible { outline: 3px solid #74bcff; outline-offset: -3px; }
 .bm-head { margin-bottom: 18px; }
 .bm-pilot-note { margin-bottom: 18px; font-size: 13px; }
-.bm-hero > .bm-hero-copy { bottom: 0; }
 .bm-subhead { margin-bottom: 14px; min-height: 27px; }
 .bm-between,.bm-line,.bm-pair,.bm-link,.bm-btn,.bm-symbol,.bm-round,.bm-row,.bm-avatar,.bm-action,.bm-badges,.bm-meta,.bm-meta span,.bm-kicker,.bm-controls,.bm-dots,.bm-grow small,.bm-filters { display: flex; align-items: center; gap: 8px; }
 .bm-between,.bm-controls { justify-content: space-between; }
@@ -56,7 +55,8 @@
 .bm-banner:has(img):after { background: linear-gradient(95deg,#07152ef5,#0d2142d9 33%,#10203f22 95%); }
 .bm-hero-copy { position: absolute; inset: 0 0 40px; padding: 20px 0 8px; margin-left: clamp(23px,3cqi,48px); width: 53%; display: flex; flex-direction: column; align-items: flex-start; justify-content: center; }
 .bm-kicker,.bm-overline { font-size: 11px; font-weight: 700; line-height: 1.55; text-transform: uppercase; letter-spacing: .1em; }
-.bm-kicker { color: #d8eaff; margin-bottom: 14px; letter-spacing: .14em; }
+.bm-kicker { max-width: 100%; color: #d8eaff; margin-bottom: 14px; letter-spacing: .14em; }
+.bm-kicker span { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
 .bm-hero-copy strong { font-size: clamp(30px,3cqi,48px); font-weight: 680; line-height: 1.08; letter-spacing: -.04em; text-wrap: balance; }
 .bm-lede,.bm-meta { margin-top: 14px; color: #eef6ff; font-size: clamp(13px,1.05cqi,16px); }
 .bm-meta { gap: 6px 17px; flex-wrap: wrap; }
@@ -147,6 +147,11 @@ button.bm-row:hover { background: #f6f9ff; }
 .bm-published { color: #087359; background: #e5faf2; }
 .bm-draft { color: #974f0f; background: #fff5d9; }
 .bm-empty { display: flex; align-items: center; justify-content: center; gap: 10px; padding: 36px 20px; color: var(--bm-muted); }
+.bm-no-slides .bm-calendar { grid-column: 2; grid-row: 1; }
+.bm-welcome-admin { display: grid; grid-template-columns: minmax(0,1.2fr) minmax(300px,1fr); margin-bottom: 18px; }
+.bm-welcome-sample { container: media / inline-size; }
+.bm-welcome-tools { display: flex; flex-direction: column; align-items: flex-start; justify-content: center; padding: 19px 24px; }
+.bm-welcome-tools p { color: var(--bm-muted); margin: 3px 0 14px; font-size: 13px; }
 @keyframes bm-appear { from { opacity: .45; } to { opacity: 1; } }
 @keyframes bm-arrive { from { opacity: .5; transform: translateX(14px) scale(.96); } to { opacity: 1; transform: none; } }
 @keyframes bm-pop { from { opacity: 0; transform: translateY(10px) scale(.99); } to { opacity: 1; transform: none; } }
@@ -158,6 +163,7 @@ button.bm-row:hover { background: #f6f9ff; }
   .bm-hero-copy strong { font-size: 29px; }
 }
 @container media (max-width: 915px) {
+  .bm-no-slides .bm-calendar { grid-area: auto; }
   .bm-grid { grid-template-columns: minmax(0,1fr); gap: 22px; }
   .bm-calendar { order: 2; }
   .bm-column { display: contents; }
@@ -169,6 +175,8 @@ button.bm-row:hover { background: #f6f9ff; }
   .bm-days button span { width: 36px; height: 36px; }
 }
 @container media (max-width: 615px) {
+  .bm-welcome-admin { grid-template-columns: minmax(0,1fr); }
+  .bm-welcome-tools { padding: 15px 17px; }
   .bisu-media h2 { font-size: 20px; }
   .bm-head .bm-btn { font-size: 12px; padding: 8px 10px; }
   .bm-head { margin-bottom: 14px; }
@@ -200,6 +208,14 @@ button.bm-row:hover { background: #f6f9ff; }
   .bm-admin-tools { padding: 12px; }
   .bm-filters button { padding: 8px; }
 }
+.bm-preview { min-height: 176px; height: 100%; border-radius: 11px; }
+.bm-welcome-sample .bm-preview { border-radius: 0; }
+.bm-preview .bm-slide-content,.bm-preview .bm-art { animation: none; }
+.bm-preview .bm-hero-copy { inset-block: 0; width: 60%; padding: 12px 0; margin-left: clamp(14px,4cqi,26px); }
+.bm-preview .bm-hero-copy strong { font-size: clamp(18px,4.6cqi,27px); -webkit-line-clamp: 2; }
+.bm-preview .bm-kicker { font-size: 9px; margin-bottom: 7px; }
+.bm-preview .bm-lede { margin-top: 8px; font-size: 12px; }
+.bm-preview .bm-action { display: none; }
 @media (prefers-reduced-motion: reduce) {
   .bisu-media *, .bisu-media *:before,.bisu-media *:after { animation: none !important; transition: none !important; }
 }

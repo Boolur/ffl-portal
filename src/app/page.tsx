@@ -10,6 +10,7 @@ import { getDashboardSummary, getRecentDashboardRequests } from '@/lib/dashboard
 import { canReadPilotPipeline } from '@/lib/ariveSyncState';
 import { PortalMedia } from '@/components/media/PortalMedia';
 import { mediaAccess, mediaAccessFields } from '@/lib/mediaPilot';
+import { loadMediaFeed } from '@/lib/mediaFeed';
 
 export default async function Home() {
   const endPerf = startPerfTimer('page.dashboard.render.total');
@@ -31,10 +32,15 @@ export default async function Home() {
       })
     : null;
   const access = mediaAccess(userFlags, sessionRole);
+  // Start before dashboard queries. Suspense streams this separately so a slow
+  // feed never delays the request buttons. A failed preload retries via the API.
+  const initialFeed = access
+    ? loadMediaFeed({ id: sessionUserId, editor: access === 'editor' }).catch(() => null)
+    : undefined;
   if (sessionRole === UserRole.MEDIA) {
     endPerf({ role: sessionRole });
     return access === 'editor'
-      ? <PortalMedia key={sessionUserId} editor />
+      ? <PortalMedia key={sessionUserId} editor initialFeed={initialFeed} />
       : <p role="status">The Media workspace is currently unavailable.</p>;
   }
   const mediaEnabled = access === 'pilot';
@@ -86,6 +92,7 @@ export default async function Home() {
   const pageOutput = (
     <DashboardWrapper
       mediaEnabled={mediaEnabled}
+      initialFeed={initialFeed}
       summary={summary}
       recentRequests={recentRequests}
       user={user}

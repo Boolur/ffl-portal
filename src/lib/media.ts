@@ -1,4 +1,7 @@
 export type MediaKind = 'event' | 'announcement' | 'resource' | 'contact';
+// A single versioned announcement backs the editable first slide. Its identity
+// stays stable when the Media team changes its headline, artwork or visibility.
+export const WELCOME_PANEL_ID = 'e68b8c4c-6f8e-4634-8449-e072efdeee13';
 export type Reply = 'going' | 'maybe' | 'declined';
 
 export type MediaInput = {
@@ -24,7 +27,7 @@ export type MediaItem = MediaInput & {
   responses?: { name: string; reply: Reply }[];
 };
 
-export type MediaFeed = { items: MediaItem[] };
+export type MediaFeed = { items: MediaItem[]; loadedAt?: number };
 export type MediaCommand =
   | { action: 'save'; id?: string; updatedAt?: string; input: MediaInput }
   | { action: 'delete'; id: string; updatedAt: string }

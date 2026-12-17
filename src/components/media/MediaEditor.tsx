@@ -4,11 +4,13 @@ import React, { useRef, useState } from 'react';
 import { Check, Globe2, ImagePlus, Star, Trash2 } from 'lucide-react';
 import { safeMediaImage, validateMediaInput, type MediaInput, type MediaItem, type MediaKind } from '@/lib/media';
 import { fromPacificInput, toPacificInput } from './dates';
+import { Highlights } from './Highlights';
 import './media-editor.css';
 
 type EditorProps = {
   item?: MediaItem;
   kind: MediaKind;
+  welcome?: boolean;
   onSave: (input: MediaInput) => Promise<void>;
   onCancel: () => void;
 };
@@ -40,7 +42,8 @@ async function preparePhoto(file: File, portrait: boolean) {
   }
 }
 
-export function MediaEditor({ item, kind, onSave, onCancel }: EditorProps) {
+export function MediaEditor({ item, kind, welcome, onSave, onCancel }: EditorProps) {
+  const [preview, setPreview] = useState(welcome && kind === 'announcement' ? item : undefined);
   const [image, setImage] = useState(item?.image ?? '');
   const [processing, setProcessing] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -52,13 +55,22 @@ export function MediaEditor({ item, kind, onSave, onCancel }: EditorProps) {
   const isResource = kind === 'resource';
   const busy = saving || processing;
   const uploaded = image.startsWith('data:') || image.startsWith('/');
-  const imageLabel = isContact ? 'Profile Photo' : 'Cover Image';
+  const imageLabel = preview ? 'Background Image' : isContact ? 'Profile Photo' : 'Cover Image';
+
+  function updatePreview(field: 'title' | 'category' | 'description' | 'url' | 'image', value: string) {
+    if (preview) setPreview(previous => previous && { ...previous, [field]: value.trim() });
+  }
+
+  function replaceImage(value: string) {
+    setImage(value);
+    updatePreview('image', value);
+  }
 
   async function upload(file: File) {
     setError('');
     setProcessing(true);
     try {
-      setImage(await preparePhoto(file, isContact));
+      replaceImage(await preparePhoto(file, isContact));
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Unable to prepare this photo.');
     } finally {
@@ -81,7 +93,7 @@ export function MediaEditor({ item, kind, onSave, onCancel }: EditorProps) {
     const data = new FormData(event.currentTarget);
     const value = (field: string) => String(data.get(field) ?? '').trim();
     const input: MediaInput = {
-      kind, published, image: image.trim(), featured: data.has('featured'),
+      kind, published, image: image.trim(), featured: !preview && data.has('featured'),
       title: value('title'), category: value('category'), description: value('description'),
       location: value('location'), url: value('url'), email: value('email'),
       start: value('start') && fromPacificInput(value('start')),
@@ -107,23 +119,36 @@ export function MediaEditor({ item, kind, onSave, onCancel }: EditorProps) {
     }
   }
 
+  const relatedLink = (
+    <label>{isResource ? 'Resource Link' : isEvent ? 'Meeting Or Event Link (Optional)' : 'Related Link (Optional)'}
+      <input name="url" type="url" required={isResource} maxLength={2048} defaultValue={item?.url}
+        onChange={event => updatePreview('url', event.target.value)} placeholder="https://" />
+    </label>
+  );
   const draft = (
     <button type="submit" value="draft" formNoValidate disabled={busy} className="me-secondary">
-      {item?.published ? 'Unpublish' : 'Save Draft'}
+      {preview ? (item?.published ? 'Hide Panel' : 'Save Hidden') : (item?.published ? 'Unpublish' : 'Save Draft')}
     </button>
   );
 
   return (
     <form className="media-editor" onSubmit={submit} onInput={() => setError('')} aria-busy={busy}>
       <fieldset className="me-body" disabled={saving}>
+        {preview && (
+          <div className="me-preview">
+            <Highlights items={[preview]} suspended open={() => {}} preview />
+          </div>
+        )}
         <div className="me-row me-title">
-          <label>{isContact ? 'Full Name' : 'Title'}
+          <label>{preview ? 'Headline' : isContact ? 'Full Name' : 'Title'}
             <input name="title" required maxLength={120} defaultValue={item?.title}
-              placeholder={isContact ? 'First and last name' : isEvent ? 'Event name' : 'Enter a title'} />
+              onChange={event => updatePreview('title', event.target.value)}
+              placeholder={preview ? 'Welcome to Announcements' : isContact ? 'First and last name' : isEvent ? 'Event name' : 'Enter a title'} />
           </label>
-          <label>{isContact ? 'Job Title' : 'Category'}
+          <label>{preview ? 'Label (Optional)' : isContact ? 'Job Title' : 'Category'}
             <input name="category" maxLength={60} defaultValue={item?.category}
-              placeholder={isContact ? 'PR Specialist' : isEvent ? 'Team social' : isResource ? 'Photo album' : 'Company news'} />
+              onChange={event => updatePreview('category', event.target.value)}
+              placeholder={preview ? 'BISU Home Loans' : isContact ? 'PR Specialist' : isEvent ? 'Team social' : isResource ? 'Photo album' : 'Company news'} />
           </label>
         </div>
 
@@ -151,21 +176,18 @@ export function MediaEditor({ item, kind, onSave, onCancel }: EditorProps) {
           <label>Email
             <input name="email" type="email" required maxLength={254} defaultValue={item?.email} placeholder="name@bisuhomeloans.com" />
           </label>
-        ) : (
-          <label>{isResource ? 'Resource Link' : isEvent ? 'Meeting Or Event Link (Optional)' : 'Related Link (Optional)'}
-            <input name="url" type="url" required={isResource} maxLength={2048} defaultValue={item?.url} placeholder="https://" />
-          </label>
-        )}
+        ) : !preview && relatedLink}
 
         <label>{isContact ? 'How Can You Help?' : kind === 'announcement' ? 'Message' : 'Description'}
           <textarea name="description" rows={3} maxLength={4000} defaultValue={item?.description}
+            onChange={event => updatePreview('description', event.target.value)}
             placeholder={isContact ? 'What should people contact you about?' : isEvent ? 'What should attendees know?' : 'Add details for the team'} />
         </label>
 
         <div className="me-photo" role="group" aria-label={imageLabel}>
           <span>{imageLabel}</span>
           <div className="me-upload">
-            {image && (uploaded || image === item?.image) && safeMediaImage(image) && (
+            {!preview && image && (uploaded || image === item?.image) && safeMediaImage(image) && (
               // Local previews and authenticated cover URLs must be loaded directly by the browser.
               // eslint-disable-next-line @next/next/no-img-element
               <img src={image} alt={imageLabel} referrerPolicy="no-referrer" className={isContact ? 'me-avatar' : ''} />
@@ -179,17 +201,25 @@ export function MediaEditor({ item, kind, onSave, onCancel }: EditorProps) {
             <button type="button" className="me-upload-btn" disabled={busy} onClick={() => fileInput.current?.click()}>
               <ImagePlus size={17} aria-hidden /> {processing ? 'Resizing…' : image ? 'Replace' : 'Upload Image'}
             </button>
-            {uploaded ? (
-              <button type="button" disabled={busy} className="me-remove" onClick={() => setImage('')}>
+            {!uploaded && (
+              <input type="url" aria-label="Image URL" disabled={processing} maxLength={2048} value={image}
+                onChange={event => setImage(event.target.value)}
+                onBlur={() => {
+                  // Do not request a remote image while someone is still typing its URL.
+                  if (preview) updatePreview('image', safeMediaImage(image.trim()) ? image : '');
+                }}
+                placeholder="Or paste an HTTPS image link" />
+            )}
+            {(uploaded || (preview && image)) && (
+              <button type="button" disabled={busy} className="me-remove" onClick={() => replaceImage('')}>
                 <Trash2 size={15} aria-hidden /> Remove
               </button>
-            ) : (
-              <input type="url" aria-label="Image URL" disabled={processing} maxLength={2048} value={image}
-                onChange={event => setImage(event.target.value)} placeholder="Or paste an HTTPS image link" />
             )}
           </div>
+          {preview && <span className="me-hint">Use a wide image with the subject on the right. Remove it to restore the artwork.</span>}
         </div>
-        {(isEvent || kind === 'announcement') && (
+        {preview && relatedLink}
+        {!preview && (isEvent || kind === 'announcement') && (
           <label className="me-feature">
             <input type="checkbox" name="featured" defaultChecked={item?.featured} />
             <Star size={16} aria-hidden /> Feature In Highlights
@@ -198,6 +228,10 @@ export function MediaEditor({ item, kind, onSave, onCancel }: EditorProps) {
       </fieldset>
       <div className="me-footer">
         {error && <p role="alert">{error}</p>}
+        {preview && !error && <div className="me-hint">
+          {item?.published ? 'Hide Panel saves your edits and removes this slide from Highlights.'
+            : 'Only Media can see this panel until you publish it.'}
+        </div>}
         <div className="me-actions">
           <button type="button" disabled={saving} onClick={onCancel}>Cancel</button>
           {!item?.published && draft}

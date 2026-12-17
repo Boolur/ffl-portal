@@ -24,7 +24,7 @@ function render(role: string, enabled: boolean, activeRole = role) {
   return renderToStaticMarkup(<DashboardWrapper
     user={{role,id:'review', name:'Test User'}} mediaEnabled={enabled}
     recentRequests={{items:[],nextCursor:null}}
-    summary={{disclosure:desk,processing:desk, requests:{ pendingCount:1, inProgressCount:2, completedCount:3, total:6 }}}
+    summary={{disclosure:desk,processing:desk, requests:{ pendingCount:0, inProgressCount:1, completedCount:90, total:91 }}}
   />);
 }
 describe('dashboard rollout', () => {
@@ -39,15 +39,21 @@ describe('dashboard rollout', () => {
     expect(render('MEDIA', true, 'LOAN_OFFICER')).not.toContain('Editor');
   });
 
-  it.each(['LOAN_OFFICER', 'LOA'])('preserves %s request buttons and counts, replacing only the list', role => {
+  it.each(['LOAN_OFFICER', 'LOA'])('moves %s counts into the header only in Pilot', role => {
     const before = render(role, false);
     expect(before).toContain('Recent Task Requests');
+    expect(before).toContain('Pending Requests');
+    expect(before).toContain('Currently being processed');
+    expect(before).toContain('Finished requests');
+    expect(before).not.toContain('aria-label="Request Status"');
     expect(before).not.toContain('Announcements');
-    const after = render(role,true);
-    expect(after).not.toContain('Recent Task Requests');
+    const after = render(role, true);
+    expect(after).not.toMatch(/Recent Task Requests|Pending Requests|Currently being processed|Finished requests/);
     expect(after.match(/Start Request/g)).toHaveLength(3);
-    expect(after).toContain('Pending Requests');
-    expect(after.indexOf('Announcements')).toBeGreaterThan(after.indexOf('Finished requests'));
+    const header = after.slice(0, after.indexOf('Submit +1'));
+    expect(header).toContain('aria-label="Request Status"');
+    expect(header.replace(/<[^>]+>/g, ' ')).toMatch(/0\s+Pending\s+1\s+In Progress\s+90\s+Completed/);
+    expect(after.indexOf('Announcements')).toBeGreaterThan(after.lastIndexOf('Start Request'));
   });
   it.each([
     ['PROCESSOR_SR','Pipeline data'], ['PROCESSING_MANAGER','Pipeline data'],
@@ -56,6 +62,7 @@ describe('dashboard rollout', () => {
   ])('keeps the existing %s workspace above the staff feed', (role, existing) => {
     const after = render(role,true);
     expect(after).toContain(existing);
+    expect(after).not.toContain('aria-label="Request Status"');
     expect(after.indexOf('Announcements')).toBeGreaterThan(after.indexOf(existing));
     expect(after).not.toContain('Editor');
     expect(render(role,false)).not.toContain('Announcements');

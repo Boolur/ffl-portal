@@ -5,7 +5,7 @@ import type { DashboardSummary, DashboardRequestPage } from '@/lib/dashboardSumm
 import { RecentDashboardRequests } from './RecentDashboardRequests';
 
 type LoanOfficerDashboardProps = {
-  hideRecentRequests?: boolean;
+  compactRequests?: boolean;
   pilotOfficer?: { id: string; name: string };
   recentRequests: DashboardRequestPage;
   requestSummary: DashboardSummary['requests'];
@@ -24,7 +24,7 @@ type LoanOfficerDashboardProps = {
 };
 
 export function LoanOfficerDashboard({
-  hideRecentRequests = false,
+  compactRequests = false,
   pilotOfficer,
   recentRequests,
   requestSummary,
@@ -169,7 +169,7 @@ export function LoanOfficerDashboard({
         </button>
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+      {!compactRequests && <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
         <div className="bg-white p-6 rounded-xl border border-slate-200 shadow-sm">
           <div className="flex items-center justify-between">
             <h3 className="text-slate-500 text-sm font-medium">Pending Requests</h3>
@@ -196,9 +196,9 @@ export function LoanOfficerDashboard({
           <p className="text-3xl font-bold text-slate-900 mt-2">{completedCount}</p>
           <p className="text-xs text-slate-500 mt-1">Finished requests</p>
         </div>
-      </div>
+      </div>}
 
-      {!hideRecentRequests && <RecentDashboardRequests
+      {!compactRequests && <RecentDashboardRequests
         key={scopeKey}
         initialPage={recentRequests}
         total={requestSummary.total}

@@ -16,10 +16,12 @@ vi.mock('next-auth/jwt', async original => ({
 vi.mock('@/lib/prisma', () => ({ prisma: db }));
 vi.mock('@/lib/sessionGeneration', async () => import('../../../lib/sessionGeneration'));
 vi.mock('@/lib/media', async () => import('../../../lib/media'));
+vi.mock('@/lib/mediaFeed', async () => import('../../../lib/mediaFeed'));
 vi.mock('@/lib/mediaFeature', async () => import('../../../lib/mediaFeature'));
 vi.mock('@/lib/mediaPilot', async () => import('../../../lib/mediaPilot'));
 import { GET, POST } from './route';
 import { decodePortalSession } from '../../../lib/sessionGeneration';
+import { WELCOME_PANEL_ID } from '../../../lib/media';
 
 const origin = 'https://portal.test';
 const endpoint = origin + '/api/media';
@@ -56,6 +58,23 @@ describe('media API', () => {
       imageType: 'image/jpeg', imageUrl: '', _count: { responses: 3 },
       responses: [{ userId: 'viewer', reply: 'maybe', user: { name: 'Preview user' } }],
     }]);
+  });
+
+  it('keeps the first slide editable, hideable and protected against deletion', async () => {
+    const panel = { ...input, kind: 'announcement', title: 'Happy Holidays', start: '', end: '', published: false };
+    const save = { action: 'save', id: WELCOME_PANEL_ID, updatedAt, input: panel };
+    expect((await post(save)).status).toBe(403);
+    login('MEDIA', ['MEDIA']);
+    expect((await post({ ...save, action: 'delete' })).status).toBe(400);
+    expect((await post({ ...save, input })).status).toBe(400);
+    expect(db.mediaPost.deleteMany).not.toHaveBeenCalled();
+    db.mediaPost.updateMany.mockResolvedValueOnce({ count: 1 }).mockResolvedValueOnce({ count: 0 });
+    expect((await post(save)).status).toBe(200);
+    expect(db.mediaPost.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { id: WELCOME_PANEL_ID, kind: 'announcement', updatedAt: new Date(updatedAt) },
+      data: expect.objectContaining({ title: 'Happy Holidays', published: false }),
+    }));
+    expect((await post(save)).status).toBe(409);
   });
 
   it('keeps reads and writes disabled during an emergency stop', async () => {

@@ -1,8 +1,9 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { Suspense, use, useCallback, useEffect, useRef, useState } from 'react';
 import type { MediaFeed, MediaCommand } from '@/lib/media';
 import { MediaHub } from './MediaHub';
+import { MediaLoading } from './MediaLoading';
 
 async function request(command?: MediaCommand): Promise<MediaFeed> {
   const result = await fetch('/api/media', {
@@ -22,8 +23,17 @@ async function request(command?: MediaCommand): Promise<MediaFeed> {
 
 class AccessError extends Error {}
 
-export function PortalMedia({ editor = false }: { editor?: boolean }) {
-  const [feed, setFeed] = useState<MediaFeed>();
+type Props = { editor?: boolean; initialFeed?: Promise<MediaFeed | null> };
+
+export function PortalMedia(props: Props) {
+  return <Suspense fallback={<MediaLoading editor={props.editor} />}>
+    <Workspace {...props} />
+  </Suspense>;
+}
+
+function Workspace({ editor = false, initialFeed }: Props) {
+  const initial = initialFeed ? use(initialFeed) : null;
+  const [feed, setFeed] = useState<MediaFeed | undefined>(initial ?? undefined);
   const [error, setError] = useState('');
   const requests = useRef({ version: 0 });
   const saving = useRef(false);
@@ -42,7 +52,9 @@ export function PortalMedia({ editor = false }: { editor?: boolean }) {
   }, []);
   useEffect(() => {
     const state = requests.current;
-    void refresh();
+    // A navigation back to Overview may restore an older server response.
+    // Refresh that in place without doubling reads on a fresh page load.
+    if (!initial?.loadedAt || Date.now() - initial.loadedAt > 5000) void refresh();
     const clock = window.setInterval(refresh, 90000);
     document.addEventListener('visibilitychange', refresh);
     return () => {
@@ -50,7 +62,7 @@ export function PortalMedia({ editor = false }: { editor?: boolean }) {
       window.clearInterval(clock);
       document.removeEventListener('visibilitychange', refresh);
     };
-  }, [refresh]);
+  }, [refresh, initial]);
   async function commit(command: MediaCommand) {
     if (saving.current) throw new Error('A change is still being saved.');
     requests.current.version++;
@@ -71,8 +83,6 @@ export function PortalMedia({ editor = false }: { editor?: boolean }) {
   return <>
     {error && <p role="alert" className="text-sm text-slate-600">{error} <button type="button" className="text-blue-600 underline" onClick={refresh}>Retry</button></p>}
     {feed ? <MediaHub items={feed.items} editor={editor} commit={commit} /> :
-      !error && <div className="app-surface-card text-sm text-slate-500" role="status">
-        {editor ? 'Opening Media & Events…' : 'Loading announcements…'}
-      </div>}
+      !error && <MediaLoading editor={editor} />}
   </>;
 }
