@@ -1,11 +1,10 @@
 import 'server-only';
 import { randomUUID } from 'node:crypto';
-import { Prisma } from '@prisma/client';
+import { pilotQuery } from './arivePilotDatabase';
 import { prisma } from './prisma';
 import { ariveLeadershipPilotReadSession, readAriveNotes, type AriveNote } from './ariveClient';
 import { AriveTransportError } from './ariveTransport';
 import { pilotLinkMatches } from './ariveLeadershipPilotIdentity';
-import { reviewedOwnerCondition } from './arivePilotReviewedOwner';
 import { planArivePipelineSync, type ArivePipelineTracker } from './arivePipelineMapping';
 
 // A change is only a scheduling hint. The ordinary collector is the ONLY path
@@ -17,87 +16,27 @@ type Claim = {
   notes: AriveNote[]; trackers: ArivePipelineTracker[]; loanUpdatedAt: Date; pipelineVersion: number;
 };
 type Session = Awaited<ReturnType<typeof ariveLeadershipPilotReadSession>>;
-const utc = Prisma.sql`timezone('UTC', now())`;
-const enabled = Prisma.sql`c.id='company' AND c.enabled AND c.accelerated AND c."fastScanEnabled" AND c."cohortLimit" IS NULL`;
-const eligible = Prisma.sql`"PilotAriveProjection"."enrollmentStatus"='VERIFIED'
-  AND "PilotAriveProjection"."failureCount"=0
-  AND ("PilotAriveProjection"."leaseUntil" IS NULL OR "PilotAriveProjection"."leaseUntil"<=${utc})
-  AND "PilotAriveProjection"."archivedAt" IS NULL AND "PilotAriveProjection".sheet IN ('PIPELINE','RESTRUCTURE')
-  AND o."archivedAt" IS NULL AND o.sheet IN ('PIPELINE','RESTRUCTURE')
-  AND EXISTS (SELECT 1 FROM "Task" request WHERE request.id=o."sourceTaskId"
-    AND request."submissionData"->>'leadershipPilotTest' IS DISTINCT FROM 'true')
-  AND NOT EXISTS (SELECT 1 FROM "ArivePracticeLoan" test
-    WHERE test."ariveLoanId" IN (l."loanNumber","PilotAriveProjection"."ariveLoanId")
-      OR test."ariveGuid"="PilotAriveProjection"."ariveGuid")
-  AND CASE
-    WHEN "PilotAriveProjection"."borrowerAttestation"->>'basis'='PILOT_FILE_REVIEW' THEN ${reviewedOwnerCondition()}
-    WHEN "PilotAriveProjection"."identityHash" LIKE 'corrected:v1:%' THEN
-      "PilotAriveProjection"."borrowerAttestation" IS NULL AND NOT EXISTS (
-        SELECT 1 FROM "Loan" other WHERE other."loanNumber"="PilotAriveProjection"."ariveLoanId" AND other.id<>l.id)
-    ELSE l."loanNumber"="PilotAriveProjection"."ariveLoanId" END`;
-
-async function claim(db: typeof prisma) {
-  // Serialize only the slot reservation, never a network call. Count live leases
-  // across cron invocations, including when another machine is already running.
-  const [, jobs] = await db.$transaction([
-    db.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('bisu-pilot-admission'))`,
-    db.$queryRaw<Claim[]>`WITH candidate AS (
-      SELECT "PilotAriveProjection"."pipelineId", c.generation, o.version AS "pipelineVersion",
-        l."updatedAt" AS "loanUpdatedAt", l.id AS "sourceId"
-      FROM "PilotAriveProjection"
-      JOIN "ProcessingPipelineLoan" o ON o.id="PilotAriveProjection"."pipelineId"
-      JOIN "Loan" l ON l.id=o."loanId"
-      JOIN "AriveIntegrationConfig" config ON config.id='company' AND config."updatedAt"="PilotAriveProjection"."connectionRevision"
-      JOIN "PilotAriveControl" c ON ${enabled}
-      JOIN "AriveConnectionRuntime" r ON r.id='company' AND r.enabled AND (r."cooldownUntil" IS NULL OR r."cooldownUntil"<=${utc})
-      WHERE ${eligible}
-        AND (SELECT count(*) FROM "PilotAriveProjection" busy
-          WHERE busy."fastLeaseToken" IS NOT NULL AND busy."fastLeaseUntil">${utc})
-          < CASE WHEN c.accelerated AND c."acceleratedAt"<=${utc}-interval '2 minutes' THEN 2 ELSE 1 END
-        AND "ariveGuid" ~ '^[a-zA-Z0-9-]{1,100}$' AND "ariveLoanId" ~ '^[1-9][0-9]{0,14}$' AND "identityHash" IS NOT NULL
-        AND "collectedAt" IS NOT NULL AND "manualRefreshRequestedAt" IS NULL AND "hintRequestedAt" IS NULL
-        AND ("watchedUntil" IS NULL OR "watchedUntil"<=${utc})
-        AND ("fastLeaseUntil" IS NULL OR "fastLeaseUntil"<=${utc})
-        AND greatest("collectedAt","fastCheckedAt")<=${utc}-interval '25 seconds'
-      -- Oldest independent check first. Start at the other end of the full
-      -- queue so both passes don't race to read the same overdue files.
-      ORDER BY "fastCheckedAt" ASC NULLS FIRST, "collectedAt" DESC, "pipelineId"
-      LIMIT 1 FOR UPDATE OF "PilotAriveProjection" SKIP LOCKED
-    )
-    UPDATE "PilotAriveProjection" p SET "fastLeaseToken"=${randomUUID()}, "fastLeaseUntil"=${utc}+interval '75 seconds'
-    FROM candidate j JOIN "Loan" l ON l.id=j."sourceId"
-      JOIN "User" lo ON lo.id=l."loanOfficerId" LEFT JOIN "User" secondary ON secondary.id=l."secondaryLoanOfficerId"
-    WHERE p."pipelineId"=j."pipelineId"
-    RETURNING p."pipelineId", p."ariveGuid", p."ariveLoanId", p."identityHash", p."fastLeaseToken", p."fastLeaseUntil",
-      p."projectionVersion", p."collectedAt", p."connectionRevision", p.notes, p.snapshot#>'{source,trackers}' AS trackers,
-      j.generation, j."pipelineVersion", j."loanUpdatedAt",
-      jsonb_build_object('id',l.id,'loanNumber',l."loanNumber",'borrowerName',l."borrowerName",
-        'borrowerFirstName',l."borrowerFirstName",'borrowerLastName',l."borrowerLastName",
-        'loanOfficer',jsonb_build_object('email',lo.email),'secondaryLoanOfficer',jsonb_build_object('email',secondary.email),
-        'amount',trim_scale(l.amount)::text,'propertyAddress',l."propertyAddress",
-        'borrowerEmail',l."borrowerEmail",'borrowerPhone',l."borrowerPhone") AS loan`,
-  ], { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted });
-  return jobs[0];
-}
-
 type Outcome = 'retry' | 'changed' | 'same';
-async function finish(db: typeof prisma, job: Claim, result: Outcome) {
-  const updates = result === 'retry'
-    ? Prisma.sql`"fastFailureCount"=least(6,"fastFailureCount"+1),
-        "fastLeaseUntil"=${utc}+interval '30 seconds'*(1<<least(5,"fastFailureCount"))`
-    : Prisma.sql`"fastFailureCount"=0, "fastCheckedAt"=${utc}, "fastLeaseUntil"=NULL`;
-  const enqueue = result === 'changed'
-    ? Prisma.sql`, "hintRequestedAt"=coalesce("hintRequestedAt",${utc}), "nextAttemptAt"=least("nextAttemptAt",${utc})`
-    : Prisma.empty;
-  return db.$executeRaw`UPDATE "PilotAriveProjection" SET "fastLeaseToken"=NULL, ${updates} ${enqueue}
-    FROM "PilotAriveControl" c, "AriveIntegrationConfig" config, "ProcessingPipelineLoan" o JOIN "Loan" l ON l.id=o."loanId"
-    WHERE "pipelineId"=${job.pipelineId} AND "fastLeaseToken"=${job.fastLeaseToken} AND "fastLeaseUntil">${utc}
-      AND ${enabled} AND c.generation=${job.generation}
-      AND config.id='company' AND config."updatedAt"=${job.connectionRevision} AND config."updatedAt"="connectionRevision"
-      AND "ariveGuid"=${job.ariveGuid} AND "ariveLoanId"=${job.ariveLoanId} AND "identityHash"=${job.identityHash}
-      AND "projectionVersion"=${job.projectionVersion} AND "collectedAt"=${job.collectedAt}
-      AND o.id="pipelineId" AND o.version=${job.pipelineVersion} AND l.id=${job.loan.id} AND l."updatedAt"=${job.loanUpdatedAt}
-      AND ${eligible}`;
+
+// Whitelist fencing fields explicitly. Never echo a prior claim's notes,
+// borrower details, or tracker payload back to the database.
+function receipt(job: Claim, result: Outcome) {
+  return {
+    result, pipelineId: job.pipelineId, fastLeaseToken: job.fastLeaseToken, generation: job.generation,
+    ariveLoanId: job.ariveLoanId, ariveGuid: job.ariveGuid, identityHash: job.identityHash,
+    connectionRevision: job.connectionRevision, projectionVersion: job.projectionVersion, collectedAt: job.collectedAt,
+    pipelineVersion: job.pipelineVersion, loanId: job.loan.id, loanUpdatedAt: job.loanUpdatedAt,
+  };
+}
+type Receipt = ReturnType<typeof receipt>;
+type Step = { accepted: boolean } & (Claim | { pipelineId: null });
+
+// One database round trip closes the previous lease and reserves the next.
+// Passing a null token only releases the previous lease on stop or shutdown.
+async function advance(db: typeof prisma, previous: Receipt | null, token: string | null) {
+  const [step] = await pilotQuery<Step>(db)`
+    SELECT * FROM bisu_pilot.advance_scan(${previous ? JSON.stringify(previous) : null}::jsonb, ${token}::text)`;
+  return step;
 }
 
 // The same source mapper as a complete read handles date-only values, tracker
@@ -147,12 +86,23 @@ export async function runPilotFastScan({
     // Reuse the same read-only transport in a sequential lane. Every GET
     // still reserves its own provider slot and checks credential rotation.
     let connection: { generation: number; revision: number; api: Session } | undefined;
-    while (!stop && Date.now() + 30_000 < deadlineMs) {
-      const job = await claim(db);
-      if (!job) return;
+    let previous: Receipt | null = null;
+    for (;;) {
+      const token = !stop && Date.now() + 30_000 < deadlineMs ? randomUUID() : null;
+      if (!previous && !token) return;
+      const job = await advance(db, previous, token);
+      if (previous) {
+        if (!job.accepted) totals.discarded++;
+        else if (previous.result === 'retry') totals.failed++;
+        else {
+          totals.checked++;
+          if (previous.result === 'changed') totals.queued++;
+        }
+      }
+      if (job.pipelineId === null) return;
       let result: Outcome = 'retry';
       try {
-        if (pilotLinkMatches(job.loan, job)) {
+        if (!stop && pilotLinkMatches(job.loan, job)) {
           if (!connection || connection.generation !== job.generation || connection.revision !== +job.connectionRevision) {
             connection = undefined;
             connection = { generation: job.generation, revision: +job.connectionRevision, api: await session() };
@@ -162,12 +112,7 @@ export async function runPilotFastScan({
       } catch (error) {
         if (!connection || error instanceof AriveTransportError) stop = true;
       }
-      if (!(await finish(db, job, result))) totals.discarded++;
-      else if (result === 'retry') totals.failed++;
-      else {
-        totals.checked++;
-        if (result === 'changed') totals.queued++;
-      }
+      previous = receipt(job, result);
     }
   }
   const runs = await Promise.allSettled([lane(), lane()]);

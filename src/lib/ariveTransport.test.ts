@@ -57,29 +57,65 @@ describe('shared Arive request budget', () => {
   });
   it('uses one pinned reservation per Pilot GET, retries a 401 once and fences concurrent rotation', async () => {
     const h = operatorFixture();
+    h.runtime.encryptedAccessToken = h.options.encrypt('cached-test-token');
+    h.runtime.credentialFingerprint = ariveTransportFingerprint(await h.options.credentials(), serverSecret, 'credentials');
+    h.runtime.accessTokenExpiresAt = new Date(h.now + 600_000);
     const fast = vi.fn<NonNullable<AriveTransportStore['reservePilotGet']>>(async () =>
       ({ generation: 1, encryptedToken: h.runtime.encryptedAccessToken! }));
     h.options.store.reservePilotGet = fast;
+    const finish = h.options.store.finishPilotGet = vi.fn(async () => {});
+    const transaction = vi.spyOn(h.options.store, 'transaction');
+    const ordinaryFinish = vi.spyOn(h.options.store, 'finishRequest');
     const credentials = vi.fn(h.options.credentials);
     const api = await createAriveTransportSession({ ...h.options, credentials, leadershipPilot: true, readOnly: true });
-    const transaction = vi.spyOn(h.options.store, 'transaction');
-    const finish = vi.spyOn(h.options.store, 'finishRequest');
+    expect(h.fetcher).not.toHaveBeenCalled();
     credentials.mockClear();
     await api('/loans/example');
     expect(credentials).not.toHaveBeenCalled();
     expect(transaction).not.toHaveBeenCalled();
-    expect(fast.mock.calls[0][0]).toMatchObject({ generation: 1, retry: false, key: h.runtime.quotaKeyFingerprint,
+    expect(fast.mock.calls[0][0]).toMatchObject({ generation: null, retry: false, key: h.runtime.quotaKeyFingerprint,
       credentialFingerprint: h.runtime.credentialFingerprint });
-    expect(finish.mock.calls[0][0]).toBe(fast.mock.calls[0][0].id);
+    expect(finish).toHaveBeenCalledWith(fast.mock.calls[0][0].id, new Date(h.now), 200, 0);
+    expect(ordinaryFinish).not.toHaveBeenCalled();
     h.fetcher.mockResolvedValueOnce(new Response(null, { status: 401 }));
     await api('/loans/example');
     expect(fast.mock.calls.map(([call]) => call.retry)).toEqual([false, false, true]);
+    expect(fast.mock.calls.map(([call]) => call.generation)).toEqual([null, 1, 1]);
+    expect(finish).toHaveBeenCalledTimes(3);
+    expect(ordinaryFinish).toHaveBeenCalledTimes(1); // Authentication uses the ordinary path.
     const headers = h.fetcher.mock.calls.filter(([url]) => String(url).endsWith('/loans/example'))
       .map(([, init]) => new Headers(init?.headers).get('authorization'));
     expect(new Set(headers).size).toBe(2);
     fast.mockRejectedValueOnce(new AriveTransportError('CREDENTIALS_CHANGED', 'Rotated'));
     await expect(api('/loans/example')).rejects.toMatchObject({ code: 'CREDENTIALS_CHANGED' });
     expect(h.fetcher.mock.calls.filter(([url]) => String(url).endsWith('/loans/example'))).toHaveLength(3);
+  });
+  it('defers cold Pilot authentication and refreshes on expiry, but refuses rotated credentials', async () => {
+    const h = operatorFixture();
+    h.options.store.reservePilotGet = async () => {
+      if (!h.runtime.encryptedAccessToken || !h.runtime.accessTokenExpiresAt || +h.runtime.accessTokenExpiresAt <= h.now + 60_000)
+        throw new AriveTransportError('TOKEN_REQUIRED', 'Expired');
+      return { generation: 1, encryptedToken: h.runtime.encryptedAccessToken };
+    };
+    const api = await createAriveTransportSession({ ...h.options, leadershipPilot: true, readOnly: true });
+    expect(h.fetcher).not.toHaveBeenCalled();
+    await api('/loans/example');
+    h.advance(3_550_000);
+    await api('/loans/example');
+    expect(h.requests.map(r => r.kind)).toEqual(['PILOT_AUTH', 'PILOT_AUTH']);
+    h.advance(3_550_000);
+    h.rotate({ secret: 'changed' });
+    await expect(api('/loans/example')).rejects.toMatchObject({ code: 'CREDENTIALS_CHANGED' });
+    expect(h.fetcher).toHaveBeenCalledTimes(4);
+  });
+  it('releases an unreadable Pilot token reservation without sending a request', async () => {
+    const h = operatorFixture();
+    h.options.store.reservePilotGet = async () => ({ generation: 1, encryptedToken: 'malformed' });
+    h.options.store.finishPilotGet = vi.fn(async () => {});
+    const api = await createAriveTransportSession({ ...h.options, leadershipPilot: true, readOnly: true });
+    await expect(api('/loans/example')).rejects.toMatchObject({ code: 'INVALID_TOKEN' });
+    expect(h.options.store.finishPilotGet).toHaveBeenCalledWith(expect.any(String), new Date(h.now), null, undefined);
+    expect(h.fetcher).not.toHaveBeenCalled();
   });
   it('falls back to locked Pilot admission for real provider windows, including reported limits', async () => {
     const h = operatorFixture();

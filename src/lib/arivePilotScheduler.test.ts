@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { isAbsolute, join } from 'node:path';
 import { Prisma } from '@prisma/client';
 import { describe, expect, it, vi } from 'vitest';
-import { claimExpedited, pilotSource, pilotTiming } from './arivePilotScheduler';
+import { claimExpedited, confirmationDue, finishUnchanged, pilotSource, pilotTiming } from './arivePilotScheduler';
 
 vi.mock('server-only', () => ({}));
 
@@ -30,6 +30,12 @@ function mockDb() {
 }
 
 describe('accelerated Pilot scheduler', () => {
+  it('checks a signal once more when the tracker was not yet visible', () => {
+    expect(confirmationDue('CHANGE',false,date)).toEqual(offset(15_000));
+    expect(confirmationDue('CHANGE',true,date)).toBeNull();
+    expect(confirmationDue('FOLLOWUP',false,date)).toBeNull();
+    expect(confirmationDue('ACTIVE',false,date)).toBeNull();
+  });
   it('hydrates UTC timestamps and monetary fields without transforming nested JSON, notes or text', async () => {
     const { db, query } = mockDb();
     query.mockResolvedValueOnce([fixture()]);
@@ -52,7 +58,7 @@ describe('accelerated Pilot scheduler', () => {
     expect(job).toMatchObject({ generation: 9, revision: date, started: date, reason: 'MANUAL', ordinary: false,
       row: { manualRefreshRequestedAt: reservation.manual_at, hintRequestedAt: reservation.hint_at } });
     expect(query.mock.calls[0].slice(1)).toEqual([null, expect.any(String), 'priority']);
-    expect(query.mock.calls[1][2]).toBe(query.mock.calls[0][2]);
+    expect(query.mock.calls[1].at(-2)).toBe(query.mock.calls[0][2]);
     expect(update).not.toHaveBeenCalled();
   });
   it.each(['paused', 'rotated', 'reconfigured'])('drops a %s job before reads can start', async scenario => {
@@ -99,11 +105,12 @@ if (pgPath) it('runs the actual Prisma tagged claim and publication queries agai
   expect(isAbsolute(pgPath)).toBe(true);
   expect(JSON.parse(await readFile(join(pgPath, 'package.json'), 'utf8')).name).toBe('@electric-sql/pglite');
   const { PGlite } = createRequire(import.meta.url)(pgPath);
-  const pg = new PGlite();
+  const pg = new PGlite({ parsers: { 1114:(s:string)=>new Date(s.replace(' ', 'T')+'Z') } });
   let interrupt = false;
   const run = async (strings: TemplateStringsArray, ...values: Prisma.Sql['values']) => {
     const sql = Prisma.sql(strings, ...values);
-    const { rows } = await pg.query(sql.text, sql.values);
+    const { rows, affectedRows } = await pg.query(sql.text, sql.values);
+    if (sql.text.includes('WITH safe AS MATERIALIZED')) return affectedRows;
     if (interrupt && sql.text.includes('claim_file')) {
       await pg.exec(`UPDATE "PilotAriveControl" SET generation=generation+1;
         UPDATE "PilotAriveProjection" SET "hintRequestedAt"='2026-06-30'`);
@@ -133,7 +140,9 @@ if (pgPath) it('runs the actual Prisma tagged claim and publication queries agai
     `);
     await pg.exec(await migration('20261015190000_add_arive_integration_config'));
     await pg.exec(await migration('20261119200000_isolated_leadership_arive'));
+    await pg.exec(await migration('20261119225500_pilot_borrower_attestation'));
     await pg.exec(await migration('20261217005000_pilot_scheduling'));
+    await pg.exec(await migration('20261217011200_pilot_followup'));
     await pg.exec(`
       INSERT INTO "AriveIntegrationConfig" VALUES ('company','fixture','test','2001-01-01');
       INSERT INTO "AriveConnectionRuntime" VALUES ('company',true,NULL);
@@ -146,6 +155,23 @@ if (pgPath) it('runs the actual Prisma tagged claim and publication queries agai
       INSERT INTO "PilotAriveProjection" ("pipelineId","ariveLoanId","ariveGuid","enrollmentStatus","updatedAt","manualRefreshRequestedAt")
         VALUES ('test','1001','guid','VERIFIED',now(),now());
     `);
+    await pg.exec(`UPDATE "PilotAriveProjection" SET "connectionRevision"='2001-01-01'`);
+    const unchanged = await claimExpedited(db, 'test', 'priority');
+    if (!unchanged || unchanged === 'occupied') throw new Error('Expected an initial lease');
+    const checked = new Date(+unchanged.started + 500);
+    const finish = () => finishUnchanged(db,unchanged,checked,new Date(+checked + 30_000));
+    await pg.exec('BEGIN; UPDATE "PilotAriveControl" SET generation=generation+1');
+    expect(await finish()).toBe(false);
+    await pg.exec('ROLLBACK; BEGIN; UPDATE "Loan" SET amount=300');
+    expect(await finish()).toBe(false);
+    await pg.exec(`ROLLBACK; BEGIN; INSERT INTO "ArivePracticeLoan" VALUES ('9999','guid')`);
+    expect(await finish()).toBe(false);
+    await pg.exec(`ROLLBACK; BEGIN; INSERT INTO "PayrollCompRequest" VALUES ('new','loan',now(),'PAID',NULL)`);
+    expect(await finish()).toBe(false);
+    await pg.exec('ROLLBACK');
+    expect(await finish()).toBe(true);
+    expect(await finish()).toBe(false);
+    await pg.exec(`UPDATE "PilotAriveProjection" SET "manualRefreshRequestedAt"=now(),"lastAttemptAt"=NULL`);
     const job = await claimExpedited(db, 'test', 'priority');
     if (!job || job === 'occupied') throw new Error('Expected a live lease');
     expect(job.ordinary).toBe(true);

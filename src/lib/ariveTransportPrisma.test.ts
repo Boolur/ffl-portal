@@ -7,7 +7,7 @@ vi.mock('server-only', () => ({}));
 vi.mock('@/lib/prisma', () => ({ prisma: {
   ariveIntegrationConfig: { findUnique: mock.config }, ariveConnectionRuntime: { findUnique: mock.runtime, upsert: mock.upsert },
   ariveTransportRequest: { aggregate: mock.aggregate, count: mock.count, updateMany: mock.finish },
-  $transaction: mock.transaction, $queryRaw: mock.reserve,
+  $transaction: mock.transaction, $queryRaw: mock.reserve, $executeRaw: mock.lock,
 } }));
 vi.mock('@/lib/ariveCrypto', async () => import('./ariveCrypto'));
 vi.mock('./ariveTransport', async () => ({ ...await vi.importActual<typeof import('./ariveTransport')>('./ariveTransport'), createAriveTransportSession: mock.session }));
@@ -30,6 +30,23 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllEnvs());
 
 describe('shared transport deployment and quota gates', () => {
+  it('releases only an active accelerated reservation in one fenced statement, even after credential rotation', async () => {
+    const at = new Date('2026-11-12T19:00:00Z');
+    const store = createPrismaAriveTransportStore(undefined, () => undefined);
+    await store.finishPilotGet!('request-test', at, 200, 125);
+    await store.finishPilotGet!('request-failed', at, null);
+    expect(mock.lock).toHaveBeenCalledTimes(2);
+    const [parts, ...values] = mock.lock.mock.calls[0];
+    const sql = parts.join('?');
+    expect(sql).toContain('UPDATE "AriveTransportRequest"');
+    expect(sql).toContain('WHERE id=? AND "connectionId"=? AND "finishedAt" IS NULL');
+    expect(sql).toContain("kind IN ('PILOT_FAST_GET','PILOT_FAST_GET_RETRY')");
+    expect(values).toEqual([at.toISOString(), 200, 125, 'request-test', 'company']);
+    expect(mock.lock.mock.calls[1].slice(1)).toEqual([at.toISOString(), null, null, 'request-failed', 'company']);
+    expect(mock.transaction).not.toHaveBeenCalled();
+    expect(mock.finish).not.toHaveBeenCalled();
+    expect(createPrismaAriveTransportStore().finishPilotGet).toBeUndefined();
+  });
   it('keeps operator capacity separate but counts accelerated Pilot calls against real provider windows', async () => {
     const at = new Date('2026-11-12T19:00:00Z');
     await createPrismaAriveTransportStore().transaction(async tx => {

@@ -97,18 +97,47 @@ describe('Pilot ARIVE subscription coordinator', () => {
 });
 
 describe('Pilot webhook receiver', () => {
-  it('rejects tampered event, proof or revision and oversized or ambiguous payloads before querying', async () => {
+  it('never queries on invalid proof and counts only authenticated malformed deliveries', async () => {
     const write = vi.fn();
     const db = { $executeRaw: write } as unknown as Db;
     for (const url of [callback.replace(stage, tracker), callback.replace('proof=', 'proof=0'), callback.replace('rev=1', 'rev=2')]) {
       expect((await receivePilotWebhook(send(url), db)).status).toBe(404);
     }
+    expect(write).not.toHaveBeenCalled();
     for (const data of [{ loanId: 42, extra: 'x'.repeat(16_384) }, { event: tracker, loanId: 42 },
       { loanId: 42, data: { loanNumber: 43 } }, { loanId: null }, { id: 42 }]) {
       expect((await receivePilotWebhook(send(callback, data), db)).status).toBe(400);
     }
-    expect(write).not.toHaveBeenCalled();
+    expect(write.mock.calls.map(call => call.at(-2))).toEqual([
+      'INVALID_PAYLOAD', 'WRONG_EVENT', 'AMBIGUOUS_REFERENCE', 'INVALID_REFERENCE', 'MISSING_REFERENCE',
+    ]);
+    for (const call of write.mock.calls) {
+      expect(call).toContain(false);
+      expect(call).not.toContain('42');
+    }
     expect(parsePilotSignal({ data: { LoanID: 42, SysGUID: 'abc-def' } }, stage)).toEqual({ number: '42', guid: 'abc-def' });
+  });
+
+  it('allows nested loan IDs or GUIDs and never picks an unrelated delivery ID', async () => {
+    const payload = { id: 4321, Event: { Type: stage, Data: { Loan: { Id: 'synthetic-guid', Number: 42 } } } };
+    expect(parsePilotSignal(payload, stage)).toEqual({ number: '42', guid: 'synthetic-guid' });
+    expect(parsePilotSignal({ message: JSON.stringify([{ event_data: { arive_loan_id: 'guid-123' } }]) }, stage))
+      .toEqual({ number: null, guid: 'guid-123' });
+    expect(parsePilotSignal({ loanId: 42, payload: { LoanDetails: { number: 43 } } }, stage)).toBeNull();
+    expect(parsePilotSignal([{ loanId: 42 }, { loanId: 43 }], stage)).toBeNull();
+    expect(parsePilotSignal({ data: { id: 42 } }, stage)).toBeNull();
+    const write = vi.fn();
+    const db = { $executeRaw: write } as unknown as Db;
+    const response = await receivePilotWebhook(send(callback, { ...payload, sensitiveKey: 'privateValue' }), db);
+    expect(response.status).toBe(200);
+    const call = write.mock.calls[0];
+    const diagnostic = JSON.parse(call.at(-1));
+    expect(diagnostic).toEqual({
+      numeric: true, guid: true, unknown: true, object: true, nested: true, array: false, encoded: false,
+      fields: ['data', 'event', 'id', 'loan', 'number', 'type'],
+    });
+    expect(JSON.stringify(call)).not.toMatch(/sensitiveKey|privateValue|proof=/);
+    expect(call[0].join('?')).toContain('UPDATE "PilotAriveControl" c SET "webhookDelivery"');
   });
 
   it('acknowledges unknown and known loans identically and queues only scoped, deduplicated Pilot hints', async () => {

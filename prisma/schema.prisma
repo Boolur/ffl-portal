@@ -95,6 +95,7 @@ model PilotAriveControl {
   webhookEnabled Boolean @default(false)
   webhookState Json @default("{}")
   webhookCheckedAt DateTime?
+  webhookDelivery Json @default("{}")
   updatedAt   DateTime @updatedAt
 }
 
@@ -123,6 +124,7 @@ model PilotAriveProjection {
   sourceModifiedAt        DateTime?
   lastHintModifiedAt      DateTime?
   hintRequestedAt         DateTime?
+  followupAt              DateTime?
   fastCheckedAt           DateTime?
   fastLeaseUntil          DateTime?
   fastLeaseToken          String?

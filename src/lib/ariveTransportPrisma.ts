@@ -1,6 +1,7 @@
 import 'server-only';
 import { prisma } from '@/lib/prisma';
 import { decryptAriveCredentials, encryptAriveCredentials } from '@/lib/ariveCrypto';
+import { pilotExecute, pilotQuery } from './arivePilotDatabase';
 import {
   AriveTransportError, ariveTransportFingerprint, assertAriveTransportReady, createAriveTransportSession,
   validateAriveProviderAllowance, validateAriveOperatorBudget, type AriveRuntime, type AriveTransportOptions, type AriveTransportStore, type TransportCredentials,
@@ -20,7 +21,7 @@ export function createPrismaAriveTransportStore(db: Database = prisma, pinnedRev
     reservePilotGet: pinnedRevision ? async ({ id, key, credentialFingerprint, generation, retry }) => {
       const revision = pinnedRevision();
       if (!revision) throw new AriveTransportError('NO_CREDENTIALS', 'The Arive connection revision is unavailable.');
-      const [row] = await db.$queryRaw<Array<{ result: string; generation_number: number | null; token_cipher: string | null }>>`
+      const [row] = await pilotQuery<{ result: string; generation_number: number | null; token_cipher: string | null }>(db)`
         SELECT * FROM bisu_pilot_private.reserve_read(
           ${id}::text, ${key}::text, ${credentialFingerprint}::text, ${generation}::integer,
           ${revision.toISOString()}::timestamp, ${retry}::boolean)`;
@@ -32,6 +33,16 @@ export function createPrismaAriveTransportStore(db: Database = prisma, pinnedRev
         throw new AriveTransportError('DISABLED', 'Leadership collection was paused or reconfigured.');
       }
       return { generation: row.generation_number, encryptedToken: row.token_cipher };
+    } : undefined,
+    // One autocommit statement. A duplicate completion cannot rewrite history,
+    // touch an ordinary request or release a different connection's slot.
+    finishPilotGet: pinnedRevision ? async (id, finishedAt, statusCode, responseMs) => {
+      await pilotExecute(db)`
+        UPDATE "AriveTransportRequest"
+        SET "finishedAt"=${finishedAt.toISOString()}::timestamp, "statusCode"=${statusCode}::integer,
+            "responseMs"=${responseMs ?? null}::integer
+        WHERE id=${id} AND "connectionId"=${CONNECTION} AND "finishedAt" IS NULL
+          AND kind IN ('PILOT_FAST_GET','PILOT_FAST_GET_RETRY')`;
     } : undefined,
     // Releasing one completed reservation can only reduce active concurrency.
     // Keep its budget history and first completion intact without taking the

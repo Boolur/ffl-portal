@@ -36,28 +36,66 @@ function object(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-export function parsePilotSignal(data: unknown, event: PilotHookEvent) {
-  if (!object(data)) return null;
-  const numbers = new Set<string>(), guids = new Set<string>();
-  for (const part of [data, data.data, data.Data, data.loan, data.Loan, data.payload, data.Payload]) {
-    if (!object(part)) continue;
-    for (const [key, value] of Object.entries(part)) {
-      const name = key.toLowerCase().replaceAll('_', '');
-      if (name === 'event' || name === 'eventtype') {
-        if (value !== event) return null;
+const containers = new Set(['data', 'loan', 'body', 'payload', 'eventdata', 'details', 'notification', 'resource', 'message', 'entity', 'loaninfo', 'loandetails']);
+const idKeys = new Set(['loanid', 'ariveloanid', 'loannumber', 'ariveloannumber']);
+const guidKeys = new Set(['sysguid', 'loanguid', 'ariveloanguid', 'loansysguid']);
+const contextKeys = new Set(['id', 'number', 'guid', 'type', 'event', 'eventname', 'eventtype', 'resourceid', 'entityid', 'objectid']);
+
+// The subscription docs don't define an envelope. Traverse only known wrappers;
+// in particular, a generic delivery "id" outside a loan object isn't a loan ID.
+function inspectSignal(data: unknown, event: PilotHookEvent) {
+  const numbers = new Set<string>(), guids = new Set<string>(), fields = new Set<string>();
+  const shape = { object: false, nested: false, array: false, encoded: false, unknown: false,
+    numeric: false, guid: false, fields: [] as string[] };
+  let invalid = false, mismatch = false;
+  function visit(value: unknown, depth: number, container: string) {
+    if (depth > 5) { invalid = true; return; }
+    if (typeof value === 'string' && /^[\[{]/.test(value.trim())) {
+      shape.encoded = true;
+      try { value = JSON.parse(value); } catch { invalid = true; return; }
+    }
+    if (Array.isArray(value)) {
+      shape.array = true;
+      if (value.length === 1) visit(value[0], depth + 1, container);
+      else invalid = true;
+      return;
+    }
+    if (!object(value)) return;
+    shape.object = true;
+    if (depth) shape.nested = true;
+    for (const [key, raw] of Object.entries(value)) {
+      const name = key.toLowerCase().replace(/[_-]/g, '');
+      if (containers.has(name) || idKeys.has(name) || guidKeys.has(name) || contextKeys.has(name)) fields.add(name);
+      else { shape.unknown = true; continue; }
+      if (containers.has(name) || (name === 'event' && object(raw))) {
+        visit(raw, depth + 1, name);
         continue;
       }
-      const guid = ['sysguid', 'loanguid', 'ariveloanguid'].includes(name);
-      if (!guid && !['loanid', 'ariveloanid', 'loannumber', 'ariveloannumber'].includes(name)) continue;
-      if (typeof value !== 'string' && !Number.isSafeInteger(value)) return null;
-      const id = String(value);
+      if (['event', 'eventtype', 'eventname'].includes(name) || (container === 'event' && name === 'type')) {
+        if (typeof raw !== 'string' || raw.trim().toUpperCase() !== event) mismatch = true;
+        continue;
+      }
+      const loan = ['loan', 'loaninfo', 'loandetails'].includes(container);
+      const guid = guidKeys.has(name) || (loan && name === 'guid');
+      if (!guid && !idKeys.has(name) && !(loan && (name === 'id' || name === 'number'))) continue;
+      if (typeof raw !== 'string' && !Number.isSafeInteger(raw)) { invalid = true; continue; }
+      const id = String(raw).trim();
       if (!guid && /^[1-9]\d{0,14}$/.test(id)) numbers.add(id);
-      else if ((guid || name === 'loanid') && /^[a-zA-Z0-9-]{1,100}$/.test(id)) guids.add(id);
-      else return null;
+      else if ((guid || name.endsWith('id')) && /^[a-zA-Z0-9-]{1,100}$/.test(id) && (guid || /[a-zA-Z-]/.test(id))) guids.add(id);
+      else invalid = true;
     }
   }
-  if (!(numbers.size || guids.size) || numbers.size > 1 || guids.size > 1) return null;
-  return { number: [...numbers][0] ?? null, guid: [...guids][0] ?? null };
+  visit(data, 0, '');
+  shape.numeric = numbers.size > 0;
+  shape.guid = guids.size > 0;
+  shape.fields = [...fields].sort();
+  const issue = mismatch ? 'WRONG_EVENT' : !shape.object ? 'INVALID_PAYLOAD' : invalid ? 'INVALID_REFERENCE'
+    : numbers.size > 1 || guids.size > 1 ? 'AMBIGUOUS_REFERENCE' : !(numbers.size || guids.size) ? 'MISSING_REFERENCE' : null;
+  return { shape, issue, signal: issue ? null : { number: [...numbers][0] ?? null, guid: [...guids][0] ?? null } };
+}
+
+export function parsePilotSignal(data: unknown, event: PilotHookEvent) {
+  return inspectSignal(data, event).signal;
 }
 
 async function readPayload(request: Request) {
@@ -81,39 +119,56 @@ export async function receivePilotWebhook(request: Request, db = prisma) {
   const signed = secret && validateCallback(new URL(request.url), secret);
   if (!signed) return new Response(null, { status: 404 });
   const { event, revision } = signed;
-  const signal = parsePilotSignal(await readPayload(request), event);
-  if (!signal) return new Response(null, { status: 400 });
+  const { signal, shape, issue } = inspectSignal(await readPayload(request), event);
+  const number = signal?.number ?? null, guid = signal?.guid ?? null;
   // Never perform a provider read here. Keep one pending hint even if a current
   // read is in flight. Replays cannot accumulate work or override backoff.
   try {
     await db.$executeRaw`
       WITH allowed AS MATERIALIZED (
-        SELECT a."updatedAt" AS revision
+        SELECT a."updatedAt" AS revision, c.id, ${event}::text AS topic,
+          COALESCE(c."webhookDelivery"->(${event}::text),'{}'::jsonb) AS counters
         FROM "PilotAriveControl" c JOIN "AriveIntegrationConfig" a ON a.id=c.id
         WHERE c.id='company' AND c.enabled AND c."webhookEnabled" AND a."updatedAt"=${revision}
           AND c."webhookState"->>'connection'=${revision.toISOString()}
           AND c."webhookState"->'events'->${event}::text->>'state' IN ('SENDING','ACCEPTED','CONFIRMED','UNCONFIRMED')
-        FOR SHARE OF a,c
+        FOR NO KEY UPDATE OF c FOR SHARE OF a
       ), candidates AS (
-        SELECT p."pipelineId" FROM "PilotAriveProjection" p
+        SELECT p."pipelineId", p."failureCount" FROM "PilotAriveProjection" p
         JOIN "ProcessingPipelineLoan" l ON l.id=p."pipelineId"
         JOIN allowed ON allowed.revision=p."connectionRevision"
-        WHERE p."enrollmentStatus"='VERIFIED' AND p."ariveGuid" IS NOT NULL AND p."collectedAt" IS NOT NULL
-          AND (${signal.number}::text IS NULL OR p."ariveLoanId"=${signal.number})
-          AND (${signal.guid}::text IS NULL OR p."ariveGuid"=${signal.guid})
+        WHERE ${Boolean(signal)}::boolean AND p."enrollmentStatus"='VERIFIED' AND p."ariveGuid" IS NOT NULL AND p."collectedAt" IS NOT NULL
+          AND (${number}::text IS NULL OR p."ariveLoanId"=${number})
+          AND (${guid}::text IS NULL OR p."ariveGuid"=${guid})
           AND l."archivedAt" IS NULL AND (l.sheet<>'FUNDING' OR l."fundedAt">=CURRENT_TIMESTAMP - INTERVAL '90 days')
         LIMIT 2
+      ), queued AS (
+        UPDATE "PilotAriveProjection" p SET "lastWebhookAt"=CURRENT_TIMESTAMP,
+          "hintRequestedAt"=COALESCE(p."hintRequestedAt",CURRENT_TIMESTAMP),
+          "nextAttemptAt"=LEAST(p."nextAttemptAt",CURRENT_TIMESTAMP)
+        WHERE p."pipelineId"=(SELECT min("pipelineId") FROM candidates HAVING count(*)=1)
+          AND p."connectionRevision"=${revision} AND p."enrollmentStatus"='VERIFIED' AND p."failureCount"=0
+          AND (${number}::text IS NULL OR p."ariveLoanId"=${number})
+          AND (${guid}::text IS NULL OR p."ariveGuid"=${guid})
+          AND (p."lastWebhookAt" IS NULL OR p."lastWebhookAt"<=CURRENT_TIMESTAMP - INTERVAL '5 seconds')
+        RETURNING 1
+      ), delivery AS (
+        SELECT id, topic, counters, COALESCE(${issue}::text, CASE
+          WHEN EXISTS (SELECT 1 FROM queued) THEN 'QUEUED'
+          WHEN NOT EXISTS (SELECT 1 FROM candidates) THEN 'NO_MATCH'
+          WHEN (SELECT count(*) FROM candidates)>1 THEN 'MULTIPLE_MATCHES'
+          WHEN EXISTS (SELECT 1 FROM candidates WHERE "failureCount">0) THEN 'BACKOFF'
+          ELSE 'COALESCED' END) AS outcome
+        FROM allowed
       )
-      UPDATE "PilotAriveProjection" p SET "lastWebhookAt"=CURRENT_TIMESTAMP,
-        "hintRequestedAt"=COALESCE(p."hintRequestedAt",CURRENT_TIMESTAMP),
-        "nextAttemptAt"=LEAST(p."nextAttemptAt",CURRENT_TIMESTAMP)
-      WHERE p."pipelineId"=(SELECT min("pipelineId") FROM candidates HAVING count(*)=1)
-        AND p."connectionRevision"=${revision} AND p."enrollmentStatus"='VERIFIED' AND p."failureCount"=0
-        AND (${signal.number}::text IS NULL OR p."ariveLoanId"=${signal.number})
-        AND (${signal.guid}::text IS NULL OR p."ariveGuid"=${signal.guid})
-        AND (p."lastWebhookAt" IS NULL OR p."lastWebhookAt"<=CURRENT_TIMESTAMP - INTERVAL '5 seconds')
+      UPDATE "PilotAriveControl" c SET "webhookDelivery"=jsonb_set(
+        c."webhookDelivery", ARRAY[d.topic], d.counters || jsonb_build_object(
+          d.outcome, COALESCE((d.counters->>d.outcome)::bigint,0)+1,
+          'lastAt', CURRENT_TIMESTAMP, 'lastOutcome', d.outcome, 'lastShape', ${JSON.stringify(shape)}::jsonb
+        ), true)
+      FROM delivery d WHERE c.id=d.id
     `;
   } catch { return new Response(null, { status: 503 }); }
   // Identical acknowledgment for unknown, paused, replayed and queued signals.
-  return new Response(null, { status: 200 });
+  return new Response(null, { status: signal ? 200 : 400 });
 }

@@ -50,6 +50,7 @@ try {
   await db.exec(await migration('20261015190000_add_arive_integration_config'));
   await db.exec(await migration('20261119200000_isolated_leadership_arive'));
   await db.exec(await migration('20261217005000_pilot_scheduling'));
+  await db.exec(await migration('20261217011200_pilot_followup'));
   for (const role of ['anon', 'authenticated']) {
     assert.deepEqual(await one(`SELECT has_schema_privilege('${role}','bisu_pilot','USAGE') AS access,
       has_function_privilege('${role}','bisu_pilot.claim_file(text,text,text)','EXECUTE') AS execute`),
@@ -69,6 +70,10 @@ try {
   await expectNext('first-pass','ACTIVE','sweep');
   await db.exec('UPDATE "PilotAriveProjection" SET "leaseToken"=NULL,"leaseUntil"=NULL,"lastAttemptAt"=NULL,"collectedAt"=now()');
   assert.equal(await claim(), undefined);
+  await db.exec(`UPDATE "PilotAriveProjection" SET "followupAt"=now()-interval '1 second',"failureCount"=1`);
+  assert.equal(await claim(), undefined);
+  await db.exec(`UPDATE "PilotAriveProjection" SET "failureCount"=0`);
+  await expectNext('first-pass','FOLLOWUP','priority');
   await db.exec('UPDATE "PilotAriveControl" SET accelerated=false,"acceleratedAt"=NULL');
   await clear();
   await add('manual', manual + ',' + future);

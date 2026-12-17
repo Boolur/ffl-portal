@@ -22,7 +22,7 @@ import { readPilotPackage } from './submissionPilot';
 import { diagnosticSourceSelect } from './ariveDiagnosticSource';
 import { previousPilotReview, priorPilotDiagnostics } from './ariveLeadershipPilotReview';
 
-import { claimExpedited, pilotLanes, pilotSource, pilotTiming, type PilotLane } from './arivePilotScheduler';
+import { claimExpedited, confirmationDue, finishUnchanged, pilotLanes, pilotSource, pilotTiming, type PilotLane } from './arivePilotScheduler';
 
 const CONNECTION = 'company';
 const MINUTE = 60_000;
@@ -416,7 +416,7 @@ async function claim(db: typeof prisma, now: Date, pipelineId: string | undefine
   }, transactionOptions);
 }
 type Claim = Exclude<Awaited<ReturnType<typeof claim>>, null | 'occupied'> & {
-  reason?: Parameters<typeof pilotTiming>[3]; ordinary?: boolean;
+  reason?: Parameters<typeof pilotTiming>[3]; ordinary?: boolean; stamp?: string;
 };
 
 /** Caller holds the collector lock. Both a published snapshot and new review
@@ -602,6 +602,38 @@ async function collect(db: typeof prisma, job: Claim, options: Options) {
     if (stableAriveValue(details) !== stableAriveValue(await api(path)))
       throw new PilotSourceChanged('Arive loan details changed during this read. The last complete snapshot was retained.');
     const permanentGuid = guid;
+    const project = (current: PilotFile, now: Date) => {
+      const projected = leadershipPilotProjection({
+        current: current.pipeline,
+        loan: reviewReceipt ? linkedLoan : { ...current.pipeline.loan, loanNumber: number },
+        reviewedStaffLoan: reviewReceipt ? current.pipeline.loan : undefined,
+        prior: validOld || (middleName && current.collectedAt && isMiddleNamePilotLink(current.identityHash) && current.ariveGuid === permanentGuid &&
+          current.connectionRevision?.getTime() === job.revision.getTime()) ? current : null,
+        previousVersion: current.projectionVersion,
+        guid: permanentGuid,
+        details,
+        attestation: { record: legacyAttestation, scope },
+        trackers,
+        notes,
+        now,
+        started,
+        financialHistoryProtected:
+          current.pipeline.loan.payrollCompRequests.length > 0 || current.pipeline.ariveSync?.everFunded === true,
+      });
+      const quiet = projected.sheet === 'FUNDING' || !!projected.archivedAt;
+      const changed = pilotProjectionChanged(validOld ? current : null, projected);
+      const next = current.watchedUntil && current.watchedUntil > now ? 10_000 : quiet ? HOUR : 30_000;
+      return { projected, changed, next };
+    };
+    if (ordinary && job.stamp && job.reason && !row.failureCount && !row.lastError &&
+        row.identityHash === matchHash && !middleName && !proof &&
+        row.sourceModifiedAt?.getTime() === sourceModifiedAt?.getTime() &&
+        (isEligible(row.pipeline, started) || !!row.manualRefreshRequestedAt || jsonRecord(row.routingProvenance).kind === 'ARCHIVE')) {
+      const sampled = clock();
+      const preview = project(row, sampled);
+      if (!preview.changed && await finishUnchanged(db, { ...job, stamp: job.stamp, reason: job.reason },
+          sampled, new Date(Math.max(+sampled, +started + preview.next)))) return 'verified' as const;
+    }
     return await db.$transaction(async (tx) => {
       // Independent pinned publications share the pause fence. Discovery,
       // operator changes and new/reviewed identities still take it exclusively.
@@ -631,28 +663,9 @@ async function collect(db: typeof prisma, job: Claim, options: Options) {
           current.ariveLoanId !== row.ariveLoanId ||
           !(await availablePilotLink(tx, row.pipelineId, current.pipeline.loan.id, proof, current, current.pipeline.ariveSync))))
         throw new PilotMatchReview('This Arive file is reserved or already linked. Check both loan numbers.');
-      const projected = leadershipPilotProjection({
-        current: current.pipeline,
-        loan: reviewReceipt ? linkedLoan : { ...current.pipeline.loan, loanNumber: number },
-        reviewedStaffLoan: reviewReceipt ? current.pipeline.loan : undefined,
-        prior: validOld || (middleName && current.collectedAt && isMiddleNamePilotLink(current.identityHash) && current.ariveGuid === permanentGuid &&
-          current.connectionRevision?.getTime() === job.revision.getTime()) ? current : null,
-        previousVersion: current.projectionVersion,
-        guid: permanentGuid,
-        details,
-        attestation: { record: legacyAttestation, scope },
-        trackers,
-        notes,
-        now,
-        started,
-        financialHistoryProtected:
-          current.pipeline.loan.payrollCompRequests.length > 0 || current.pipeline.ariveSync?.everFunded === true,
-      });
-      const quiet = projected.sheet === 'FUNDING' || !!projected.archivedAt;
-      const changed = pilotProjectionChanged(validOld ? current : null, projected);
-      const next = current.watchedUntil && current.watchedUntil > now ? 10_000 : quiet ? HOUR : 30_000;
+      const { projected, changed, next } = project(current, now);
       await tx.pilotAriveProjection.update({
-        where: { pipelineId: row.pipelineId },
+        where: { pipelineId: row.pipelineId }, select: { pipelineId:true },
         data: {
           ...(changed
             ? {
@@ -669,7 +682,8 @@ async function collect(db: typeof prisma, job: Claim, options: Options) {
           enrollmentStatus: 'VERIFIED',
           enrollmentIssue: null,
           collectedAt: now,
-          ...(job.reason ? pilotTiming(row, started, now, job.reason) : {}),
+          ...(job.reason ? { ...pilotTiming(row, started, now, job.reason),
+            followupAt:confirmationDue(job.reason,changed,now) } : {}),
           sourceModifiedAt,
           lastError: null,
           failureCount: 0,
@@ -681,7 +695,7 @@ async function collect(db: typeof prisma, job: Claim, options: Options) {
         },
       });
       if (changed || current.lastError || current.failureCount) {
-        await tx.pilotAriveControl.update({ where: { id: CONNECTION }, data: { revision: { increment: 1 } } });
+        await tx.pilotAriveControl.update({ where: { id: CONNECTION }, data: { revision: { increment: 1 } }, select:{id:true} });
       }
       return 'verified' as const;
     }, transactionOptions);
