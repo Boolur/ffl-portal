@@ -8,6 +8,9 @@ import { TaskList } from '@/components/tasks/TaskList';
 import { TaskBucketsBoard } from '@/components/tasks/TaskBucketsBoard';
 import { TaskDeskSection } from '@/components/tasks/TaskDeskSection';
 import { TasksRouteSyncGate } from '@/components/tasks/TasksRouteSyncGate';
+import { TasksPilotHeader } from '@/components/tasks/TasksPilotHeader';
+import { tasksPilotEnabled } from '@/lib/tasksPilot';
+import { getTaskLoanSummary } from '@/lib/taskLoanSummary';
 import { buildLoanOfficerTaskWhere } from '@/lib/loanOfficerVisibility';
 import { isAdmin, isAdminIII } from '@/lib/adminTiers';
 import { canDeleteTasks } from '@/lib/taskPermissions';
@@ -1018,11 +1021,21 @@ type TasksPageProps = {
   searchParams?: Promise<Record<string, string | string[] | undefined>>;
 };
 
+async function PilotLoanHeader({ role, userId, totalTaskCountLabel }: {
+  role: UserRole;
+  userId: string;
+  totalTaskCountLabel: string;
+}) {
+  const summary = await getTaskLoanSummary(role, userId);
+  return <TasksPilotHeader role={role} totalTaskCountLabel={totalTaskCountLabel} summary={summary} />;
+}
+
 export default async function TasksPage({ searchParams }: TasksPageProps) {
   const endPerf = startPerfTimer('page.tasks.render.total');
   const session = await getServerSession(authOptions);
   const sessionRole = normalizeRole(session?.user?.activeRole || session?.user?.role);
   if (!session?.user?.id || sessionRole === UserRole.MEDIA) redirect('/');
+  const pilotCheck = tasksPilotEnabled(session.user);
   const sessionUser = {
     name: session?.user?.name || MOCK_USER.name,
     role: sessionRole,
@@ -1133,29 +1146,39 @@ export default async function TasksPage({ searchParams }: TasksPageProps) {
       ? ''
       : roleTaskSubtitle[sessionRole] || 'View and manage task status across your workflow.';
 
+  const pilotMode = await pilotCheck;
   const pageOutput = (
     <DashboardShell user={sessionUser}>
-      <TasksRouteSyncGate>
-        {isAdminIII(sessionRole) && <div className="mb-4"><Link className="app-btn-secondary" href="/admin/arive">Arive integration settings</Link></div>}
-        <div className="app-page-header flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-        <div className="min-w-0">
-          <h1 className="app-page-title">Tasks</h1>
-          {taskPageSubtitle && (
-            <p className="app-page-subtitle">
-              {taskPageSubtitle}
-            </p>
-          )}
-        </div>
-        <div className="flex shrink-0 space-x-3">
-          <span className="app-count-badge">
-            {totalTaskCountLabel}
-          </span>
-        </div>
-      </div>
+      <TasksRouteSyncGate pilot={pilotMode}>
+        {pilotMode ? (
+          <React.Suspense fallback={<TasksPilotHeader role={sessionRole} totalTaskCountLabel={totalTaskCountLabel} />}>
+            <PilotLoanHeader role={sessionRole} userId={sessionUser.id} totalTaskCountLabel={totalTaskCountLabel} />
+          </React.Suspense>
+        ) : (
+          <>
+            {isAdminIII(sessionRole) && <div className="mb-4"><Link className="app-btn-secondary" href="/admin/arive">Arive integration settings</Link></div>}
+            <div className="app-page-header flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+              <div className="min-w-0">
+                <h1 className="app-page-title">Tasks</h1>
+                {taskPageSubtitle && (
+                  <p className="app-page-subtitle">
+                    {taskPageSubtitle}
+                  </p>
+                )}
+              </div>
+              <div className="flex shrink-0 space-x-3">
+                <span className="app-count-badge">
+                  {totalTaskCountLabel}
+                </span>
+              </div>
+            </div>
+          </>
+        )}
 
       {isDualDeskMode && dualDeskRows && (
         <div className="space-y-5">
           <TaskDeskSection
+            pilot={pilotMode}
             title="Disclosure Requests"
             icon={<ClipboardCheck className="h-5 w-5" />}
             iconClassName="bg-blue-50 text-blue-600 ring-blue-100"
@@ -1172,6 +1195,7 @@ export default async function TasksPage({ searchParams }: TasksPageProps) {
             fixedScrollClassName={dualDeskBucketScrollClassName}
           />
           <TaskDeskSection
+            pilot={pilotMode}
             title="Jr Processing Task Queue"
             icon={<ShieldCheck className="h-5 w-5" />}
             iconClassName="bg-violet-50 text-violet-600 ring-violet-100"
@@ -1190,6 +1214,7 @@ export default async function TasksPage({ searchParams }: TasksPageProps) {
 
       {!isDualDeskMode && showBuckets && (
         <TaskBucketsBoard
+          pilot={pilotMode}
           buckets={roleBuckets}
           activeBucketId={activeBucket}
           canDelete={canDelete}

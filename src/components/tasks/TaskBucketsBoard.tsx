@@ -172,6 +172,7 @@ type TaskBucketsBoardProps = {
   fixedScrollClassName?: string;
   onCollapseSummaryChange?: (summary: { total: number; collapsed: number }) => void;
   enableBatchDelete?: boolean;
+  pilot?: boolean;
 };
 
 export type TaskBucketsBoardHandle = {
@@ -192,6 +193,7 @@ const TaskBucketsBoardContent = React.forwardRef<TaskBucketsBoardHandle, TaskBuc
       fixedScrollClassName = 'max-h-[520px] overflow-y-auto pr-1',
       onCollapseSummaryChange,
       enableBatchDelete = false,
+      pilot = false,
       identity,
       workspaceKey,
     },
@@ -694,12 +696,13 @@ const TaskBucketsBoardContent = React.forwardRef<TaskBucketsBoardHandle, TaskBuc
     : null;
 
   return (
-    <div className="space-y-3.5">
-      <div className="w-full md:w-fit rounded-2xl border border-slate-200/80 bg-white p-3 shadow-sm">
+    <div className="tp-board space-y-3.5">
+      <div className="tp-tools w-full md:w-fit rounded-2xl border border-slate-200/80 bg-white p-3 shadow-sm">
         <div className="flex flex-wrap items-center gap-2">
           <label className="relative w-full md:w-[420px]">
             <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
             <input
+              aria-label={pilot ? 'Search all buckets' : undefined}
               value={globalSearch}
               onChange={(event) => setGlobalSearch(event.target.value)}
               placeholder="Search all buckets..."
@@ -707,6 +710,7 @@ const TaskBucketsBoardContent = React.forwardRef<TaskBucketsBoardHandle, TaskBuc
             />
           </label>
           <select
+            aria-label={pilot ? 'Sort all buckets' : undefined}
             value={globalSort}
             onChange={(event) => setGlobalSort(event.target.value as SortOption)}
             className="w-full sm:w-auto sm:min-w-[170px] rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 focus:border-blue-400 focus:outline-none focus:ring-1 focus:ring-blue-300"
@@ -732,7 +736,8 @@ const TaskBucketsBoardContent = React.forwardRef<TaskBucketsBoardHandle, TaskBuc
       </div>
 
       <div
-        className="grid gap-3.5"
+        className="tp-columns grid gap-3.5"
+        data-columns={isMobileViewport ? 1 : processedBuckets.length}
         style={{
           gridTemplateColumns: isMobileViewport
             ? 'repeat(1, minmax(0, 1fr))'
@@ -752,6 +757,8 @@ const TaskBucketsBoardContent = React.forwardRef<TaskBucketsBoardHandle, TaskBuc
           return (
             <div
               key={bucket.id}
+              data-task-bucket={bucket.id}
+              data-collapsed={isCollapsed}
               className={`flex flex-col rounded-2xl border bg-white p-4 shadow-sm transition-all hover:shadow-md ${
                 activeBucketId === bucket.id
                   ? 'border-blue-300 ring-1 ring-blue-200'
@@ -765,7 +772,7 @@ const TaskBucketsBoardContent = React.forwardRef<TaskBucketsBoardHandle, TaskBuc
                     : 'mb-1.5 min-h-[124px] border-b border-border/50 pb-1.5'
                 }`}
               >
-                <div className="flex items-start justify-between gap-2">
+                <div className="tp-status flex items-start justify-between gap-2">
                   <div className="min-w-0 flex-1">
                     <h2
                       className="min-h-[2.5rem] text-base font-bold leading-snug text-slate-900 line-clamp-2"
@@ -819,19 +826,24 @@ const TaskBucketsBoardContent = React.forwardRef<TaskBucketsBoardHandle, TaskBuc
                   </div>
                 </div>
 
-                <div className="flex flex-col gap-1.5 sm:flex-row sm:flex-wrap sm:items-center">
+                <div className="tp-filters flex flex-col gap-1.5 sm:flex-row sm:flex-wrap sm:items-center">
                   <label className="relative w-full sm:min-w-[120px] sm:flex-1">
                     <Search className="pointer-events-none absolute left-2 top-1/2 h-3 w-3 -translate-y-1/2 text-slate-400" />
                     <input
+                      aria-label={pilot ? 'Search ' + bucket.label : undefined}
                       value={bucket.controls.search}
                       onChange={(event) =>
                         updateBucketControls(bucket.id, { search: event.target.value })
                       }
-                      placeholder="Search bucket"
+                      placeholder={pilot ? 'Search' : 'Search bucket'}
                       className="w-full rounded-md border border-slate-200 bg-white py-1.5 pl-7 pr-2 text-[11px] font-medium text-slate-700 focus:border-blue-400 focus:outline-none focus:ring-1 focus:ring-blue-300"
                     />
                   </label>
                   <select
+                    aria-label={pilot ? 'Sort ' + bucket.label : undefined}
+                    title={pilot ? (bucket.controls.sort === 'global'
+                      ? 'Use Global (' + sortLabelByValue[globalSort] + ')'
+                      : sortLabelByValue[bucket.controls.sort]) : undefined}
                     value={bucket.controls.sort}
                     onChange={(event) =>
                       updateBucketControls(bucket.id, {
@@ -840,7 +852,7 @@ const TaskBucketsBoardContent = React.forwardRef<TaskBucketsBoardHandle, TaskBuc
                     }
                     className="w-full sm:w-auto sm:min-w-[125px] rounded-md border border-slate-200 bg-white px-2 py-1.5 text-[11px] font-medium text-slate-700 focus:border-blue-400 focus:outline-none focus:ring-1 focus:ring-blue-300"
                   >
-                    <option value="global">Use Global ({sortLabelByValue[globalSort]})</option>
+                    <option value="global">{pilot ? 'Use Global' : 'Use Global (' + sortLabelByValue[globalSort] + ')'}</option>
                     {sortOptions.map((option) => (
                       <option key={option.value} value={option.value}>
                         {option.label}
@@ -916,6 +928,7 @@ const TaskBucketsBoardContent = React.forwardRef<TaskBucketsBoardHandle, TaskBuc
 
               {isCollapsed ? null : (
                 <div
+                  data-task-scroll=""
                   ref={element => {
                     if (element && scrollElements.current[bucket.id] !== element) element.scrollTop = scrollTopByBucket.current[bucket.id] || 0;
                     scrollElements.current[bucket.id] = element;

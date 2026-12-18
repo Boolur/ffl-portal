@@ -18,6 +18,7 @@ type BucketConfig = {
 };
 
 export function TaskDeskSection({
+  pilot = false,
   title,
   icon,
   iconClassName,
@@ -32,6 +33,7 @@ export function TaskDeskSection({
   fixedScrollClassName = 'max-h-[520px] overflow-y-auto pr-1',
   enableBatchDelete = false,
 }: {
+  pilot?: boolean;
   title: string;
   icon: React.ReactNode;
   iconClassName: string;
@@ -57,7 +59,7 @@ export function TaskDeskSection({
   }, [collapseSummary.collapsed, collapseSummary.total]);
 
   return (
-    <section>
+    <section className="tp-desk">
       <div className="mb-2">
         <h2 className="flex flex-wrap items-center gap-3 text-xl font-bold text-slate-900">
           <span
@@ -82,6 +84,7 @@ export function TaskDeskSection({
         </h2>
       </div>
       <TaskBucketsBoard
+        pilot={pilot}
         ref={boardRef}
         buckets={buckets}
         activeBucketId={activeBucketId}
