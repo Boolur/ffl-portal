@@ -11,6 +11,7 @@ vi.mock('next/link', () => ({ default: (props: React.ComponentProps<'a'>) => <a 
 const data = {
   totalLoans: 4, openLoans: 3, completedLoans: 1, loansWithAmount: 2,
   averageAmount: 200000.5, totalVolume: 400001,
+  purposesFromTasks: 0,
   programs: [{ label: 'Purchase', count: 4 }],
   types: [{ label: 'Conventional', count: 2 }, { label: 'VA', count: 2 }],
   amounts: [{ label: 'Under $250K', count: 2 }],
@@ -41,7 +42,8 @@ describe('Tasks Pilot presentation', () => {
     expect(html.match(/aria-haspopup="dialog"/g)).toHaveLength(5);
     expect(html).toContain('View all-time loan report for Loan Type');
     expect(html).toContain('50.0%');
-    expect(html).not.toContain('Examples from your Unspecified loans');
+    expect(html).not.toContain('Examples from your loans');
+    expect(html).not.toContain('the report uses the purpose saved on the task');
     expect(html).not.toContain('/admin/arive');
   });
 
@@ -60,15 +62,16 @@ describe('Tasks Pilot presentation', () => {
   });
 
   it('keeps the rest of the report visible when the type lookup fails', () => {
-    const html = renderToStaticMarkup(<TasksPilotHeader role="MANAGER" totalTaskCountLabel="7 Total Tasks" summary={{ ...data, types: [] }} />);
+    const html = renderToStaticMarkup(<TasksPilotHeader role="MANAGER" totalTaskCountLabel="7 Total Tasks" summary={{ ...data, types: [], purposesFromTasks: null }} />);
     expect(html).toContain('Loan types unavailable');
+    expect(html).toContain('Task purposes are unavailable');
     expect(html).toContain('Purchase');
     expect(html).not.toContain('No loans in your queues yet');
   });
 
   it('shows masked examples only in the optional collapsed loan purpose details', () => {
     const html = renderToStaticMarkup(<TasksPilotHeader role="LOAN_OFFICER" totalTaskCountLabel="7 Total Tasks" summary={{
-      ...data, programs: [{ label: 'Unspecified', count: 4 }],
+      ...data, purposesFromTasks: 1, programs: [{ label: 'Unspecified', count: 3 }, { label: 'Purchase', count: 1 }],
       purposeExamples: [
         { initials: 'AB', ending: '0123', date: '08/17/2026', purpose: 'Purchase', type: 'VA' },
         { initials: 'CD', ending: '4321', date: '11/01/2026', purpose: null, type: 'FHA' },
@@ -76,7 +79,8 @@ describe('Tasks Pilot presentation', () => {
     }} />);
     const [cards, dialog] = html.split('<dialog');
     expect(cards).not.toContain('0123');
-    expect(dialog).toContain('<summary>Examples from your Unspecified loans</summary>');
+    expect(dialog).toContain('For 1 loan with a blank purpose field');
+    expect(dialog).toContain('<summary>Examples from your loans with a blank purpose field</summary>');
     expect(dialog).not.toMatch(/<details[^>]* open/);
     expect(dialog).toContain('••••0123');
     expect(dialog).toContain('<td>08/17/2026</td><td>Purchase</td><td>VA</td>');
@@ -94,7 +98,7 @@ describe('Tasks Pilot presentation', () => {
     expect(unavailable).not.toContain('0 loans');
     const empty = renderToStaticMarkup(<TasksPilotHeader {...props} summary={{
       totalLoans: 0, openLoans: 0, completedLoans: 0, loansWithAmount: 0,
-      averageAmount: null, totalVolume: null, programs: [], types: [], amounts: [],
+      averageAmount: null, totalVolume: null, purposesFromTasks: 0, programs: [], types: [], amounts: [],
     }} />);
     expect(empty).toContain('No loans in your queues yet');
     expect(empty).not.toMatch(/NaN|Infinity|\$0\.00/);

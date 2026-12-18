@@ -97,6 +97,7 @@ describe('loan-level reporting', () => {
     const summary = await getTaskLoanSummary(UserRole.LOAN_OFFICER, officerId);
     expect(summary).toEqual({
       totalLoans: 6, openLoans: 3, completedLoans: 3,
+      purposesFromTasks: 0,
       totalVolume: 1999999.99, averageAmount: 500000, loansWithAmount: 4,
       types: [{ label: 'Unspecified', count: 6 }],
       programs: [
@@ -154,7 +155,54 @@ describe('loan type and missing purpose evidence', () => {
     const [sql] = readTypes.mock.calls[0];
     expect(sql.values).toEqual(['a','b','c','d','e','f','g','h','i']);
     expect(sql.text).toContain('p."sourceTaskId" = t.id AND p."loanId" = t."loanId"');
-    expect(sql.text).not.toMatch(/borrower|loanNumber|loanProgram/);
+    expect(sql.text).not.toMatch(/borrower|loanNumber/);
+    expect(sql.text).toContain('AS "submittedProgram"');
+  });
+
+  it.each([UserRole.LOAN_OFFICER, UserRole.MANAGER, UserRole.ADMIN_III, UserRole.PROCESSING_MANAGER])(
+    'fills only blank purposes from consistent visible requests for %s, independent of masked examples', async role => {
+      findLoans.mockResolvedValue([
+        loan(10, null, 1, 'a', 'b', 'c'), loan(20, '   ', 0, 'd'),
+        loan(30, 'IRRRL', 0, 'e'), loan(40, 'custom existing program', 1, 'f'),
+      ]);
+      readTypes.mockResolvedValue([
+        { id: 'a', submittedProgram: '  RATE & TERM ' }, { id: 'b', submittedProgram: 'Rate and Term' },
+        { id: 'c', submittedProgram: '' }, { id: 'd', submittedProgram: 'Cash-out' },
+        { id: 'e', submittedProgram: 'Purchase' }, { id: 'f', submittedProgram: 'Streamline' },
+        { id: 'unrelated', submittedProgram: 'Purchase' },
+      ]);
+      const report = await getTaskLoanSummary(role, officerId);
+      expect(report).toMatchObject({
+        totalLoans: 4, totalVolume: 100, purposesFromTasks: 2,
+        programs: [
+          { label: 'Cash out', count: 1 }, { label: 'IRRRL', count: 1 },
+          { label: 'Other', count: 1 }, { label: 'Rate and Term', count: 1 },
+        ],
+      });
+      expect(report?.purposeExamples).toBeUndefined();
+      const [sql] = readTypes.mock.calls[0];
+      expect(sql.text).toContain("t.kind = 'LO_NEEDS_INFO'");
+      expect(sql.text).toContain('original.id = t."parentTaskId" AND original."loanId" = t."loanId"');
+      expect(sql.text).toContain(`t."submissionData"->>'loanProgram'`);
+      expect(sql.text).toContain(`t."submissionData"->>'loanPurpose'`);
+    },
+  );
+
+  it('keeps conflicting, unknown, missing and partially retrieved purposes unspecified', async () => {
+    findLoans.mockResolvedValue([
+      loan(1, null, 0, 'a', 'b'), loan(1, null, 0, 'c'), loan(1, null, 0, 'd'),
+      loan(1, null, 0, 'e', 'missing'), loan(1, null, 0, 'f', 'g'),
+    ]);
+    readTypes.mockResolvedValue([
+      { id: 'a', submittedProgram: 'Purchase' }, { id: 'b', submittedProgram: 'Cash out' },
+      { id: 'c', submittedProgram: 'Refinance' }, { id: 'd', submittedProgram: null },
+      { id: 'e', submittedProgram: 'IRRRL' }, { id: 'f', submittedProgram: 'Streamline' },
+      { id: 'g', submittedProgram: 'unrecognized text' },
+    ]);
+    const report = await getTaskLoanSummary(UserRole.LOAN_OFFICER, officerId);
+    expect(report?.programs).toEqual([{ label: 'Unspecified', count: 5 }]);
+    expect(report?.purposesFromTasks).toBe(0);
+    expect(JSON.stringify(report)).not.toContain('unrecognized text');
   });
 
   it('recognizes home equity products, VA, USDA and reverse loans independently of purpose', async () => {
@@ -185,7 +233,8 @@ describe('loan type and missing purpose evidence', () => {
     expect(report?.purposeExamples?.[0]).toEqual({
       initials: 'TM', ending: '1231', date: '05/31/2026', purpose: 'Cash out', type: 'VA',
     });
-    expect(report?.programs).toEqual([{ label: 'Unspecified', count: 8 }]);
+    expect(report?.programs).toEqual([{ label: 'Cash out', count: 8 }]);
+    expect(report?.purposesFromTasks).toBe(8);
     expect(JSON.stringify(report)).not.toMatch(/private-task|current-officer/);
     expect((await getTaskLoanSummary(UserRole.ADMIN_III, officerId))?.purposeExamples).toBeUndefined();
   });
@@ -215,6 +264,6 @@ describe('loan type and missing purpose evidence', () => {
     readTypes.mockResolvedValueOnce([{ id: '0', submittedType: 'VA' }]).mockRejectedValueOnce(new Error('unavailable'));
     const summary = await getTaskLoanSummary(UserRole.MANAGER, officerId);
     expect(readTypes.mock.calls.map(([sql]) => sql.values.length)).toEqual([2000, 1]);
-    expect(summary).toMatchObject({ totalLoans: 1, totalVolume: 100, types: [], programs: [{ label: 'Purchase', count: 1 }] });
+    expect(summary).toMatchObject({ totalLoans: 1, totalVolume: 100, types: [], purposesFromTasks: null, programs: [{ label: 'Purchase', count: 1 }] });
   });
 });

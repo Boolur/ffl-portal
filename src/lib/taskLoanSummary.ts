@@ -16,6 +16,8 @@ export type TaskLoanSummary = {
   averageAmount: number | null;
   loansWithAmount: number;
   programs: LoanGroup[];
+  /** Null when the supplementary task lookup failed. */
+  purposesFromTasks: number | null;
   types: LoanGroup[];
   amounts: LoanGroup[];
   purposeExamples?: PurposeExample[];
@@ -97,11 +99,11 @@ type Evidence = {
   id: string;
   submittedType: string | null;
   pipelineType: string | null;
+  submittedProgram: string | null;
   // Only selected for the active loan officer's own missing-purpose loans.
   initials?: string | null;
   ending?: string | null;
   createdAt?: Date;
-  submittedProgram?: string | null;
 };
 
 /** Never load whole submission JSON, loan numbers or borrower names into the report. */
@@ -121,14 +123,23 @@ async function readEvidence(loans: SummaryRow[], officerId: string | null) {
         CASE WHEN btrim(l."borrowerName") LIKE '% %' THEN split_part(btrim(l."borrowerName"), ' ', -1) ELSE '' END), 1)
     ) END AS initials,
     right(regexp_replace(l."loanNumber", '[^0-9]', '', 'g'), 4) AS ending,
-    CASE WHEN l.id IS NOT NULL THEN t."createdAt" END AS "createdAt",
-    CASE WHEN l.id IS NOT NULL THEN t."submissionData"->>'loanProgram' END AS "submittedProgram"
+    CASE WHEN l.id IS NOT NULL THEN t."createdAt" END AS "createdAt"
   ` : Prisma.empty;
+  // A visible request for more information may be the only visible task for
+  // its original submission. Its parent is included in the same desk view.
   for (let i = 0; i < ids.length; i += 2000) {
     const rows = await prisma.$queryRaw<Evidence[]>(Prisma.sql`
-      SELECT t.id, t."submissionData"->>'loanType' AS "submittedType", p."loanType" AS "pipelineType"
+      SELECT t.id, t."submissionData"->>'loanType' AS "submittedType", p."loanType" AS "pipelineType",
+        COALESCE(
+          NULLIF(btrim(original."submissionData"->>'loanProgram'), ''),
+          NULLIF(btrim(t."submissionData"->>'loanProgram'), ''),
+          NULLIF(btrim(original."submissionData"->>'loanPurpose'), ''),
+          NULLIF(btrim(t."submissionData"->>'loanPurpose'), '')
+        ) AS "submittedProgram"
       ${exampleFields}
       FROM "Task" t
+      LEFT JOIN "Task" original ON t.kind = 'LO_NEEDS_INFO'
+        AND original.id = t."parentTaskId" AND original."loanId" = t."loanId"
       LEFT JOIN "ProcessingPipelineLoan" p ON p."sourceTaskId" = t.id AND p."loanId" = t."loanId"
       ${ownership}
       WHERE t.id IN (${Prisma.join(ids.slice(i, i + 2000))})
@@ -170,14 +181,24 @@ const pacific = new Intl.DateTimeFormat('en-US', {
   timeZone: 'America/Los_Angeles', month: '2-digit', day: '2-digit', year: 'numeric',
 });
 
-function purposeExample(rows: Evidence[], type: string) {
+// Blank requests contribute no vote. Count a loan only once and never
+// infer a specific purpose from a generic refinance or conflicting requests.
+function taskPurpose(rows: Evidence[]) {
+  let purpose: string | null = null;
+  for (const row of rows) {
+    const label = programLabel(row.submittedProgram);
+    if (label === 'Unspecified') continue;
+    if (label === 'Other' || (purpose && purpose !== label)) return null;
+    purpose = label;
+  }
+  return purpose;
+}
+
+function purposeExample(rows: Evidence[], type: string, purpose: string | null) {
   const owned = rows.filter(row => row.createdAt && row.initials && row.ending);
   const { initials, ending } = owned[0] ?? {};
   if (!initials || !/^[A-Z]{1,2}$/.test(initials) || !ending || !/^\d{4}$/.test(ending)) return null;
   const first = Math.min(...owned.map(row => row.createdAt!.getTime()));
-  const labels = new Set(owned.map(row => programLabel(row.submittedProgram ?? null)));
-  labels.delete('Unspecified');
-  const purpose = labels.size === 1 && !labels.has('Other') ? [...labels][0] : null;
   return { first, example: { initials, ending, date: pacific.format(first), purpose, type } };
 }
 
@@ -190,6 +211,7 @@ function summarize(loans: SummaryRow[], byTask: Map<string, Evidence> | null, of
   let openLoans = 0;
   let loansWithAmount = 0;
   let totalCents = 0;
+  let purposesFromTasks = 0;
   const programs = new Map<string, number>();
   const types = new Map<string, number>();
   const examples: { first: number; example: PurposeExample }[] = [];
@@ -197,17 +219,24 @@ function summarize(loans: SummaryRow[], byTask: Map<string, Evidence> | null, of
 
   for (const loan of loans) {
     if (loan._count.tasks > 0) openLoans++;
-    const label = programLabel(loan.program);
-    programs.set(label, (programs.get(label) ?? 0) + 1);
+    let label = programLabel(loan.program);
     if (byTask) {
       const rows = loan.tasks.map(task => byTask.get(task.id)).filter((row): row is Evidence => !!row);
       const type = loanType(rows);
       types.set(type, (types.get(type) ?? 0) + 1);
-      if (officer && label === 'Unspecified') {
-        const match = purposeExample(rows, type);
-        if (match) examples.push(match);
+      if (label === 'Unspecified' && rows.length === loan.tasks.length) {
+        const purpose = taskPurpose(rows);
+        if (purpose) {
+          label = purpose;
+          purposesFromTasks++;
+        }
+        if (officer) {
+          const match = purposeExample(rows, type, purpose);
+          if (match) examples.push(match);
+        }
       }
     }
+    programs.set(label, (programs.get(label) ?? 0) + 1);
 
     const amount = Number(loan.amount);
     if (!Number.isFinite(amount) || amount <= 0) continue;
@@ -226,6 +255,7 @@ function summarize(loans: SummaryRow[], byTask: Map<string, Evidence> | null, of
     averageAmount: loansWithAmount ? Math.round(totalCents / loansWithAmount) / 100 : null,
     loansWithAmount,
     programs: ranked(programs),
+    purposesFromTasks: byTask ? purposesFromTasks : null,
     types: ranked(types),
     ...(sample.length ? { purposeExamples: sample.map(row => row.example) } : {}),
     amounts,

@@ -96,10 +96,10 @@ function Breakdown({ title, items, total }: { title: string; items: Group[]; tot
 function PurposeExamples({ examples }: { examples: NonNullable<TaskLoanSummary['purposeExamples']> }) {
   return (
     <details className="tp-examples">
-      <summary>Examples from your Unspecified loans</summary>
-      <p>These older and newer loans list you as the primary loan officer. The loan record has no purpose saved. A dash means the tasks did not show one clear, recognized purpose.</p>
+      <summary>Examples from your loans with a blank purpose field</summary>
+      <p>You’re the primary loan officer on these files. The report uses the task purpose shown below. A dash means the purpose remains Unspecified.</p>
       <div>
-        <table aria-label="Unspecified loan purpose examples">
+        <table aria-label="Task purpose examples">
           <thead>
             <tr><th>Loan</th><th>First task</th><th>Task purpose</th><th>Loan type</th></tr>
           </thead>
@@ -139,6 +139,11 @@ function LoanReport({ data }: { data: TaskLoanSummary }) {
     'Loan Purpose': !!programs.length && (
       <>
         <Breakdown title="Loan Purpose" items={programs} total={totalLoans} />
+        {data.purposesFromTasks === null ? (
+          <p>Task purposes are unavailable. This breakdown uses only the loan records.</p>
+        ) : data.purposesFromTasks > 0 && (
+          <p>For {number.format(data.purposesFromTasks)} {data.purposesFromTasks === 1 ? 'loan' : 'loans'} with a blank purpose field, the report uses the purpose saved on the task.</p>
+        )}
         {!!data.purposeExamples?.length && <PurposeExamples examples={data.purposeExamples} />}
       </>
     ),
