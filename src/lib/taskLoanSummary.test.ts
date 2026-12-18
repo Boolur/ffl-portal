@@ -2,8 +2,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { Prisma, TaskStatus, UserRole } from '@prisma/client';
 
 const findLoans = vi.hoisted(() => vi.fn());
+const readTypes = vi.hoisted(() => vi.fn());
 vi.mock('server-only', () => ({}));
-vi.mock('@/lib/prisma', () => ({ prisma: { loan: { findMany: findLoans } } }));
+vi.mock('@/lib/prisma', () => ({ prisma: { loan: { findMany: findLoans }, $queryRaw: readTypes } }));
 vi.mock('@/lib/leadershipTestSubmission', () => ({ projectSharedTestTasks: vi.fn() }));
 vi.mock('@/lib/adminTiers', async () => import('./adminTiers'));
 vi.mock('@/lib/loanOfficerVisibility', async () => import('./loanOfficerVisibility'));
@@ -14,12 +15,13 @@ import { getTaskBucketSpecsForRole } from './taskBucketQueries';
 import { getTaskLoanSummary } from './taskLoanSummary';
 
 const officerId = 'current-officer';
-const loan = (amount: number, program: string | null, openTasks: number) => ({
-  amount: new Prisma.Decimal(amount), program, _count: { tasks: openTasks },
+const loan = (amount: number, program: string | null, openTasks: number, ...ids: string[]) => ({
+  amount: new Prisma.Decimal(amount), program, _count: { tasks: openTasks }, tasks: ids.map(id => ({ id })),
 });
 
 beforeEach(() => {
   findLoans.mockReset().mockResolvedValue([]);
+  readTypes.mockReset().mockResolvedValue([]);
 });
 
 describe('all-time Tasks report visibility', () => {
@@ -29,7 +31,8 @@ describe('all-time Tasks report visibility', () => {
       expect(findLoans).toHaveBeenCalledOnce();
       const [query] = findLoans.mock.calls[0];
       expect(Object.keys(query).sort()).toEqual(['select', 'where']);
-      expect(Object.keys(query.select).sort()).toEqual(['_count', 'amount', 'program']);
+      expect(Object.keys(query.select).sort()).toEqual(['_count', 'amount', 'program', 'tasks']);
+      expect(query.select.tasks).toEqual({ where: query.where.tasks.some, select: { id: true } });
       const specs = getTaskBucketSpecsForRole(role, officerId);
       const open = specs.filter(spec => !spec.isCompleted);
       expect(specs.length - open.length).toBe(2);
@@ -80,6 +83,7 @@ describe('all-time Tasks report visibility', () => {
     expect(await getTaskLoanSummary(UserRole.PROCESSOR_JR, officerId)).toBeNull();
     expect(await getTaskLoanSummary(UserRole.MEDIA, officerId)).toBeNull();
     expect(findLoans).not.toHaveBeenCalled();
+    expect(readTypes).not.toHaveBeenCalled();
   });
 });
 
@@ -94,6 +98,7 @@ describe('loan-level reporting', () => {
     expect(summary).toEqual({
       totalLoans: 6, openLoans: 3, completedLoans: 3,
       totalVolume: 1999999.99, averageAmount: 500000, loansWithAmount: 4,
+      types: [{ label: 'Unspecified', count: 6 }],
       programs: [
         { label: 'Purchase', count: 2 }, { label: 'Cash out', count: 1 },
         { label: 'IRRRL', count: 1 }, { label: 'Rate and Term', count: 1 },
@@ -124,5 +129,92 @@ describe('loan-level reporting', () => {
     });
     findLoans.mockRejectedValueOnce(new Error('report unavailable'));
     expect(await getTaskLoanSummary(UserRole.ADMIN_III, officerId)).toBeNull();
+  });
+});
+
+describe('loan type and missing purpose evidence', () => {
+  it('counts once across desks, prefers the linked pipeline type and handles conflicts safely', async () => {
+    findLoans.mockResolvedValue([
+      loan(1, 'Cash out', 0, 'a', 'b'), loan(1, null, 0, 'c', 'd'), loan(0, null, 1, 'e', 'f'),
+      loan(1, 'IRRRL', 1, 'g'), loan(1, null, 1, 'h'), loan(1, null, 0, 'i'),
+    ]);
+    readTypes.mockResolvedValue([
+      { id: 'a', submittedType: 'Conventional' }, { id: 'b', submittedType: 'conv' },
+      { id: 'c', submittedType: 'VA' }, { id: 'd', pipelineType: 'FHA', submittedType: 'VA' },
+      { id: 'e', submittedType: 'heloc' }, { id: 'f', submittedType: 'heloan' },
+      { id: 'g', submittedType: null }, { id: 'h', submittedType: 'private data' },
+      { id: 'i', submittedType: 'non QM' }, { id: 'outside', submittedType: 'USDA' },
+    ]);
+    const summary = await getTaskLoanSummary(UserRole.MANAGER, officerId);
+    expect(summary?.types).toEqual([
+      { label: 'Unspecified', count: 2 }, { label: 'Conventional', count: 1 },
+      { label: 'FHA', count: 1 }, { label: 'Non-QM', count: 1 }, { label: 'Other', count: 1 },
+    ]);
+    expect(JSON.stringify(summary)).not.toContain('private data');
+    const [sql] = readTypes.mock.calls[0];
+    expect(sql.values).toEqual(['a','b','c','d','e','f','g','h','i']);
+    expect(sql.text).toContain('p."sourceTaskId" = t.id AND p."loanId" = t."loanId"');
+    expect(sql.text).not.toMatch(/borrower|loanNumber|loanProgram/);
+  });
+
+  it('recognizes home equity products, VA, USDA and reverse loans independently of purpose', async () => {
+    const types = ['Heloc', 'Home Equity Line of Credit', 'Heloan', 'HELOAN', 'VA', 'USDA', 'Reverse'];
+    findLoans.mockResolvedValue(types.map((_, i) => loan(1, null, 1, String(i))));
+    readTypes.mockResolvedValue(types.map((submittedType, i) => ({ id: String(i), submittedType })));
+    const report = await getTaskLoanSummary(UserRole.LOAN_OFFICER, officerId);
+    expect(report?.types).toEqual([
+      { label: 'HELOAN', count: 2 }, { label: 'HELOC', count: 2 },
+      { label: 'Reverse', count: 1 }, { label: 'USDA', count: 1 }, { label: 'VA', count: 1 },
+    ]);
+    expect(report?.programs).toEqual([{ label: 'Unspecified', count: 7 }]);
+  });
+
+  it('returns only masked primary-officer examples for the earliest and latest loans in Pacific time', async () => {
+    const ids = [5, 3, 8, 1, 7, 2, 4, 6].map(i => 'private-task-' + i);
+    findLoans.mockResolvedValue(ids.map(id => loan(1, null, 1, id)));
+    readTypes.mockResolvedValue(ids.map(id => ({
+      id, initials: 'TM', ending: '123' + id.slice(-1), submittedType: 'VA',
+      createdAt: new Date('2026-06-0' + id.slice(-1) + 'T03:00:00Z'), submittedProgram: 'Cash Out',
+    })));
+    const report = await getTaskLoanSummary(UserRole.LOAN_OFFICER, officerId);
+    const [sql] = readTypes.mock.calls[0];
+    expect(sql.values).toEqual([officerId, ...ids]);
+    expect(sql.text).toContain('l."loanOfficerId" = $1');
+    expect(sql.text).toContain('right(regexp_replace(l."loanNumber"');
+    expect(report?.purposeExamples?.map(row => row.ending)).toEqual(['1231','1232','1233','1236','1237','1238']);
+    expect(report?.purposeExamples?.[0]).toEqual({
+      initials: 'TM', ending: '1231', date: '05/31/2026', purpose: 'Cash out', type: 'VA',
+    });
+    expect(report?.programs).toEqual([{ label: 'Unspecified', count: 8 }]);
+    expect(JSON.stringify(report)).not.toMatch(/private-task|current-officer/);
+    expect((await getTaskLoanSummary(UserRole.ADMIN_III, officerId))?.purposeExamples).toBeUndefined();
+  });
+
+  it('omits unowned, unmasked and populated loans, and never guesses a conflicting purpose', async () => {
+    findLoans.mockResolvedValue([
+      loan(1, 'Purchase', 0, 'a'), loan(1, null, 0, 'b', 'c'), loan(1, null, 0, 'd'),
+      loan(1, null, 0, 'e'), loan(1, null, 0, 'f'), loan(1, null, 0, 'g'),
+    ]);
+    const sample = { initials: 'TM', createdAt: new Date('2026-07-04T20:00:00Z'), ending: '0111' };
+    readTypes.mockResolvedValue([
+      { ...sample, id: 'a' }, { ...sample, id: 'b', submittedProgram: 'Purchase' },
+      { ...sample, id: 'c', submittedProgram: 'Streamline', createdAt: new Date('2026-06-29T12:00:00Z') },
+      { id: 'd', initials: null, ending: null, createdAt: null },
+      { ...sample, id: 'e', ending: '12345678' }, { ...sample, id: 'f', initials: 'Taylor' },
+      { ...sample, id: 'g', submittedProgram: 'private details', ending: '0222' },
+    ]);
+    const summary = await getTaskLoanSummary(UserRole.LOAN_OFFICER, officerId);
+    expect(summary?.purposeExamples).toEqual([
+      { initials: 'TM', ending: '0111', date: '06/29/2026', purpose: null, type: 'Unspecified' },
+      { initials: 'TM', ending: '0222', date: '07/04/2026', purpose: null, type: 'Unspecified' },
+    ]);
+  });
+
+  it('bounds parameters and keeps the existing report if a later batch fails', async () => {
+    findLoans.mockResolvedValue([loan(100, 'Purchase', 1, ...Array.from({ length: 2001 }, (_, i) => String(i)))]);
+    readTypes.mockResolvedValueOnce([{ id: '0', submittedType: 'VA' }]).mockRejectedValueOnce(new Error('unavailable'));
+    const summary = await getTaskLoanSummary(UserRole.MANAGER, officerId);
+    expect(readTypes.mock.calls.map(([sql]) => sql.values.length)).toEqual([2000, 1]);
+    expect(summary).toMatchObject({ totalLoans: 1, totalVolume: 100, types: [], programs: [{ label: 'Purchase', count: 1 }] });
   });
 });

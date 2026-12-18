@@ -5,6 +5,7 @@ import { isPilotLeadershipRole } from './pilotLeadership';
 import { getTaskBucketSpecsForRole } from './taskBucketQueries';
 
 type LoanGroup = { label: string; count: number };
+type PurposeExample = { initials: string; ending: string; date: string; purpose: string | null; type: string };
 
 export type TaskLoanSummary = {
   totalLoans: number;
@@ -15,7 +16,9 @@ export type TaskLoanSummary = {
   averageAmount: number | null;
   loansWithAmount: number;
   programs: LoanGroup[];
+  types: LoanGroup[];
   amounts: LoanGroup[];
+  purposeExamples?: PurposeExample[];
 };
 
 // Shared test submissions can use real loans. Exclude the request and its
@@ -83,19 +86,128 @@ const bands = [
   { label: '$1M+', upper: Infinity },
 ];
 
-type SummaryRow = { amount: Prisma.Decimal; program: string | null; _count: { tasks: number } };
+type SummaryRow = {
+  amount: Prisma.Decimal;
+  program: string | null;
+  _count: { tasks: number };
+  tasks: { id: string }[];
+};
 
-function summarize(loans: SummaryRow[]): TaskLoanSummary {
+type Evidence = {
+  id: string;
+  submittedType: string | null;
+  pipelineType: string | null;
+  // Only selected for the active loan officer's own missing-purpose loans.
+  initials?: string | null;
+  ending?: string | null;
+  createdAt?: Date;
+  submittedProgram?: string | null;
+};
+
+/** Never load whole submission JSON, loan numbers or borrower names into the report. */
+async function readEvidence(loans: SummaryRow[], officerId: string | null) {
+  const ids = loans.flatMap(loan => loan.tasks.map(task => task.id));
+  const byTask = new Map<string, Evidence>();
+  // Match the exact authorized tasks, including the report's test exclusions.
+  // Only accept a pipeline field from its own visible source request.
+  const ownership = officerId ? Prisma.sql`
+    LEFT JOIN "Loan" l ON l.id = t."loanId" AND l."loanOfficerId" = ${officerId}
+      AND COALESCE(l.program, '') !~ '[^[:space:]-]'
+  ` : Prisma.empty;
+  const exampleFields = officerId ? Prisma.sql`,
+    CASE WHEN l.id IS NOT NULL THEN upper(
+      left(COALESCE(NULLIF(btrim(l."borrowerFirstName"), ''), btrim(l."borrowerName")), 1) ||
+      left(COALESCE(NULLIF(btrim(l."borrowerLastName"), ''),
+        CASE WHEN btrim(l."borrowerName") LIKE '% %' THEN split_part(btrim(l."borrowerName"), ' ', -1) ELSE '' END), 1)
+    ) END AS initials,
+    right(regexp_replace(l."loanNumber", '[^0-9]', '', 'g'), 4) AS ending,
+    CASE WHEN l.id IS NOT NULL THEN t."createdAt" END AS "createdAt",
+    CASE WHEN l.id IS NOT NULL THEN t."submissionData"->>'loanProgram' END AS "submittedProgram"
+  ` : Prisma.empty;
+  for (let i = 0; i < ids.length; i += 2000) {
+    const rows = await prisma.$queryRaw<Evidence[]>(Prisma.sql`
+      SELECT t.id, t."submissionData"->>'loanType' AS "submittedType", p."loanType" AS "pipelineType"
+      ${exampleFields}
+      FROM "Task" t
+      LEFT JOIN "ProcessingPipelineLoan" p ON p."sourceTaskId" = t.id AND p."loanId" = t."loanId"
+      ${ownership}
+      WHERE t.id IN (${Prisma.join(ids.slice(i, i + 2000))})
+    `);
+    for (const row of rows) byTask.set(row.id, row);
+  }
+  return byTask;
+}
+
+// The form stores loanType separately from loanProgram (purpose). Also accept
+// legacy spellings used by pipeline backfills, without returning free text.
+function typeLabel(raw: string | null) {
+  switch (raw?.toLowerCase().replace(/[^a-z0-9]/g, '')) {
+    case 'conventional': case 'conv': return 'Conventional';
+    case 'fha': case 'fhastreamline': return 'FHA';
+    case 'va': case 'vacashout': case 'vairrrl': case 'irrrl': return 'VA';
+    case 'usda': case 'usdard': case 'ruraldevelopment': return 'USDA';
+    case 'heloc': case 'homeequitylineofcredit': return 'HELOC';
+    case 'heloan': case 'homeequityloan': return 'HELOAN';
+    case 'nonqm': case 'cashoutnonqm': return 'Non-QM';
+    case 'reverse': case 'reversemortgage': case 'hecm': return 'Reverse';
+    case undefined: case '': case 'na': case 'unknown': case 'unspecified': return null;
+    default: return 'Other';
+  }
+}
+
+function loanType(rows: Evidence[]) {
+  const submitted = new Set<string>();
+  for (const row of rows) {
+    const current = typeLabel(row.pipelineType);
+    if (current) return current;
+    const request = typeLabel(row.submittedType);
+    if (request) submitted.add(request);
+  }
+  return submitted.size === 1 ? [...submitted][0] : 'Unspecified';
+}
+
+const pacific = new Intl.DateTimeFormat('en-US', {
+  timeZone: 'America/Los_Angeles', month: '2-digit', day: '2-digit', year: 'numeric',
+});
+
+function purposeExample(rows: Evidence[], type: string) {
+  const owned = rows.filter(row => row.createdAt && row.initials && row.ending);
+  const { initials, ending } = owned[0] ?? {};
+  if (!initials || !/^[A-Z]{1,2}$/.test(initials) || !ending || !/^\d{4}$/.test(ending)) return null;
+  const first = Math.min(...owned.map(row => row.createdAt!.getTime()));
+  const labels = new Set(owned.map(row => programLabel(row.submittedProgram ?? null)));
+  labels.delete('Unspecified');
+  const purpose = labels.size === 1 && !labels.has('Other') ? [...labels][0] : null;
+  return { first, example: { initials, ending, date: pacific.format(first), purpose, type } };
+}
+
+function ranked(counts: Map<string, number>): LoanGroup[] {
+  return Array.from(counts, ([label, count]) => ({ label, count }))
+    .sort((a, b) => b.count - a.count || a.label.localeCompare(b.label));
+}
+
+function summarize(loans: SummaryRow[], byTask: Map<string, Evidence> | null, officer: boolean): TaskLoanSummary {
   let openLoans = 0;
   let loansWithAmount = 0;
   let totalCents = 0;
   const programs = new Map<string, number>();
+  const types = new Map<string, number>();
+  const examples: { first: number; example: PurposeExample }[] = [];
   const amounts = bands.map(({ label }) => ({ label, count: 0 }));
 
   for (const loan of loans) {
     if (loan._count.tasks > 0) openLoans++;
     const label = programLabel(loan.program);
     programs.set(label, (programs.get(label) ?? 0) + 1);
+    if (byTask) {
+      const rows = loan.tasks.map(task => byTask.get(task.id)).filter((row): row is Evidence => !!row);
+      const type = loanType(rows);
+      types.set(type, (types.get(type) ?? 0) + 1);
+      if (officer && label === 'Unspecified') {
+        const match = purposeExample(rows, type);
+        if (match) examples.push(match);
+      }
+    }
 
     const amount = Number(loan.amount);
     if (!Number.isFinite(amount) || amount <= 0) continue;
@@ -104,6 +216,8 @@ function summarize(loans: SummaryRow[]): TaskLoanSummary {
     amounts[bands.findIndex(band => amount < band.upper)].count++;
   }
 
+  examples.sort((a, b) => a.first - b.first || a.example.ending.localeCompare(b.example.ending));
+  const sample = examples.length <= 6 ? examples : [...examples.slice(0, 3), ...examples.slice(-3)];
   return {
     totalLoans: loans.length,
     openLoans,
@@ -111,8 +225,9 @@ function summarize(loans: SummaryRow[]): TaskLoanSummary {
     totalVolume: loansWithAmount ? totalCents / 100 : null,
     averageAmount: loansWithAmount ? Math.round(totalCents / loansWithAmount) / 100 : null,
     loansWithAmount,
-    programs: Array.from(programs, ([label, count]) => ({ label, count }))
-      .sort((a, b) => b.count - a.count || a.label.localeCompare(b.label)),
+    programs: ranked(programs),
+    types: ranked(types),
+    ...(sample.length ? { purposeExamples: sample.map(row => row.example) } : {}),
     amounts,
   };
 }
@@ -123,17 +238,20 @@ export async function getTaskLoanSummary(role: UserRole, userId: string): Promis
   if (!scopes) return null;
 
   try {
-    // Query loans once, not task pages. Multiple requests on either desk
-    // contribute one loan and one amount, with no borrower or task payload.
+    // Each loan contributes once, regardless of desk or pagination.
     const loans = await prisma.loan.findMany({
       where: { tasks: { some: scopes.all } },
       select: {
         amount: true,
         program: true,
+        tasks: { where: scopes.all, select: { id: true } },
         _count: { select: { tasks: { where: scopes.open } } },
       },
     });
-    return summarize(loans);
+    const officer = role === UserRole.LOAN_OFFICER;
+    // If any batch fails, keep the original report with no partial breakdown.
+    const byTask = await readEvidence(loans, officer ? userId : null).catch(() => null);
+    return summarize(loans, byTask, officer);
   } catch {
     // Optional report. A query failure must never disable task queues or
     // imply that the user has no loans.
