@@ -22,7 +22,7 @@ export const pilotIdentitySelect = {
   secondaryLoanOfficer: { select: { id: true, name: true, email: true } },
 } satisfies Prisma.LoanSelect;
 
-type Projection = {
+export type Projection = {
   pipelineId: string;
   ariveLoanId: string;
   ariveGuid: string | null;
@@ -40,6 +40,11 @@ type Projection = {
   projectionVersion: number;
   pilotRefreshHold?: AriveSyncView['pilotRefreshHold'] | null;
   reviewConnectionCurrent?: boolean;
+  lastIntervalMs?: number | null;
+  everFunded?: boolean;
+  failureCount?: number;
+  hasAttestation?: boolean;
+  baseRateLockRequestedAt?: string | null;
   snapshot: Prisma.JsonValue;
   notes?: Prisma.JsonValue;
 };
@@ -57,7 +62,7 @@ function currentReviewEvidence(loan: AriveLoanIdentity, projection: Projection) 
   return projection.reviewConnectionCurrent === true && pilotLinkMatches(loan, projection);
 }
 
-const managedPipelineFields = [
+export const managedPipelineFields = [
   'sheet',
   'pipelineStatus',
   'statusChangedAt',
@@ -91,7 +96,7 @@ const managedPipelineFields = [
   'movedAt',
   'archivedAt',
 ] as const;
-const managedLoanFields = [
+export const managedLoanFields = [
   'borrowerName',
   'borrowerFirstName',
   'borrowerLastName',
@@ -173,7 +178,11 @@ export function pilotSyncView(loan: AriveLoanIdentity, projection: Projection | 
 }
 
 /** The manifest needs only routing, filters and identity. Avoid sending 1003s, notes or raw source responses through the grid. */
-export async function readPilotProjections(ids: string[], detail: boolean | 'noteEvidence' | 'coverage' = false) {
+export async function readPilotProjections(
+  ids: string[],
+  detail: boolean | 'noteEvidence' | 'coverage' | 'readiness' = false,
+  client: Pick<Prisma.TransactionClient, '$queryRaw'> = prisma,
+) {
   if (!ids.length) return new Map<string, Projection>();
   const full = detail === true;
   const snapshot =
@@ -186,7 +195,10 @@ export async function readPilotProjections(ids: string[], detail: boolean | 'not
     'source', jsonb_build_object('stage', "sourceStage", 'stageLabel', "snapshot"#>'{source,stageLabel}', 'stageDate', "snapshot"#>'{source,stageDate}'))`;
   // Start from the requested IDs so a newly submitted loan can report its actual
   // admission state before the scheduled worker creates its first projection.
-  const rows = await prisma.$queryRaw<Projection[]>`WITH capacity AS (
+  const readiness = detail === 'readiness' ? Prisma.sql`, "lastIntervalMs", "everFunded", "failureCount",
+    jsonb_typeof("borrowerAttestation")='object' AS "hasAttestation",
+    "snapshot"->>'baseRateLockRequestedAt' AS "baseRateLockRequestedAt"` : Prisma.empty;
+  const rows = await client.$queryRaw<Projection[]>`WITH capacity AS (
     SELECT "enabled", "cohortLimit" IS NOT NULL AND "cohortLimit" <= (
       SELECT count(*) FROM "PilotAriveProjection" WHERE "enrollmentStatus"='VERIFIED'
         OR ("leaseToken" IS NOT NULL AND "leaseUntil">CURRENT_TIMESTAMP)
@@ -208,7 +220,7 @@ export async function readPilotProjections(ids: string[], detail: boolean | 'not
         )
         ELSE FALSE END)
       THEN 'REVIEW' ELSE COALESCE("enrollmentStatus",'PENDING') END AS "enrollmentStatus","enrollmentIssue","sourceStage","sheet","archivedAt",
-    "lastError","collectedAt","lastAttemptAt","nextAttemptAt","manualRefreshRequestedAt","projectionVersion", ${snapshot} AS "snapshot" ${full ? Prisma.sql`, "notes"` : Prisma.empty}
+    "lastError","collectedAt","lastAttemptAt","nextAttemptAt","manualRefreshRequestedAt","projectionVersion", ${snapshot} AS "snapshot" ${full ? Prisma.sql`, "notes"` : Prisma.empty} ${readiness}
     FROM unnest(ARRAY[${Prisma.join(ids)}]::text[]) AS requested(id)
     LEFT JOIN "PilotAriveProjection" ON "pipelineId"=requested.id LEFT JOIN capacity ON TRUE
     LEFT JOIN "AriveIntegrationConfig" connection ON connection."id"='company'`;

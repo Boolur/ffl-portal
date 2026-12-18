@@ -1,6 +1,8 @@
 import { timingSafeEqual } from 'node:crypto';
 import { NextResponse } from 'next/server';
 import { runDueArivePipelineSyncs } from '@/lib/arivePipelineSync';
+import { pilotOwnsAriveFeed } from '@/lib/ariveRollout';
+import { prisma } from '@/lib/prisma';
 
 export const maxDuration = 240;
 export const dynamic = 'force-dynamic';
@@ -15,6 +17,9 @@ export async function GET(request: Request) {
   // Preview deployments share neither ownership nor permission to run the production scheduler.
   if (process.env.VERCEL_ENV !== 'production') return NextResponse.json({ success: true, skipped: 'Production schedule only' });
   try {
+    if (await pilotOwnsAriveFeed(prisma)) {
+      return NextResponse.json({ success: true, skipped: 'Pilot owns collection', checked: 0, succeeded: 0, failed: 0 });
+    }
     // Each worker only claims its own records. A rollout failure must not stop
     // the accepted test-file worker while the new infrastructure is disabled.
     const results = await Promise.all([

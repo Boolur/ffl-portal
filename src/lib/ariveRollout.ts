@@ -1,5 +1,7 @@
 import 'server-only';
 import { Prisma } from '@prisma/client';
+import { ariveRolloutCohortWhere, rolloutLoanSelect, ARIVE_QUIET_INTERVAL_MS } from './ariveSyncScope';
+export { ariveRolloutCohortWhere, rolloutLoanSelect, ARIVE_QUIET_INTERVAL_MS, ARIVE_ACTIVE_INTERVAL_MS } from './ariveSyncScope';
 import { prisma } from './prisma';
 import { AriveError, ariveReadOnlySession } from './ariveClient';
 import { isAriveBudgetReady } from './ariveTransportPrisma';
@@ -11,8 +13,14 @@ export { ariveRolloutEnvironmentEnabled, ariveCanonicalWritesEnabled } from './a
 
 export const ARIVE_ROLLOUT_CONNECTION = 'company';
 export const ARIVE_ROLLOUT_OWNER = 'GENERALIZED';
-export const ARIVE_ACTIVE_INTERVAL_MS = 60_000;
-export const ARIVE_QUIET_INTERVAL_MS = 60 * 60_000;
+
+// Pilot is the sole collector while leadership is evaluating its saved feed.
+// Check ownership at entry and under the operator's lock before publishing.
+export async function pilotOwnsAriveFeed(tx: Pick<Prisma.TransactionClient, 'pilotAriveControl'>) {
+  const pilot = await tx.pilotAriveControl.findUnique({ where: { id: ARIVE_ROLLOUT_CONNECTION }, select: { enabled: true } });
+  return pilot?.enabled === true;
+}
+
 // A deliberately shared test submission can reference an existing real Arive
 // intake. Isolate the portal pipeline record without classifying that Arive
 // account/loan as synthetic or enrolling it for shared writes.
@@ -37,20 +45,7 @@ export async function assertAriveRolloutReady(deps: AriveRolloutDeps = {}, optio
   if (!budget.ready) throw new AriveError(budget.reason || 'Confirm the branch API request allowance before collecting pipeline data.');
   return budget;
 }
-export function ariveRolloutCohortWhere(now: Date): Prisma.ProcessingPipelineLoanWhereInput {
-  return { archivedAt: null, OR: [
-    { sheet: { in: ['PIPELINE', 'RESTRUCTURE'] } },
-    { sheet: 'FUNDING', fundedAt: { gte: new Date(now.getTime() - 90 * 24 * 60 * 60_000) } },
-    // Missing dates need an enrollment exception, not silent exclusion.
-    { sheet: 'FUNDING', fundedAt: null },
-  ] };
-}
 export type AriveRolloutLoanIdentity = AriveLoanIdentity;
-export const rolloutLoanSelect = {
-  id: true, loanNumber: true, borrowerName: true, borrowerFirstName: true, borrowerLastName: true,
-  loanOfficer: { select: { email: true } }, secondaryLoanOfficer: { select: { email: true } },
-  payrollCompRequests: { where: { OR: [{ paidAt: { not: null } }, { status: { in: ['APPROVED', 'PAID'] } }, { fundedImportKey: { not: null } }] }, select: { id: true }, take: 1 },
-} satisfies Prisma.LoanSelect;
 export function verifyAriveRolloutIdentity(details: unknown, loan: AriveRolloutLoanIdentity, saved?: { ariveGuid?: string | null; verifiedOriginatorEmail?: string | null }) {
   const match = inspectAriveLoanIdentity(details, loan, saved);
   if (match.issues.includes('LOAN_NUMBER') || match.issues.includes('GUID')) throw new AriveError('The Arive loan number or permanent identity does not match this portal file.');
@@ -81,6 +76,7 @@ export async function enrollAriveRolloutBatch(deps: AriveRolloutDeps = {}, optio
   if (!ariveRolloutEnvironmentEnabled()) return { scanned: 0, verified: 0, review: 0, skipped: true };
   const control = await db.ariveRolloutControl.findUnique({ where: { id: ARIVE_ROLLOUT_CONNECTION } });
   if (!control?.collectionEnabled || !control.enrollmentEnabled && !options.pipelineId || !control.enabledById) return { scanned: 0, verified: 0, review: 0, skipped: true };
+  if (await pilotOwnsAriveFeed(db)) return { scanned: 0, verified: 0, review: 0, skipped: true };
   await assertAriveRolloutReady(deps);
   // New submissions must not wait for the UUID cursor to wrap through older
   // exceptions. Keep this lane small and alternate it with the normal cursor.
@@ -131,6 +127,7 @@ export async function enrollAriveRolloutBatch(deps: AriveRolloutDeps = {}, optio
     else if (!/^\d{1,15}$/.test(row.loan.loanNumber)) enrollmentIssue = 'This portal loan has no confirmed numeric Arive loan number.';
     else {
       try {
+        if (await pilotOwnsAriveFeed(db)) { deferCandidate(); break; }
         const api = await (deps.session || ariveReadOnlySession)();
         const found = await api(`/loans?searchField=DISPLAY_ID&searchValue=${encodeURIComponent(row.loan.loanNumber)}&limit=100&offset=0`);
         if (!Array.isArray(found.rows) || found.rows.length >= 100
@@ -146,6 +143,7 @@ export async function enrollAriveRolloutBatch(deps: AriveRolloutDeps = {}, optio
         if (matches[0].sysGUID == null || matches[0].sysGUID === '') throw new AriveError('The exact Arive loan match is missing its permanent sysGUID. The link remains unverified.');
         if (typeof matches[0].sysGUID !== 'string' || !/^[a-zA-Z0-9-]{1,100}$/.test(matches[0].sysGUID)) throw new AriveError('The exact Arive loan match has an invalid permanent sysGUID. The link remains unverified.');
         if (await isArivePracticeFile(db, row.loan.loanNumber, matches[0].sysGUID)) { status = 'EXCLUDED'; enrollmentIssue = 'This file is registered for isolated practice.'; }
+        else if (await pilotOwnsAriveFeed(db)) { deferCandidate(); break; }
         else { match = verifyAriveRolloutIdentity(await api(`/loans/${encodeURIComponent(matches[0].sysGUID)}`), row.loan); status = 'VERIFIED'; }
       } catch (error) {
         // A busy shared transport or exhausted allowance did not verify this
@@ -156,6 +154,7 @@ export async function enrollAriveRolloutBatch(deps: AriveRolloutDeps = {}, optio
     }
     const saved = await db.$transaction(async tx => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('arive-rollout:company'))`;
+      if (await pilotOwnsAriveFeed(tx)) return false;
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`arive-pipeline:${row.id}`}))`;
       const liveControl = await tx.ariveRolloutControl.findUnique({ where: { id: ARIVE_ROLLOUT_CONNECTION } });
       const current = await tx.processingPipelineLoan.findUnique({ where: { id: row.id, ...canonicalAriveSource }, include: { loan: { select: rolloutLoanSelect }, ariveSync: true } });

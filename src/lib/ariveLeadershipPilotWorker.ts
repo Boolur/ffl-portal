@@ -3,7 +3,8 @@ import { randomUUID } from 'node:crypto';
 import { setTimeout as wait } from 'node:timers/promises';
 import { Prisma } from '@prisma/client';
 import { prisma } from './prisma';
-import { AriveError, ariveLeadershipPilotReadSession, readAriveNotes } from './ariveClient';
+import { AriveError, ariveLeadershipPilotReadSession } from './ariveClient';
+import { collectAriveLoan } from './ariveSyncCollection';
 import { AriveTransportError } from './ariveTransport';
 import { ariveRolloutCohortWhere, ariveRolloutJson, rolloutLoanSelect, stableAriveValue } from './ariveRollout';
 import { jsonRecord } from './ariveSyncState';
@@ -576,47 +577,49 @@ async function collect(db: typeof prisma, job: Claim, options: Options) {
       excluded = true;
       throw new PilotMatchReview('Registered practice file.');
     }
-    const path = `/loans/${encodeURIComponent(guid)}`;
-    const details = await api(path);
-    const sourceModifiedAt = parseArivePipelineDate(jsonRecord(details).modifiedDateTime);
-    if (validOld && sourceModifiedAt && row.sourceModifiedAt && sourceModifiedAt < row.sourceModifiedAt)
-      throw new Error('REGRESSED');
-    if (row.collectedAt && isMiddleNamePilotLink(row.identityHash) && number === row.ariveLoanId && guid !== row.ariveGuid)
-      throw new PilotMatchReview('The permanent Arive file ID for the previously corroborated loan changed.');
-    if (reviewReceipt?.state === 'REQUESTED') {
-      proposal = proposeFileReview(reviewReceipt, loan, scope, details, guid, clock());
-      throw new PilotMatchReview(proposal ? 'Private Pilot evidence collected. Awaiting match review.' : 'The Pilot review request expired or changed.');
-    }
-    if (reviewReceipt) {
-      const reviewed = reviewedSourceLoan(reviewReceipt, loan, scope, details, guid);
-      if (!reviewed) throw new PilotMatchReview('The reviewed borrower, branch or originator evidence changed.');
-      linkedLoan = { ...linkedLoan, borrowerFirstName: reviewed.borrowerFirstName, borrowerLastName: reviewed.borrowerLastName,
-        loanOfficer: { ...linkedLoan.loanOfficer, email: reviewed.loanOfficer.email },
-        secondaryLoanOfficer: reviewed.secondaryLoanOfficer ? linkedLoan.secondaryLoanOfficer : null };
-    }
-    const legacyAttestation = reviewReceipt ? null : row.borrowerAttestation;
-    const proof = !reviewReceipt && (corrected || candidate) ? verifyPilotAriveCandidate(linkedLoan, details, guid, { previouslyVerified: !!validOld }) : null;
-    if (proof && !proof.matched) throw new PilotMatchReview(pilotLinkIssue(proof.reason));
-    const { identity, middleName, expected, evidenceIssues } = inspectPilotBorrower(details, linkedLoan, {
-      ariveGuid: guid,
-      verifiedOriginatorEmail: pinned?.verifiedOriginatorEmail,
-    }, { record: legacyAttestation, scope });
-    if (identity.issues.length === 1 && identity.issues[0] === 'BORROWER_NAME') {
-      checkedBorrowerEvidence = true;
-      const explanation = evidenceIssues.map(issue => issue[0].toUpperCase() + issue.slice(1) + '.').join(' ');
-      throw new PilotMatchReview(`The borrower name differs. ${explanation}`);
-    }
-    if (identity.issues.length) throw new PilotMatchReview('The permanent Arive ID, loan number, or assigned originator did not verify the link.');
-    if (middleName && row.collectedAt && isMiddleNamePilotLink(row.identityHash) && row.ariveLoanId === number) {
-      const linked = jsonRecord(jsonRecord(row.snapshot).canonicalLoan);
-      if (expected !== normalizeAriveIdentity(`${linked.borrowerFirstName ?? ''} ${linked.borrowerLastName ?? ''}`))
-        throw new PilotMatchReview('The primary borrower on the previously corroborated Arive file changed.');
-    }
-    const trackers = await api(`${path}/trackers`);
-    const notes = await readAriveNotes(guid, api);
-    if (stableAriveValue(details) !== stableAriveValue(await api(path)))
-      throw new PilotSourceChanged('Arive loan details changed during this read. The last complete snapshot was retained.');
     const permanentGuid = guid;
+    const verify = (details: unknown) => {
+      const sourceModifiedAt = parseArivePipelineDate(jsonRecord(details).modifiedDateTime);
+      if (validOld && sourceModifiedAt && row.sourceModifiedAt && sourceModifiedAt < row.sourceModifiedAt)
+        throw new Error('REGRESSED');
+      if (row.collectedAt && isMiddleNamePilotLink(row.identityHash) && number === row.ariveLoanId && permanentGuid !== row.ariveGuid)
+        throw new PilotMatchReview('The permanent Arive file ID for the previously corroborated loan changed.');
+      if (reviewReceipt?.state === 'REQUESTED') {
+        proposal = proposeFileReview(reviewReceipt, loan, scope, details, permanentGuid, clock());
+        throw new PilotMatchReview(proposal ? 'Private Pilot evidence collected. Awaiting match review.' : 'The Pilot review request expired or changed.');
+      }
+      if (reviewReceipt) {
+        const reviewed = reviewedSourceLoan(reviewReceipt, loan, scope, details, permanentGuid);
+        if (!reviewed) throw new PilotMatchReview('The reviewed borrower, branch or originator evidence changed.');
+        linkedLoan = { ...linkedLoan, borrowerFirstName: reviewed.borrowerFirstName, borrowerLastName: reviewed.borrowerLastName,
+          loanOfficer: { ...linkedLoan.loanOfficer, email: reviewed.loanOfficer.email },
+          secondaryLoanOfficer: reviewed.secondaryLoanOfficer ? linkedLoan.secondaryLoanOfficer : null };
+      }
+      const legacyAttestation = reviewReceipt ? null : row.borrowerAttestation;
+      const proof = !reviewReceipt && (corrected || candidate) ? verifyPilotAriveCandidate(linkedLoan, details, permanentGuid, { previouslyVerified: !!validOld }) : null;
+      if (proof && !proof.matched) throw new PilotMatchReview(pilotLinkIssue(proof.reason));
+      const { identity, middleName, expected, evidenceIssues } = inspectPilotBorrower(details, linkedLoan, {
+        ariveGuid: permanentGuid,
+        verifiedOriginatorEmail: pinned?.verifiedOriginatorEmail,
+      }, { record: legacyAttestation, scope });
+      if (identity.issues.length === 1 && identity.issues[0] === 'BORROWER_NAME') {
+        checkedBorrowerEvidence = true;
+        const explanation = evidenceIssues.map(issue => issue[0].toUpperCase() + issue.slice(1) + '.').join(' ');
+        throw new PilotMatchReview(`The borrower name differs. ${explanation}`);
+      }
+      if (identity.issues.length) throw new PilotMatchReview('The permanent Arive ID, loan number, or assigned originator did not verify the link.');
+      if (middleName && row.collectedAt && isMiddleNamePilotLink(row.identityHash) && row.ariveLoanId === number) {
+        const linked = jsonRecord(jsonRecord(row.snapshot).canonicalLoan);
+        if (expected !== normalizeAriveIdentity(`${linked.borrowerFirstName ?? ''} ${linked.borrowerLastName ?? ''}`))
+          throw new PilotMatchReview('The primary borrower on the previously corroborated Arive file changed.');
+      }
+      return { sourceModifiedAt, proof, middleName, legacyAttestation };
+    };
+    const { details, trackers, notes, identity } = await collectAriveLoan({
+      guid: permanentGuid, read: api, verify,
+      sourceChanged: () => new PilotSourceChanged('Arive loan details changed during this read. The last complete snapshot was retained.'),
+    });
+    const { sourceModifiedAt, proof, middleName, legacyAttestation } = identity;
     const project = (current: PilotFile, now: Date) => {
       const projected = leadershipPilotProjection({
         current: current.pipeline,

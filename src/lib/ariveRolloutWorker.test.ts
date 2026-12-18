@@ -50,6 +50,7 @@ function harness() {
   const mutate = (target: object, data: Data) => { for (const [key, value] of Object.entries(data)) (target as Data)[key] = value && typeof value === 'object' && 'increment' in value ? Number((target as Data)[key]) + Number(value.increment) : clone(value); };
   const client = {
     $executeRaw: vi.fn().mockResolvedValue(1),
+    pilotAriveControl: { findUnique: vi.fn(async () => ({ enabled: false })) },
     ariveRolloutControl: { findUnique: vi.fn(async () => clone(store.control)), updateMany: vi.fn(async ({ data }: { data: Data }) => { mutate(store.control, data); return { count: 1 }; }) },
     arivePracticeLoan: { findFirst: vi.fn(async () => store.practice ? { ariveLoanId: store.sync.ariveLoanId } : null) },
     processingPipelineLoan: {
@@ -134,6 +135,53 @@ function enrollmentLanes() {
 afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 describe('generalized worker isolation and atomic application', () => {
+  it('leaves scheduled, inline and enrollment reads to the active Pilot collector', async () => {
+    const h = harness();
+    h.client.pilotAriveControl.findUnique.mockResolvedValue({ enabled: true });
+    expect(await h.run()).toMatchObject({ skipped: true });
+    expect(await runDueAriveRolloutSyncs(h.deps)).toEqual({ checked: 0, succeeded: 0, failed: 0 });
+    expect(await enrollAriveRolloutBatch(h.deps)).toMatchObject({ scanned: 0, verified: 0, skipped: true });
+    expect(h.session).not.toHaveBeenCalled();
+    expect(h.client.arivePipelineSync.update).not.toHaveBeenCalled();
+    expect(h.client.arivePipelineSync.upsert).not.toHaveBeenCalled();
+    expect(h.client.processingPipelineLoan.updateMany).not.toHaveBeenCalled();
+  });
+  it('refuses a claim if ownership changes after preflight or cannot be determined', async () => {
+    const h = harness();
+    h.client.pilotAriveControl.findUnique.mockResolvedValueOnce({ enabled: false }).mockResolvedValue({ enabled: true });
+    expect(await h.run()).toMatchObject({ skipped: true });
+    h.client.pilotAriveControl.findUnique.mockRejectedValueOnce(new Error('control unavailable'));
+    await expect(h.run()).rejects.toThrow('control unavailable');
+    expect(h.client.arivePipelineSync.update).not.toHaveBeenCalled();
+    expect(h.session).not.toHaveBeenCalled();
+  });
+  it('does not enroll a newly discovered file if Pilot takes ownership during verification', async () => {
+    const h = enrollmentLanes();
+    h.cursorRows.mockResolvedValueOnce([h.candidate('new', '99999123', true)]);
+    const read = h.api.getMockImplementation()!;
+    h.api.mockImplementation(async path => {
+      const result = await read(path);
+      if (!path.includes('?')) h.client.pilotAriveControl.findUnique.mockResolvedValue({ enabled: true });
+      return result;
+    });
+    expect(await enrollAriveRolloutBatch(h.deps)).toMatchObject({ verified: 0, review: 0 });
+    expect(h.api).toHaveBeenCalledTimes(2);
+    expect(h.client.arivePipelineSync.upsert).not.toHaveBeenCalled();
+  });
+  it.each(['reading', 'publishing'])('discards a staff read when Pilot takes ownership during %s', async phase => {
+    const h = harness();
+    const requestedAt = date('2026-11-12T19:59:00Z');
+    h.store.sync.manualRefreshRequestedAt = requestedAt;
+    const activate = () => h.client.pilotAriveControl.findUnique.mockResolvedValue({ enabled: true });
+    if (phase === 'publishing') h.beforeApply(activate);
+    else h.api.mockImplementationOnce(async () => { activate(); return clone(h.remote.details); });
+    expect(await h.run()).toMatchObject({ skipped: true });
+    expect(h.api).toHaveBeenCalledTimes(phase === 'publishing' ? 4 : 1);
+    expect(h.store.sync).toMatchObject({ manualRefreshRequestedAt: requestedAt, leaseToken: null, leaseUntil: null, failureCount: 0, collectedAt: null });
+    expect(h.client.processingPipelineLoan.updateMany).not.toHaveBeenCalled();
+    expect(h.client.ariveLoanNotes.upsert).not.toHaveBeenCalled();
+    expect(h.client.auditLog.create).not.toHaveBeenCalled();
+  });
   it('is off by default and never claims legacy-owned rows', async () => {
     const h = harness(); vi.stubEnv('ARIVE_ROLLOUT_ENABLED', 'false'); expect(await h.run()).toMatchObject({ skipped: true }); expect(h.db.$transaction).not.toHaveBeenCalled();
     vi.stubEnv('ARIVE_ROLLOUT_ENABLED', 'true'); h.store.sync.workerOwner = 'LEGACY'; expect(await h.run()).toMatchObject({ skipped: true }); expect(h.session).not.toHaveBeenCalled();

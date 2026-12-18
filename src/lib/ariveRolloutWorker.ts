@@ -2,17 +2,18 @@ import 'server-only';
 import { createHash, randomUUID } from 'node:crypto';
 import { Prisma, type ProcessingPipelineLoan } from '@prisma/client';
 import { prisma } from './prisma';
-import { AriveError, ariveReadOnlySession, readAriveNotes } from './ariveClient';
+import { AriveError, ariveReadOnlySession } from './ariveClient';
+import { collectAriveLoan } from './ariveSyncCollection';
 import { AriveTransportError } from './ariveTransport';
-import { ariveSyncFieldLabel, type AriveSyncIssue } from './ariveSyncTypes';
+import { ariveSyncFieldLabel } from './ariveSyncTypes';
 import { ariveSyncSameValue, ariveSyncValue, jsonRecord, syncConflicts } from './ariveSyncState';
 import { ariveRouteAfterApply, planAriveRolloutSync } from './arivePipelineMapping';
-import { parseAriveStructuredNotes, type AriveStructuredNoteKey, type AriveStructuredNoteSource } from './ariveStructuredNotes';
+import { previousObservation, projectAriveNoteFields } from './ariveSyncFields';
 import { projectAriveApplicationSnapshot } from './ariveApplicationSnapshot';
 import {
   ARIVE_ACTIVE_INTERVAL_MS, ARIVE_QUIET_INTERVAL_MS, ARIVE_ROLLOUT_CONNECTION, ARIVE_ROLLOUT_OWNER,
   ariveCanonicalWritesEnabled, ariveRolloutEnvironmentEnabled, ariveRolloutJson, assertAriveRolloutReady, isArivePracticeFile,
-  rolloutLoanSelect, stableAriveValue, verifyAriveRolloutIdentity, canonicalAriveSource, type AriveRolloutDeps,
+  rolloutLoanSelect, stableAriveValue, verifyAriveRolloutIdentity, canonicalAriveSource, pilotOwnsAriveFeed, type AriveRolloutDeps,
 } from './ariveRollout';
 
 const LEASE_MS = 4 * 60_000;
@@ -22,30 +23,27 @@ const SCHEDULED_WAVE_HEADROOM_MS = 75_000;
 const WORKER_DEADLINE_RETRY_MS = 60_000;
 // Faster successful polling must not shorten the existing failure backoff.
 const RETRY_BASE_MS = 5 * 60_000;
-const noteTargets: Partial<Record<AriveStructuredNoteKey, keyof ProcessingPipelineLoan>> = {
-  pendingItems: 'missingItemsCurrentStatus', scheduledSigning: 'estimatedSigningAt', payoffExpiry: 'payoffExpiresAt',
-};
-function previousObservation(snapshot: Record<string, unknown>) {
-  const trackers = jsonRecord(snapshot.source).trackers;
-  const one = (name: string) => { const matches = Array.isArray(trackers) ? trackers.map(jsonRecord).filter(t => t.name === name) : []; return matches.length === 1 ? matches[0] : {}; };
-  const lock = one('RATE_LOCK').status;
-  const rateLock = lock === 'Locked' ? true : typeof lock === 'string' && ['None', 'Requested', 'Expired', 'Rejected'].includes(lock) ? false : undefined;
-  const appraisal = one('APPRAISAL').status; const needed = jsonRecord(snapshot.managed).appraisalNeeded;
-  return {
-    ...(typeof rateLock === 'boolean' && typeof snapshot.readStartedAt === 'string' ? { rateLock, observedAt: snapshot.readStartedAt } : {}),
-    ...(typeof appraisal === 'string' && typeof needed === 'boolean' ? { appraisal: { status: appraisal, needed } } : {}),
-  };
-}
 function nextInterval(row: Pick<ProcessingPipelineLoan, 'sheet' | 'archivedAt'>) { return row.sheet === 'FUNDING' || row.archivedAt ? ARIVE_QUIET_INTERVAL_MS : ARIVE_ACTIVE_INTERVAL_MS; }
 function hash(value: unknown) { return createHash('sha256').update(stableAriveValue(value)).digest('hex'); }
+
+class PilotTookOwnership extends Error {}
+
+// Serialize claim and publication with Pilot activation, never the external reads.
+// A handoff while a request is in flight discards its result without penalizing
+// the file or consuming its pending manual refresh.
+async function pilotOwnsFeedUnderLock(tx: Prisma.TransactionClient) {
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock_shared(hashtext('arive-leadership-pilot'))`;
+  return pilotOwnsAriveFeed(tx);
+}
 
 /** Owns GENERALIZED rows only. Reads Arive, then atomically applies or collects a preview. */
 export async function syncAriveRolloutLoan(pipelineId: string, deps: AriveRolloutDeps = {}) {
   const db = deps.db || prisma; const clock = deps.now || (() => new Date()); const started = clock(); const token = randomUUID();
-  if (!ariveRolloutEnvironmentEnabled()) return { success: true as const, skipped: true };
+  if (!ariveRolloutEnvironmentEnabled() || await pilotOwnsAriveFeed(db)) return { success: true as const, skipped: true };
   await assertAriveRolloutReady(deps);
   const claimed = await db.$transaction(async tx => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('arive-rollout:company'))`;
+    if (await pilotOwnsFeedUnderLock(tx)) return null;
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`arive-pipeline:${pipelineId}`}))`;
     const control = await tx.ariveRolloutControl.findUnique({ where: { id: ARIVE_ROLLOUT_CONNECTION } });
     if (!control?.collectionEnabled) return null;
@@ -71,24 +69,23 @@ export async function syncAriveRolloutLoan(pipelineId: string, deps: AriveRollou
     const underlying = await (deps.session || ariveReadOnlySession)();
     const api: Awaited<ReturnType<typeof ariveReadOnlySession>> = async (path, body, method) => {
       if (body || method) throw new AriveError('Canonical synchronization only reads from Arive.');
+      if (await pilotOwnsAriveFeed(db)) throw new PilotTookOwnership();
       if (clock().getTime() - started.getTime() > READ_BUDGET_MS) throw new AriveError('Arive refresh exceeded its time budget. The previous applied snapshot was retained.');
       if (deps.deadlineMs && Date.now() >= deps.deadlineMs - 25_000) throw new AriveTransportError('WORKER_DEADLINE', 'This refresh was deferred to the next worker run. The previous complete snapshot was retained.', new Date(clock().getTime() + WORKER_DEADLINE_RETRY_MS));
       return underlying(path);
     };
-    const path = `/loans/${encodeURIComponent(claimed.state.ariveGuid!)}`;
-    const details = await api(path);
-    verifyAriveRolloutIdentity(details, claimed.row.loan, claimed.state);
-    const trackers = await api(`${path}/trackers`);
-    const notes = await readAriveNotes(claimed.state.ariveGuid!, api);
-    const after = await api(path);
-    verifyAriveRolloutIdentity(after, claimed.row.loan, claimed.state);
-    if (stableAriveValue(details) !== stableAriveValue(after)) throw new AriveError('The Arive file changed during this refresh. No partial update was applied.');
+    const verify = (details: unknown) => verifyAriveRolloutIdentity(details, claimed.row.loan, claimed.state);
+    const { details, trackers, notes } = await collectAriveLoan({
+      guid: claimed.state.ariveGuid!, read: api, verify, recheck: verify,
+      sourceChanged: () => new AriveError('The Arive file changed during this refresh. No partial update was applied.'),
+    });
     const modified = jsonRecord(details).modifiedDateTime;
     const previousModified = jsonRecord(claimed.state.snapshot).modifiedDateTime;
     if (typeof modified === 'string' && typeof previousModified === 'string' && Date.parse(modified) < Date.parse(previousModified)) throw new AriveError('Arive returned an older snapshot. The current portal values were retained.');
 
     return await db.$transaction(async tx => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('arive-rollout:company'))`;
+      if (await pilotOwnsFeedUnderLock(tx)) throw new PilotTookOwnership();
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`arive-pipeline:${pipelineId}`}))`;
       const control = await tx.ariveRolloutControl.findUnique({ where: { id: ARIVE_ROLLOUT_CONNECTION } });
       const current = await tx.processingPipelineLoan.findUnique({ where: { id: pipelineId, ...canonicalAriveSource }, include: { ariveSync: true, loan: { select: rolloutLoanSelect } } });
@@ -106,23 +103,13 @@ export async function syncAriveRolloutLoan(pipelineId: string, deps: AriveRollou
       const plan = planAriveRolloutSync({ details, trackers, current: { ...current, previousArive: previousObservation(previousSnapshot) }, now,
         everFunded: state.everFunded || jsonRecord(state.collectedSnapshot).everFunded === true || current.loan.payrollCompRequests.length > 0,
         routingProvenance: state.routingProvenance, generation: state.workerGeneration });
-      const parsed = parseAriveStructuredNotes(notes, jsonRecord(state.fieldSources) as Partial<Record<AriveStructuredNoteKey, AriveStructuredNoteSource>>);
-      const fieldSources = { ...jsonRecord(state.fieldSources) }; const structuredValues = { ...jsonRecord(previousSnapshot.structuredValues) };
-      const patch: Record<string, unknown> = { ...plan.patch };
-      const managed: Record<string, unknown> = { ...jsonRecord(previousSnapshot.managed), ...plan.managed };
-      const issues: AriveSyncIssue[] = plan.issues.filter(issue => !['estimatedSigningAt', 'payoffExpiresAt'].includes(issue.field));
+      const { notePatch, issues, fieldSources, structuredValues } = projectAriveNoteFields({
+        plan, current, notes, priorSources: jsonRecord(state.fieldSources), priorValues: jsonRecord(previousSnapshot.structuredValues),
+      });
+      const patch: Record<string, unknown> = { ...plan.patch, ...notePatch };
+      const managed: Record<string, unknown> = { ...jsonRecord(previousSnapshot.managed), ...plan.managed, ...notePatch };
       // Protect the retained route as well as changed source-owned values.
       managed.pipelineStatus = patch.pipelineStatus ?? current.pipelineStatus; managed.sheet = patch.sheet ?? current.sheet;
-      for (const [key, field] of Object.entries(parsed.fields)) {
-        const target = noteTargets[key as AriveStructuredNoteKey]; if (field.action === 'KEEP') continue;
-        structuredValues[key] = field.action === 'CLEAR' ? null : field.value;
-        if (field.source) fieldSources[key] = field.source;
-        if (target) { const value = field.action === 'CLEAR' ? null : target.endsWith('At') ? new Date(`${field.value}T00:00:00.000Z`) : field.value; patch[target] = value; managed[target] = value; }
-      }
-      for (const issue of parsed.issues) issues.push({ field: noteTargets[issue.field] || issue.field, code: issue.code, message: `${ariveSyncFieldLabel(noteTargets[issue.field] || issue.field)}: ${issue.code.replaceAll('_', ' ').toLowerCase()}. The previous value was retained; correct the source note in Arive.` });
-      const effective = (field: keyof ProcessingPipelineLoan) => field in patch ? patch[field] : current[field];
-      if (['DOCS_OUT', 'DOCS_SIGNED'].includes(plan.source.stage) && !effective('estimatedSigningAt')) issues.push({ field: 'estimatedSigningAt', code: 'MISSING_SIGNING_DATE', message: 'Documents are out/signed, but no valid Scheduled Signing note supplies a date.' });
-      if (effective('payoffStatus') === 'RECEIVED' && !effective('payoffExpiresAt')) issues.push({ field: 'payoffExpiresAt', code: 'MISSING_PAYOFF_EXPIRY', message: 'Payoff is received, but no valid Payoff Expiry note supplies a date.' });
       const changes = Object.entries(patch).filter(([field, value]) => !ariveSyncSameValue(field, (current as unknown as Record<string, unknown>)[field], value));
       const content = { source: plan.source, managed, structuredValues, application: projectAriveApplicationSnapshot(details), modifiedDateTime: typeof modified === 'string' ? modified : null };
       const snapshot = { ...content, readStartedAt: started.toISOString() };
@@ -173,6 +160,10 @@ export async function syncAriveRolloutLoan(pipelineId: string, deps: AriveRollou
         where: { ...owner, manualRefreshRequestedAt: null },
         data: { manualRefreshRequestedAt: claimed.state.manualRefreshRequestedAt },
       });
+      if (error instanceof PilotTookOwnership) {
+        await tx.arivePipelineSync.updateMany({ where: owner, data: { leaseToken: null, leaseUntil: null } });
+        return;
+      }
       await tx.arivePipelineSync.updateMany({ where: owner, data: {
         // A spent invocation budget is local scheduling, not a provider error.
         // Keep any previous failure history without starting exponential backoff.
@@ -181,6 +172,7 @@ export async function syncAriveRolloutLoan(pipelineId: string, deps: AriveRollou
         nextAttemptAt: deferred && error.retryAt && error.retryAt > clock() ? error.retryAt : new Date(clock().getTime() + Math.min(ARIVE_QUIET_INTERVAL_MS, RETRY_BASE_MS * 2 ** Math.min(claimed.state.failureCount, 4))),
       } });
     });
+    if (error instanceof PilotTookOwnership) return { success: true as const, skipped: true };
     return { success: false as const, error: message, deferred, localDeadline };
   }
 }
@@ -189,7 +181,7 @@ export async function runDueAriveRolloutSyncs(deps: AriveRolloutDeps = {}) {
   const db = deps.db || prisma; const now = (deps.now || (() => new Date()))();
   if (!ariveRolloutEnvironmentEnabled()) return { checked: 0, succeeded: 0, failed: 0 };
   const control = await db.ariveRolloutControl.findUnique({ where: { id: ARIVE_ROLLOUT_CONNECTION } });
-  if (!control?.collectionEnabled) return { checked: 0, succeeded: 0, failed: 0 };
+  if (!control?.collectionEnabled || await pilotOwnsAriveFeed(db)) return { checked: 0, succeeded: 0, failed: 0 };
   await assertAriveRolloutReady(deps);
   const deadlineMs = deps.deadlineMs ?? Date.now() + 150_000;
   const attempted: string[] = []; const results: Awaited<ReturnType<typeof syncAriveRolloutLoan>>[] = [];

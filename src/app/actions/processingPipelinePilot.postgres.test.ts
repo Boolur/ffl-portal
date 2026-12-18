@@ -14,6 +14,9 @@ const setup = vi.hoisted(() => {
 });
 const db = new PrismaClient({ datasourceUrl: setup.url || 'postgresql://postgres@127.0.0.1:59183/postgres' });
 vi.mock('next-auth', () => ({ getServerSession: setup.session }));
+vi.mock('server-only', () => ({}));
+vi.mock('@/lib/ariveReadiness', async () => import('../../lib/ariveReadiness'));
+import { getAriveReadiness } from './ariveReadinessActions';
 vi.mock('next/cache', () => ({ unstable_noStore: vi.fn() }));
 vi.mock('@/lib/auth', () => ({ authOptions: {} }));
 vi.mock('@/lib/prisma', () => ({
@@ -133,6 +136,15 @@ describe.skipIf(!setup.url)('isolated Pilot and Standard server actions against 
         ],
       },
     });
+    login(manager);
+    expect(await getAriveReadiness()).toMatchObject({ success: false, denied: true });
+    login(administrator);
+    expect(await getAriveReadiness()).toMatchObject({ success: true, data: {
+      scope: 0, moves: 0, groups: { EXCLUDED: 1 }, rows: [],
+    } });
+    expect(await getAriveReadiness({ group: 'EXCLUDED' })).toMatchObject({ success: true, data: {
+      rows: [{ id: row.id, to: null, changes: [] }],
+    } });
     login(manager);
     expect(await getProcessingPipeline()).toMatchObject({ success: true, rows: [], total: 0 });
     const projected = await getProcessingPipeline({
@@ -257,5 +269,22 @@ describe.skipIf(!setup.url)('isolated Pilot and Standard server actions against 
     expect(await db.pilotAriveProjection.findUnique({ where: { pipelineId: newId } })).toBeNull();
     await db.user.update({ where: { id: admin.id }, data: { pilotViewEnabled: false } });
     expect(await getProcessingBorrowerDetails(newId)).toMatchObject({ success: true, details: { ariveSync: null } });
+    const projected = await db.pilotAriveProjection.findFirstOrThrow({ where: { ariveLoanId: '91500000' } });
+    await db.pilotAriveProjection.update({ where: { pipelineId: projected.pipelineId }, data: {
+      sheet: 'FUNDING', sourceStage: 'LOAN_FUNDED', collectedAt: new Date(),
+      snapshot: { managed: { sheet: 'FUNDING', pipelineStatus: 'FUNDED', fundedAt: '2026-01-30', titleStatus: 'RECEIVED' } },
+    } });
+    const staffBefore = await db.processingPipelineLoan.findUniqueOrThrow({ where: { id: projected.pipelineId } });
+    expect(await getAriveReadiness({ from: 'PIPELINE', to: 'FUNDING' })).toMatchObject({ success: true, data: {
+      active: 11, moves: 1, total: 1, rows: [{ id: projected.pipelineId, group: 'REVIEW', to: 'FUNDING', verified: true }],
+    } });
+    expect(await db.processingPipelineLoan.findUniqueOrThrow({ where: { id: projected.pipelineId } })).toEqual(staffBefore);
+    expect(await db.arivePipelineSync.count()).toBe(0);
+    await db.ariveIntegrationConfig.update({ where: { id: 'company' }, data: { updatedAt: new Date(+connection.updatedAt + 1000) } });
+    expect(await getAriveReadiness({ search: '91500000' })).toMatchObject({ success: true, data: {
+      moves: 0, rows: [{ verified: false, changes: [], to: null }],
+    } });
+    await db.user.update({ where: { id: admin.id }, data: { active: false } });
+    expect(await getAriveReadiness()).toMatchObject({ success: false, denied: true });
   }, 30_000);
 });

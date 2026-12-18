@@ -3,9 +3,10 @@ import type { AriveNote } from './ariveClient';
 import { projectAriveApplicationSnapshot } from './ariveApplicationSnapshot';
 import { inspectAriveLoanIdentity, normalizeAriveIdentity, type AriveLoanIdentity } from './ariveIdentity';
 import { ariveRouteAfterApply, planAriveRolloutSync, type AriveRolloutCurrent, type AriveRolloutPlan } from './arivePipelineMapping';
-import { ARIVE_STRUCTURED_NOTE_KEYS, parseAriveStructuredNotes, type AriveStructuredNoteKey, type AriveStructuredNoteSource } from './ariveStructuredNotes';
+import { ARIVE_STRUCTURED_NOTE_KEYS, type AriveStructuredNoteKey, type AriveStructuredNoteSource } from './ariveStructuredNotes';
+import { previousObservation, projectAriveNoteFields } from './ariveSyncFields';
 import { ariveSyncSameValue, ariveSyncValue, jsonRecord, syncConflicts } from './ariveSyncState';
-import { ariveSyncFieldLabel, type AriveSyncIssue } from './ariveSyncTypes';
+import { ariveSyncFieldLabel } from './ariveSyncTypes';
 
 export type AriveOneTimeApproval = {
   portalLoanId: string; previousLoanNumber: string; ariveLoanId: string; ariveGuid: string;
@@ -48,9 +49,6 @@ const pipelineKeys = new Set([
   'rateLockRequestedById', 'approvedWithConditionsAt', 'fundedAt', 'firstPaymentAt', 'sixthPaymentAt',
   'missingItemsCurrentStatus', 'estimatedSigningAt', 'payoffExpiresAt', 'loanType', 'propertyState', 'lender',
 ]);
-const noteTargets: Partial<Record<AriveStructuredNoteKey, keyof AriveOneTimePipelinePatch>> = {
-  pendingItems: 'missingItemsCurrentStatus', scheduledSigning: 'estimatedSigningAt', payoffExpiry: 'payoffExpiresAt',
-};
 function assert(condition: unknown, code: string): asserts condition { if (!condition) throw new Error(code); }
 function stable(value: unknown): string {
   if (value instanceof Date) return JSON.stringify(value.toISOString());
@@ -60,17 +58,6 @@ function stable(value: unknown): string {
 }
 const digest = (value: unknown) => createHash('sha256').update(stable(value)).digest('hex');
 const plain = <T>(value: T): T => JSON.parse(JSON.stringify(value));
-function previousObservation(snapshot: Record<string, unknown>) {
-  const trackers = jsonRecord(snapshot.source).trackers;
-  const one = (name: string) => { const matches = Array.isArray(trackers) ? trackers.map(jsonRecord).filter(t => t.name === name) : []; return matches.length === 1 ? matches[0] : {}; };
-  const lock = one('RATE_LOCK').status;
-  const rateLock = lock === 'Locked' ? true : typeof lock === 'string' && ['None', 'Requested', 'Expired', 'Rejected'].includes(lock) ? false : undefined;
-  const appraisal = one('APPRAISAL').status; const needed = jsonRecord(snapshot.managed).appraisalNeeded;
-  return {
-    ...(typeof rateLock === 'boolean' && typeof snapshot.readStartedAt === 'string' ? { rateLock, observedAt: snapshot.readStartedAt } : {}),
-    ...(typeof appraisal === 'string' && typeof needed === 'boolean' ? { appraisal: { status: appraisal, needed } } : {}),
-  };
-}
 function previousSources(value: unknown) {
   const out: Partial<Record<AriveStructuredNoteKey, AriveStructuredNoteSource>> = {};
   const source = jsonRecord(value);
@@ -130,30 +117,15 @@ export function planAriveOneTimeReconciliation(input: AriveOneTimeReconciliation
     everFunded: previous?.everFunded === true || jsonRecord(previous?.collectedSnapshot).everFunded === true || input.financialHistoryProtected,
     routingProvenance: previous?.routingProvenance ?? {}, generation: input.generation });
   const notes = normalizedNotes(input.notes);
-  const fieldSources = previousSources(previous?.fieldSources);
-  const parsed = parseAriveStructuredNotes(notes, fieldSources);
   const priorStructured = jsonRecord(previousSnapshot.structuredValues);
-  const structuredValues: Partial<Record<AriveStructuredNoteKey, string | null>> = Object.fromEntries(ARIVE_STRUCTURED_NOTE_KEYS
+  const priorValues: Partial<Record<AriveStructuredNoteKey, string | null>> = Object.fromEntries(ARIVE_STRUCTURED_NOTE_KEYS
     .filter(key => priorStructured[key] === null || typeof priorStructured[key] === 'string').map(key => [key, priorStructured[key]]));
-  const pipelinePatch: AriveOneTimePipelinePatch = { ...plan.patch };
+  const { notePatch, issues, fieldSources, structuredValues } = projectAriveNoteFields({
+    plan, current, notes, priorSources: previousSources(previous?.fieldSources), priorValues,
+  });
+  const pipelinePatch: AriveOneTimePipelinePatch = { ...plan.patch, ...notePatch };
   const priorManaged = Object.fromEntries(Object.entries(jsonRecord(previousSnapshot.managed)).filter(([key]) => pipelineKeys.has(key)));
-  const managed: Record<string, unknown> = { ...priorManaged, ...plan.managed };
-  const issues: AriveSyncIssue[] = plan.issues.filter(issue => !['estimatedSigningAt', 'payoffExpiresAt'].includes(issue.field));
-  for (const [key, field] of Object.entries(parsed.fields)) {
-    if (field.action === 'KEEP') continue;
-    const target = noteTargets[key as AriveStructuredNoteKey];
-    structuredValues[key as AriveStructuredNoteKey] = field.action === 'CLEAR' ? null : field.value;
-    if (field.source) fieldSources[key as AriveStructuredNoteKey] = field.source;
-    if (target) {
-      const value = field.action === 'CLEAR' ? null : target.endsWith('At') ? new Date(`${field.value}T00:00:00.000Z`) : field.value;
-      Object.assign(pipelinePatch, { [target]: value }); managed[target] = value;
-    }
-  }
-  for (const issue of parsed.issues) issues.push({ field: noteTargets[issue.field] || issue.field, code: issue.code,
-    message: `${ariveSyncFieldLabel(noteTargets[issue.field] || issue.field)}: ${issue.code.replaceAll('_', ' ').toLowerCase()}. The previous value was retained; correct the source note in Arive.` });
-  const effective = (field: keyof AriveOneTimeCurrent) => field in pipelinePatch ? (pipelinePatch as Record<string, unknown>)[field] : current[field];
-  if (['DOCS_OUT', 'DOCS_SIGNED'].includes(plan.source.stage) && !effective('estimatedSigningAt')) issues.push({ field: 'estimatedSigningAt', code: 'MISSING_SIGNING_DATE', message: 'Documents are out/signed, but no valid Scheduled Signing note supplies a date.' });
-  if (effective('payoffStatus') === 'RECEIVED' && !effective('payoffExpiresAt')) issues.push({ field: 'payoffExpiresAt', code: 'MISSING_PAYOFF_EXPIRY', message: 'Payoff is received, but no valid Payoff Expiry note supplies a date.' });
+  const managed: Record<string, unknown> = { ...priorManaged, ...plan.managed, ...notePatch };
 
   // Missing/invalid source details do not erase known portal details. The full safe
   // snapshot still shows precisely what Arive supplied, including absent fields.
