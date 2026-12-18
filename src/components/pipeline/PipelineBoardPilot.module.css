@@ -60,6 +60,8 @@
 .content { position: relative; container: milestones / inline-size; }
 /* One continuous stage band above five independently scrolling loan lists. */
 .columns {
+  --bisu-blue: #3e8dc8;
+  --sky: color-mix(in srgb, var(--bisu-blue) 5%, white);
   display: grid;
   grid-template-columns: repeat(5, minmax(0,1fr));
   border: 1px solid var(--line);
@@ -79,33 +81,48 @@
   /* Keep the start of each list aligned when a title wraps or only one list is capped. */
   .column { display: grid; grid-row: span 2; grid-template-rows: subgrid; }
 }
-.column[data-stage="plusOne"]      { --navy: #102b50; --light: #6fe0cb; --accent: #0a7565; --wash: #e5f6f0; }
-.column[data-stage="disclosures"]  { --navy: #123461; --light: #94caff; --accent: #285fb4; --wash: #e9f2ff; }
-.column[data-stage="pendingStp"]   { --navy: #143e70; --light: #7edbed; --accent: #087590; --wash: #e1f5fb; }
-.column[data-stage="processing"]   { --navy: #16467c; --light: #cdbaff; --accent: #6842ac; --wash: #f1ebff; }
-.column[data-stage="fundings"]     { --navy: #18508a; --light: #ffda8c; --accent: #8c5810; --wash: #fff1d8; }
+.column[data-stage="plusOne"]     { --stage: #16b478;          --phase: -6s; --accent: #0a7565; --wash: #e5f6f0; }
+.column[data-stage="disclosures"] { --stage: var(--bisu-blue); --phase: -4s; --accent: #285fb4; --wash: #e9f2ff; }
+.column[data-stage="pendingStp"]  { --stage: #0fc4c6;          --phase: -2s; --accent: #087590; --wash: #e1f5fb; }
+.column[data-stage="processing"]  { --stage: #9261de;          --phase:  0s; --accent: #6842ac; --wash: #f1ebff; }
+.column[data-stage="fundings"]    { --stage: #ff8c28;          --phase: -8s; --accent: #8c5810; --wash: #fff1d8; }
 .bucketHeading {
+  --tip: 12px;
+  --notch: 12px;
   position: relative;
-  padding: 13px var(--gutter) 16px;
-  color: white;
-  background: var(--navy);
+  overflow: clip;
+  isolation: isolate;
+  margin-right: calc(-1 * var(--tip));
+  padding: 13px calc(var(--gutter) + var(--tip)) 16px var(--gutter);
+  color: #164b71;
+  background: color-mix(in srgb, var(--stage) 13%, var(--sky));
+  clip-path: polygon(0 0, calc(100% - var(--tip)) 0, 100% 50%,
+    calc(100% - var(--tip)) 100%, 0 100%, var(--notch) 50%);
 }
-.column + .column .bucketHeading { padding-left: calc(var(--gutter) + 10px); }
-.column:not(:last-child) .bucketHeading::before,
-.column:not(:last-child) .bucketHeading::after {
-  content: '';
-  position: absolute;
-  z-index: 1;
-  inset: 0 auto 0 calc(100% - 1px);
-  width: 14px;
-  background: #6387ae;
-  clip-path: polygon(0 0, 100% 50%, 0 100%);
-  pointer-events: none;
+.column:first-child .bucketHeading { --notch: 0px; }
+.column:last-child .bucketHeading { --tip: 0px; }
+.column + .column .bucketHeading { margin-left: 2px; padding-left: calc(var(--gutter) + 8px); }
+/* The wave travels one stage every two seconds. Only the tint moves. */
+@media (prefers-reduced-motion: no-preference) {
+  .bucketHeading::before {
+    content: '';
+    position: absolute;
+    inset: 0 auto 0 0;
+    width: 400%;
+    z-index: -1;
+    pointer-events: none;
+    background: linear-gradient(90deg, transparent, var(--stage), transparent);
+    opacity: .16;
+    animation: stageFlow 10s linear var(--phase) infinite;
+  }
+  @keyframes stageFlow {
+    from { transform: translateX(-100%); }
+    to { transform: translateX(25%); }
+  }
 }
-.column:not(:last-child) .bucketHeading::after { width: 12px; background: var(--navy); }
 .bucketHeading > div { gap: 8px; min-height: 39px; }
 .bucketHeading h3 { font-size: clamp(14px, 1.04cqw, 17px); font-weight: 630; line-height: 1.22; letter-spacing: -.018em; }
-.bucketHeading > div > span { flex: none; color: var(--light); }
+.bucketHeading > div > span { flex: none; color: var(--accent); }
 .bucketHeading > div > span svg { width: 19px; height: 19px; }
 .bucketHeading > div > strong {
   margin-left: auto;
@@ -115,18 +132,18 @@
   text-align: center;
   padding-inline: 7px;
   border-radius: 30px;
-  background: #ffffff1f;
-  color: white;
+  background: #ffffffc9;
+  color: var(--accent);
   font-weight: 620;
 }
 .bucketHeading dl { display: grid; gap: 7px; margin-top: 10px; }
 .bucketHeading dl div { gap: 3px 9px; flex-wrap: wrap; line-height: 1.26; }
-.bucketHeading dt { color: #c8def6; font-size: 12px; font-weight: 510; }
+.bucketHeading dt { color: #375878; font-size: 12px; font-weight: 510; }
 .bucketHeading dd { font-size: 13px; font-weight: 610; overflow-wrap: anywhere; }
 .bucketHeading dl div:first-child { flex-direction: column; align-items: flex-start; }
 .bucketHeading dl div:first-child dt { font-size: 10.5px; letter-spacing: .085em; font-weight: 630; text-transform: uppercase; }
 .bucketHeading dl div:first-child dd { font-size: clamp(19px, 1.67cqw, 29px); line-height: 1.15; letter-spacing: -.04em; font-weight: 660; }
-.bucketHeading p { margin-top: 8px; font-size: 11px; color: #dcecff; }
+.bucketHeading p { margin-top: 8px; font-size: 11px; color: #375878; }
 .clients {
   flex: 1;
   min-height: 265px;
