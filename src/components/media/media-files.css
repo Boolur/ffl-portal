@@ -129,8 +129,11 @@
 }
 .mf-editor .mf-grid {
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 138px), 1fr));
+  /* Scroll full thumbnail and caption rows instead of compressing the entire album. */
+  grid-auto-rows: max-content;
+  align-content: start;
   gap: 8px;
-  max-height: 335px;
+  max-height: 360px;
   overflow-y: auto;
 }
 .mf-editor .mf-caption .mf-action { color: #677996; }
