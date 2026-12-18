@@ -172,7 +172,6 @@ type TaskBucketsBoardProps = {
   fixedScrollClassName?: string;
   onCollapseSummaryChange?: (summary: { total: number; collapsed: number }) => void;
   enableBatchDelete?: boolean;
-  pilot?: boolean;
 };
 
 export type TaskBucketsBoardHandle = {
@@ -193,7 +192,6 @@ const TaskBucketsBoardContent = React.forwardRef<TaskBucketsBoardHandle, TaskBuc
       fixedScrollClassName = 'max-h-[520px] overflow-y-auto pr-1',
       onCollapseSummaryChange,
       enableBatchDelete = false,
-      pilot = false,
       identity,
       workspaceKey,
     },
@@ -702,7 +700,7 @@ const TaskBucketsBoardContent = React.forwardRef<TaskBucketsBoardHandle, TaskBuc
           <label className="relative w-full md:w-[420px]">
             <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
             <input
-              aria-label={pilot ? 'Search all buckets' : undefined}
+              aria-label="Search all buckets"
               value={globalSearch}
               onChange={(event) => setGlobalSearch(event.target.value)}
               placeholder="Search all buckets..."
@@ -710,7 +708,7 @@ const TaskBucketsBoardContent = React.forwardRef<TaskBucketsBoardHandle, TaskBuc
             />
           </label>
           <select
-            aria-label={pilot ? 'Sort all buckets' : undefined}
+            aria-label="Sort all buckets"
             value={globalSort}
             onChange={(event) => setGlobalSort(event.target.value as SortOption)}
             className="w-full sm:w-auto sm:min-w-[170px] rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 focus:border-blue-400 focus:outline-none focus:ring-1 focus:ring-blue-300"
@@ -830,20 +828,20 @@ const TaskBucketsBoardContent = React.forwardRef<TaskBucketsBoardHandle, TaskBuc
                   <label className="relative w-full sm:min-w-[120px] sm:flex-1">
                     <Search className="pointer-events-none absolute left-2 top-1/2 h-3 w-3 -translate-y-1/2 text-slate-400" />
                     <input
-                      aria-label={pilot ? 'Search ' + bucket.label : undefined}
+                      aria-label={'Search ' + bucket.label}
                       value={bucket.controls.search}
                       onChange={(event) =>
                         updateBucketControls(bucket.id, { search: event.target.value })
                       }
-                      placeholder={pilot ? 'Search' : 'Search bucket'}
+                      placeholder="Search"
                       className="w-full rounded-md border border-slate-200 bg-white py-1.5 pl-7 pr-2 text-[11px] font-medium text-slate-700 focus:border-blue-400 focus:outline-none focus:ring-1 focus:ring-blue-300"
                     />
                   </label>
                   <select
-                    aria-label={pilot ? 'Sort ' + bucket.label : undefined}
-                    title={pilot ? (bucket.controls.sort === 'global'
+                    aria-label={'Sort ' + bucket.label}
+                    title={bucket.controls.sort === 'global'
                       ? 'Use Global (' + sortLabelByValue[globalSort] + ')'
-                      : sortLabelByValue[bucket.controls.sort]) : undefined}
+                      : sortLabelByValue[bucket.controls.sort]}
                     value={bucket.controls.sort}
                     onChange={(event) =>
                       updateBucketControls(bucket.id, {
@@ -852,7 +850,7 @@ const TaskBucketsBoardContent = React.forwardRef<TaskBucketsBoardHandle, TaskBuc
                     }
                     className="w-full sm:w-auto sm:min-w-[125px] rounded-md border border-slate-200 bg-white px-2 py-1.5 text-[11px] font-medium text-slate-700 focus:border-blue-400 focus:outline-none focus:ring-1 focus:ring-blue-300"
                   >
-                    <option value="global">{pilot ? 'Use Global' : 'Use Global (' + sortLabelByValue[globalSort] + ')'}</option>
+                    <option value="global">Use Global</option>
                     {sortOptions.map((option) => (
                       <option key={option.value} value={option.value}>
                         {option.label}

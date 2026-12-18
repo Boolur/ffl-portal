@@ -2,9 +2,12 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { Prisma, TaskStatus, UserRole } from '@prisma/client';
 
 const findLoans = vi.hoisted(() => vi.fn());
+const findUser = vi.hoisted(() => vi.fn());
 const readTypes = vi.hoisted(() => vi.fn());
 vi.mock('server-only', () => ({}));
-vi.mock('@/lib/prisma', () => ({ prisma: { loan: { findMany: findLoans }, $queryRaw: readTypes } }));
+vi.mock('@/lib/prisma', () => ({
+  prisma: { loan: { findMany: findLoans }, user: { findUnique: findUser }, $queryRaw: readTypes },
+}));
 vi.mock('@/lib/leadershipTestSubmission', () => ({ projectSharedTestTasks: vi.fn() }));
 vi.mock('@/lib/adminTiers', async () => import('./adminTiers'));
 vi.mock('@/lib/loanOfficerVisibility', async () => import('./loanOfficerVisibility'));
@@ -15,17 +18,53 @@ import { getTaskBucketSpecsForRole } from './taskBucketQueries';
 import { getTaskLoanSummary } from './taskLoanSummary';
 
 const officerId = 'current-officer';
+const account = {
+  id: officerId, active: true, role: UserRole.LOAN_OFFICER,
+  roles: Object.values(UserRole), processingAssignmentGroups: [],
+};
 const loan = (amount: number, program: string | null, openTasks: number, ...ids: string[]) => ({
   amount: new Prisma.Decimal(amount), program, _count: { tasks: openTasks }, tasks: ids.map(id => ({ id })),
 });
 
 beforeEach(() => {
   findLoans.mockReset().mockResolvedValue([]);
+  findUser.mockReset().mockResolvedValue(account);
   readTypes.mockReset().mockResolvedValue([]);
 });
 
 describe('all-time Tasks report visibility', () => {
-  it.each([UserRole.LOAN_OFFICER, UserRole.MANAGER, UserRole.ADMIN_I, UserRole.ADMIN_II, UserRole.ADMIN_III])(
+  it('rejects missing, inactive, mismatched, revoked or unreadable accounts before reading loans', async () => {
+    for (const row of [
+      null, { ...account, active: false }, { ...account, id: 'someone-else' },
+      { ...account, roles: [UserRole.LOA] },
+    ]) {
+      findUser.mockResolvedValueOnce(row);
+      expect(await getTaskLoanSummary(UserRole.LOAN_OFFICER, officerId)).toBeNull();
+    }
+    findUser.mockRejectedValueOnce(new Error('account unavailable'));
+    expect(await getTaskLoanSummary(UserRole.PROCESSING_MANAGER, officerId)).toBeNull();
+    expect(findLoans).not.toHaveBeenCalled();
+    expect(readTypes).not.toHaveBeenCalled();
+  });
+
+  it('uses the primary role only when no assigned roles exist and rechecks every request', async () => {
+    findUser.mockResolvedValue({ ...account, roles: [] });
+    expect(await getTaskLoanSummary(UserRole.LOAN_OFFICER, officerId)).not.toBeNull();
+    expect(await getTaskLoanSummary(UserRole.MANAGER, officerId)).toBeNull();
+    findUser.mockResolvedValue({ ...account, roles: [UserRole.MANAGER] });
+    expect(await getTaskLoanSummary(UserRole.LOAN_OFFICER, officerId)).toBeNull();
+    expect(findUser).toHaveBeenCalledTimes(3);
+    expect(findUser).toHaveBeenCalledWith({
+      where: { id: officerId },
+      select: { id: true, active: true, role: true, roles: true, processingAssignmentGroups: false },
+    });
+    expect(findLoans).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    UserRole.LOAN_OFFICER, UserRole.LOA, UserRole.DISCLOSURE_SPECIALIST,
+    UserRole.MANAGER, UserRole.ADMIN, UserRole.ADMIN_I, UserRole.ADMIN_II, UserRole.ADMIN_III,
+  ])(
     'uses all visible buckets, with only open buckets driving the open count for %s', async role => {
       await getTaskLoanSummary(role, officerId);
       expect(findLoans).toHaveBeenCalledOnce();
@@ -35,7 +74,10 @@ describe('all-time Tasks report visibility', () => {
       expect(query.select.tasks).toEqual({ where: query.where.tasks.some, select: { id: true } });
       const specs = getTaskBucketSpecsForRole(role, officerId);
       const open = specs.filter(spec => !spec.isCompleted);
-      expect(specs.length - open.length).toBe(2);
+      expect(specs.length - open.length).toBe(role === UserRole.DISCLOSURE_SPECIALIST ? 1 : 2);
+      if (role === UserRole.DISCLOSURE_SPECIALIST) {
+        expect(specs.every(spec => spec.sectionId === 'disclosure')).toBe(true);
+      }
       const allWhere = query.where.tasks.some;
       const openWhere = query.select._count.select.tasks.where;
       expect(allWhere.AND).toContainEqual({ OR: specs.map(spec => spec.where) });
@@ -51,13 +93,54 @@ describe('all-time Tasks report visibility', () => {
     }
   );
 
-  it('matches the unpaged Processing Manager queue without broad manager access', async () => {
-    await getTaskLoanSummary(UserRole.PROCESSING_MANAGER, officerId);
-    const [query] = findLoans.mock.calls[0];
-    expect(query.where.tasks.some.AND).toContainEqual({ assignedRole: UserRole.PROCESSING_MANAGER });
-    expect(query.select._count.select.tasks.where.AND).toContainEqual({
-      assignedRole: UserRole.PROCESSING_MANAGER, status: { not: TaskStatus.COMPLETED },
+  it.each([UserRole.PROCESSING_MANAGER, UserRole.PROCESSOR_SR])(
+    'matches the unpaged %s queue without broad manager access', async role => {
+      await getTaskLoanSummary(role, officerId);
+      const [query] = findLoans.mock.calls[0];
+      expect(query.where.tasks.some.AND).toContainEqual({ assignedRole: role });
+      expect(query.select._count.select.tasks.where.AND).toContainEqual({
+        assignedRole: role, status: { not: TaskStatus.COMPLETED },
+      });
+    }
+  );
+
+  it.each([
+    { groups: ['THIRD_PARTY'], ids: ['visible'] },
+    { groups: [], ids: [] },
+  ])('restricts both Jr new-request scopes to routed tasks for $groups', async ({ groups, ids }) => {
+    findUser.mockResolvedValueOnce({ ...account, processingAssignmentGroups: groups });
+    readTypes.mockResolvedValueOnce(ids.map(id => ({ id })));
+    await getTaskLoanSummary(UserRole.PROCESSOR_JR, officerId);
+    expect(findUser).toHaveBeenCalledOnce();
+    expect(findUser).toHaveBeenCalledWith({
+      where: { id: officerId },
+      select: { id: true, active: true, role: true, roles: true, processingAssignmentGroups: true },
     });
+    const [routing] = readTypes.mock.calls[0];
+    expect(routing.text).toContain("->>'processingAssignmentGroup') IS NULL");
+    expect(routing.text).toContain("child.\"kind\" = 'LO_NEEDS_INFO'");
+    expect(routing.values).toEqual(groups);
+    const specs = getTaskBucketSpecsForRole(UserRole.PROCESSOR_JR, officerId);
+    expect(specs.some(spec => spec.id === 'qc-new')).toBe(true);
+    expect(specs.every(spec => spec.sectionId === 'qc')).toBe(true);
+    const routed = specs.map(spec => spec.id === 'qc-new'
+      ? { ...spec, where: { AND: [spec.where, { id: { in: ids } }] } }
+      : spec);
+    const [query] = findLoans.mock.calls[0];
+    expect(query.where.tasks.some.AND).toContainEqual({ OR: routed.map(spec => spec.where) });
+    expect(query.select.tasks.where).toEqual(query.where.tasks.some);
+    expect(query.select._count.select.tasks.where.AND).toContainEqual({
+      OR: routed.filter(spec => !spec.isCompleted).map(spec => spec.where),
+    });
+  });
+
+  it('never falls back to unrestricted Jr requests when the account or routing is unavailable', async () => {
+    findUser.mockResolvedValueOnce(null);
+    expect(await getTaskLoanSummary(UserRole.PROCESSOR_JR, officerId)).toBeNull();
+    expect(readTypes).not.toHaveBeenCalled();
+    readTypes.mockRejectedValueOnce(new Error('routing unavailable'));
+    expect(await getTaskLoanSummary(UserRole.PROCESSOR_JR, officerId)).toBeNull();
+    expect(findLoans).not.toHaveBeenCalled();
   });
 
   it('excludes test submissions, their follow-ups and document-only rows from both scopes', async () => {
@@ -76,12 +159,14 @@ describe('all-time Tasks report visibility', () => {
     }
   });
 
-  it('fails closed for an empty actor or role outside the Pilot switch', async () => {
+  it('fails closed for an empty actor, retired roles and roles without workflow access', async () => {
     expect(await getTaskLoanSummary(UserRole.LOAN_OFFICER, '  ')).toBeNull();
     expect(await getTaskLoanSummary(UserRole.MANAGER, '')).toBeNull();
-    expect(await getTaskLoanSummary(UserRole.LOA, officerId)).toBeNull();
-    expect(await getTaskLoanSummary(UserRole.PROCESSOR_JR, officerId)).toBeNull();
-    expect(await getTaskLoanSummary(UserRole.MEDIA, officerId)).toBeNull();
+    for (const role of [
+      UserRole.ONBOARDING, UserRole.MEDIA, UserRole.QC, UserRole.VA, UserRole.VA_HOI,
+      UserRole.VA_TITLE, UserRole.VA_PAYOFF, UserRole.VA_APPRAISAL, 'unknown' as UserRole,
+    ]) expect(await getTaskLoanSummary(role, officerId)).toBeNull();
+    expect(findUser).not.toHaveBeenCalled();
     expect(findLoans).not.toHaveBeenCalled();
     expect(readTypes).not.toHaveBeenCalled();
   });
@@ -159,8 +244,12 @@ describe('loan type and missing purpose evidence', () => {
     expect(sql.text).toContain('AS "submittedProgram"');
   });
 
-  it.each([UserRole.LOAN_OFFICER, UserRole.MANAGER, UserRole.ADMIN_III, UserRole.PROCESSING_MANAGER])(
+  it.each([
+    UserRole.LOAN_OFFICER, UserRole.LOA, UserRole.DISCLOSURE_SPECIALIST, UserRole.PROCESSOR_JR,
+    UserRole.MANAGER, UserRole.ADMIN_III, UserRole.PROCESSING_MANAGER, UserRole.PROCESSOR_SR,
+  ])(
     'fills only blank purposes from consistent visible requests for %s, independent of masked examples', async role => {
+      if (role === UserRole.PROCESSOR_JR) readTypes.mockResolvedValueOnce([]);
       findLoans.mockResolvedValue([
         loan(10, null, 1, 'a', 'b', 'c'), loan(20, '   ', 0, 'd'),
         loan(30, 'IRRRL', 0, 'e'), loan(40, 'custom existing program', 1, 'f'),
@@ -180,7 +269,8 @@ describe('loan type and missing purpose evidence', () => {
         ],
       });
       expect(report?.purposeExamples).toBeUndefined();
-      const [sql] = readTypes.mock.calls[0];
+      const [sql] = readTypes.mock.calls[readTypes.mock.calls.length - 1];
+      if (role !== UserRole.LOAN_OFFICER) expect(sql.text).not.toMatch(/borrower|loanNumber/);
       expect(sql.text).toContain("t.kind = 'LO_NEEDS_INFO'");
       expect(sql.text).toContain('original.id = t."parentTaskId" AND original."loanId" = t."loanId"');
       expect(sql.text).toContain(`t."submissionData"->>'loanProgram'`);

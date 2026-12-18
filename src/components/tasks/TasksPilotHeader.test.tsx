@@ -17,18 +17,16 @@ const data = {
   amounts: [{ label: 'Under $250K', count: 2 }],
 };
 
-describe('Tasks Pilot presentation', () => {
-  it('scopes all new styles to a wrapper omitted by default', () => {
+describe('Tasks presentation', () => {
+  it('applies the redesigned layout by default and scopes its styles to Tasks', () => {
     const standard = renderToStaticMarkup(<TasksRouteSyncGate>Tasks</TasksRouteSyncGate>);
-    expect(standard).toBe('<div class="relative">Tasks</div>');
-    expect(renderToStaticMarkup(<TasksRouteSyncGate pilot>Tasks</TasksRouteSyncGate>))
-      .toContain('data-tasks-pilot="true"');
+    expect(standard).toContain('data-tasks-screen="true"');
 
     const css = readFileSync(new URL('./tasks-pilot.css', import.meta.url), 'utf8');
     const selectors = css.replace(/\/\*[\s\S]*?\*\//g, '').split(/[{}]/)
       .map(s => s.trim()).filter(s => s && !s.startsWith('@') && !s.includes(';'));
     expect(selectors.length).toBeGreaterThan(0);
-    for (const selector of selectors) expect(selector).toMatch(/^\[data-tasks-pilot="true"\]/);
+    for (const selector of selectors) expect(selector).toMatch(/^\[data-tasks-screen="true"\]/);
   });
 
   it('retains task counts, separates loans from tasks and shows exact figures in details', () => {

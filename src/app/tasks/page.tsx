@@ -1,6 +1,5 @@
 import { projectSharedTestTasks } from '@/lib/leadershipTestSubmission';
 import React from 'react';
-import Link from 'next/link';
 import { redirect } from 'next/navigation';
 import { DashboardShell } from '@/components/layout/DashboardShell';
 import { prisma } from '@/lib/prisma';
@@ -9,10 +8,9 @@ import { TaskBucketsBoard } from '@/components/tasks/TaskBucketsBoard';
 import { TaskDeskSection } from '@/components/tasks/TaskDeskSection';
 import { TasksRouteSyncGate } from '@/components/tasks/TasksRouteSyncGate';
 import { TasksPilotHeader } from '@/components/tasks/TasksPilotHeader';
-import { tasksPilotEnabled } from '@/lib/tasksPilot';
 import { getTaskLoanSummary } from '@/lib/taskLoanSummary';
 import { buildLoanOfficerTaskWhere } from '@/lib/loanOfficerVisibility';
-import { isAdmin, isAdminIII } from '@/lib/adminTiers';
+import { isAdmin } from '@/lib/adminTiers';
 import { canDeleteTasks } from '@/lib/taskPermissions';
 import {
   canUsePagedTaskBuckets,
@@ -34,24 +32,17 @@ import { authOptions } from '@/lib/auth';
 import { ClipboardCheck, ShieldCheck } from 'lucide-react';
 import { startPerfTimer, withPerfMetric } from '@/lib/perf';
 
-// In a real app, we'd get the current user from the session
-const MOCK_USER = {
-  id: 'mock-user-id',
-  name: 'Sarah Disclosure',
-  role: UserRole.DISCLOSURE_SPECIALIST,
-};
-
 const VA_TASK_KINDS: TaskKind[] = [
   TaskKind.VA_TITLE,
   TaskKind.VA_PAYOFF,
   TaskKind.VA_APPRAISAL,
 ];
 
-function normalizeRole(role?: string | null): UserRole {
-  if (!role) return MOCK_USER.role;
+function normalizeRole(role?: string | null): UserRole | null {
+  if (!role) return null;
   const normalized = role.trim().toUpperCase();
   const roles = Object.values(UserRole) as string[];
-  if (!roles.includes(normalized)) return MOCK_USER.role;
+  if (!roles.includes(normalized)) return null;
   return normalized as UserRole;
 }
 
@@ -1021,7 +1012,7 @@ type TasksPageProps = {
   searchParams?: Promise<Record<string, string | string[] | undefined>>;
 };
 
-async function PilotLoanHeader({ role, userId, totalTaskCountLabel }: {
+async function TasksLoanHeader({ role, userId, totalTaskCountLabel }: {
   role: UserRole;
   userId: string;
   totalTaskCountLabel: string;
@@ -1034,13 +1025,13 @@ export default async function TasksPage({ searchParams }: TasksPageProps) {
   const endPerf = startPerfTimer('page.tasks.render.total');
   const session = await getServerSession(authOptions);
   const sessionRole = normalizeRole(session?.user?.activeRole || session?.user?.role);
-  if (!session?.user?.id || sessionRole === UserRole.MEDIA) redirect('/');
-  const pilotCheck = tasksPilotEnabled(session.user);
+  if (!session?.user?.id || !sessionRole || sessionRole === UserRole.MEDIA ||
+      (session.user.roles && !session.user.roles.includes(sessionRole))) redirect('/');
   const sessionUser = {
-    name: session?.user?.name || MOCK_USER.name,
+    name: session.user.name || '',
     role: sessionRole,
-    id: session?.user?.id || '',
-    email: session?.user?.email || '',
+    id: session.user.id,
+    email: session.user.email || '',
   };
   const resolvedSearchParams = searchParams ? await searchParams : {};
   const rawBucket = resolvedSearchParams?.bucket;
@@ -1110,75 +1101,23 @@ export default async function TasksPage({ searchParams }: TasksPageProps) {
       : `${totalTaskCount.toLocaleString()} Total Tasks`;
   const isDualDeskMode = Boolean(dualDeskRows);
   const canDelete = canDeleteTasks(sessionRole);
-  const roleTaskSubtitle: Record<string, string> = {
-    [UserRole.LOAN_OFFICER]:
-      'Manage submitted requests, complete LO actions, and track returns sent back to Disclosure.',
-    [UserRole.LOA]:
-      'Review company-wide Disclosure and Jr Processing requests with Loan Officer response controls.',
-    // Admins (all tiers) mirror the Manager copy so the Tasks surface reads
-    // the same for every leadership role.
-    ADMIN: 'Oversee Disclosure and Jr Processing queues with full desk-level actions.',
-    ADMIN_I: 'Oversee Disclosure and Jr Processing queues with full desk-level actions.',
-    ADMIN_II: 'Oversee Disclosure and Jr Processing queues with full desk-level actions.',
-    ADMIN_III: 'Oversee Disclosure and Jr Processing queues with full desk-level actions.',
-    [UserRole.MANAGER]:
-      'Oversee Disclosure and Jr Processing queues with full desk-level actions.',
-    [UserRole.DISCLOSURE_SPECIALIST]: 'Work disclosure tasks by due date and status.',
-    [UserRole.VA]:
-      'Work all VA queues (Title, Payoff, Appraisal) without manager-level disclosure/QC views.',
-    [UserRole.VA_TITLE]: 'Complete Title tasks and upload proof before finishing.',
-    [UserRole.VA_PAYOFF]: 'Complete Payoff tasks and upload proof before finishing.',
-    [UserRole.VA_APPRAISAL]:
-      'Complete Appraisal Specialist tasks and upload proof before finishing.',
-    [UserRole.QC]: 'Legacy QC role is retired from active task queues.',
-    [UserRole.PROCESSOR_JR]: 'Review and complete Jr Processing requests.',
-    [UserRole.PROCESSOR_SR]: 'Handle advanced processing tasks and escalations.',
-  };
-
   const showBuckets = roleBuckets.length > 0;
   const activeBucket = roleBuckets.find((b) => b.id === bucket)?.id || null;
   const dualDeskBucketScrollClassName =
     sessionRole === UserRole.LOAN_OFFICER || sessionRole === UserRole.LOA
       ? 'h-[420px] overflow-y-auto pr-1'
       : 'h-[540px] overflow-y-auto pr-1';
-  const taskPageSubtitle =
-    sessionRole === UserRole.VA
-      ? ''
-      : roleTaskSubtitle[sessionRole] || 'View and manage task status across your workflow.';
 
-  const pilotMode = await pilotCheck;
   const pageOutput = (
     <DashboardShell user={sessionUser}>
-      <TasksRouteSyncGate pilot={pilotMode}>
-        {pilotMode ? (
-          <React.Suspense fallback={<TasksPilotHeader role={sessionRole} totalTaskCountLabel={totalTaskCountLabel} />}>
-            <PilotLoanHeader role={sessionRole} userId={sessionUser.id} totalTaskCountLabel={totalTaskCountLabel} />
-          </React.Suspense>
-        ) : (
-          <>
-            {isAdminIII(sessionRole) && <div className="mb-4"><Link className="app-btn-secondary" href="/admin/arive">Arive integration settings</Link></div>}
-            <div className="app-page-header flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-              <div className="min-w-0">
-                <h1 className="app-page-title">Tasks</h1>
-                {taskPageSubtitle && (
-                  <p className="app-page-subtitle">
-                    {taskPageSubtitle}
-                  </p>
-                )}
-              </div>
-              <div className="flex shrink-0 space-x-3">
-                <span className="app-count-badge">
-                  {totalTaskCountLabel}
-                </span>
-              </div>
-            </div>
-          </>
-        )}
+      <TasksRouteSyncGate>
+        <React.Suspense fallback={<TasksPilotHeader role={sessionRole} totalTaskCountLabel={totalTaskCountLabel} />}>
+          <TasksLoanHeader role={sessionRole} userId={sessionUser.id} totalTaskCountLabel={totalTaskCountLabel} />
+        </React.Suspense>
 
       {isDualDeskMode && dualDeskRows && (
         <div className="space-y-5">
           <TaskDeskSection
-            pilot={pilotMode}
             title="Disclosure Requests"
             icon={<ClipboardCheck className="h-5 w-5" />}
             iconClassName="bg-blue-50 text-blue-600 ring-blue-100"
@@ -1195,7 +1134,6 @@ export default async function TasksPage({ searchParams }: TasksPageProps) {
             fixedScrollClassName={dualDeskBucketScrollClassName}
           />
           <TaskDeskSection
-            pilot={pilotMode}
             title="Jr Processing Task Queue"
             icon={<ShieldCheck className="h-5 w-5" />}
             iconClassName="bg-violet-50 text-violet-600 ring-violet-100"
@@ -1214,7 +1152,6 @@ export default async function TasksPage({ searchParams }: TasksPageProps) {
 
       {!isDualDeskMode && showBuckets && (
         <TaskBucketsBoard
-          pilot={pilotMode}
           buckets={roleBuckets}
           activeBucketId={activeBucket}
           canDelete={canDelete}

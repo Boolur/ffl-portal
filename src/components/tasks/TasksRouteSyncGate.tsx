@@ -2,7 +2,7 @@
 
 import React from 'react';
 
-export function TasksRouteSyncGate({ children, pilot = false }: { children: React.ReactNode; pilot?: boolean }) {
+export function TasksRouteSyncGate({ children }: { children: React.ReactNode }) {
   React.useEffect(() => {
     // The route has arrived. Keep the existing navigation indicator while loading,
     // but do not cover ready tasks with an additional timed "sync" animation.
@@ -11,5 +11,5 @@ export function TasksRouteSyncGate({ children, pilot = false }: { children: Reac
     window.sessionStorage.setItem('ffl:tasks-sync-seen', '1');
   }, []);
 
-  return <div className="relative" data-tasks-pilot={pilot || undefined}>{children}</div>;
+  return <div className="relative" data-tasks-screen="true">{children}</div>;
 }

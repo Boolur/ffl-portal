@@ -1,8 +1,8 @@
 import 'server-only';
 import { Prisma, TaskStatus, UserRole } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
-import { isPilotLeadershipRole } from './pilotLeadership';
-import { getTaskBucketSpecsForRole } from './taskBucketQueries';
+import { jrNewProcessingWhere } from './jrProcessingVisibility';
+import { canUsePagedTaskBuckets, getTaskBucketSpecsForRole } from './taskBucketQueries';
 
 type LoanGroup = { label: string; count: number };
 type PurposeExample = { initials: string; ending: string; date: string; purpose: string | null; type: string };
@@ -44,21 +44,47 @@ function realRequests(scope: Prisma.TaskWhereInput): Prisma.TaskWhereInput {
   };
 }
 
-function requestScopes(role: UserRole, userId: string) {
-  if (!userId?.trim() || (role !== UserRole.LOAN_OFFICER && !isPilotLeadershipRole(role))) return null;
+async function requestScopes(role: UserRole, userId: string) {
+  const unpaged = role === UserRole.PROCESSING_MANAGER || role === UserRole.PROCESSOR_SR;
+  if (!userId?.trim() || (!unpaged && !canUsePagedTaskBuckets(role))) return null;
 
-  // Processing managers use the unpaged, assigned-role list in TasksPage.
-  if (role === UserRole.PROCESSING_MANAGER) {
+  // Recheck current assignments in case the session predates a role change.
+  const account = await prisma.user.findUnique({
+    where: { id: userId },
+    select: {
+      id: true, active: true, role: true, roles: true,
+      processingAssignmentGroups: role === UserRole.PROCESSOR_JR,
+    },
+  });
+  if (!account?.active || account.id !== userId) return null;
+  const assigned = account.roles.length ? account.roles : [account.role];
+  if (!assigned.includes(role)) return null;
+
+  // These processing roles use the unpaged, assigned-role list in TasksPage.
+  if (unpaged) {
     return {
       all: realRequests({ assignedRole: role }),
       open: realRequests({ assignedRole: role, status: { not: TaskStatus.COMPLETED } }),
     };
   }
 
+  let specs = getTaskBucketSpecsForRole(role, userId);
+  if (!specs.length) return null;
+
+  // The Jr new queue additionally applies routing outside the static bucket
+  // spec. Restrict that bucket in both scopes, even when no IDs qualify.
+  if (role === UserRole.PROCESSOR_JR) {
+    const rows = await prisma.$queryRaw<{ id: string }[]>(Prisma.sql`
+      SELECT "id" FROM "Task" WHERE ${jrNewProcessingWhere(account.processingAssignmentGroups)}
+    `);
+    const routed = { id: { in: rows.map(row => row.id) } };
+    specs = specs.map(spec => spec.id === 'qc-new'
+      ? { ...spec, where: { AND: [spec.where, routed] } }
+      : spec);
+  }
+
   // The bucket filters include LO ownership. A completed parent with a
   // pending LO follow-up can still be in an open processing bucket.
-  const specs = getTaskBucketSpecsForRole(role, userId);
-  if (!specs.length) return null;
   return {
     all: realRequests({ OR: specs.map(spec => spec.where) }),
     open: realRequests({ OR: specs.filter(spec => !spec.isCompleted).map(spec => spec.where) }),
@@ -262,12 +288,12 @@ function summarize(loans: SummaryRow[], byTask: Map<string, Evidence> | null, of
   };
 }
 
-/** Called by TasksPage only after verifying Pilot for the active user and role. */
+/** TasksPage supplies the authenticated user and active role. */
 export async function getTaskLoanSummary(role: UserRole, userId: string): Promise<TaskLoanSummary | null> {
-  const scopes = requestScopes(role, userId);
-  if (!scopes) return null;
-
   try {
+    const scopes = await requestScopes(role, userId);
+    if (!scopes) return null;
+
     // Each loan contributes once, regardless of desk or pagination.
     const loans = await prisma.loan.findMany({
       where: { tasks: { some: scopes.all } },
