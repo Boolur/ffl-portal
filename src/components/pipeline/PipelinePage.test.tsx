@@ -20,7 +20,7 @@ vi.mock('@/components/loanOfficer/NewTaskModal', () => ({ NewTaskModal: () => nu
 vi.mock('@/components/layout/PortalLoadingState', async () => import('../layout/PortalLoadingState'));
 vi.mock('@/lib/portalLiveUpdates', () => ({ publishPortalUpdates: vi.fn(), subscribePortalUpdates: vi.fn() }));
 vi.mock('@/lib/pipelineWorkspaceCache', () => ({ pipelineWorkspaceCacheRevision: () => 0 }));
-import { PipelinePage } from './PipelinePage';
+import { ClientDetailsModal, PipelinePage } from './PipelinePage';
 
 const borrower: PipelineMilestoneRow = {
   id: 'loan-1', loanId: 'loan-1', milestone: 'plusOne', milestoneLabel: '+1',
@@ -105,6 +105,93 @@ describe('Pre-Processing Pilot board', () => {
     expect(normal).toBe(renderToStaticMarkup(
       <PipelinePage initialReport={report} submissionConfig={null} pilotDesign={false} />,
     ));
+  });
+});
+
+describe('Pipeline loan details', () => {
+  const taskRow: PipelineMilestoneRow = {
+    ...borrower,
+    sharedLoanOfficerNames: ['Alex Example', 'Drew Example'],
+    availableSubmissions: { disclosures: true, processing: true },
+    fileDetails: {
+      ...borrower.fileDetails,
+      task: {
+        title: 'Original request',
+        queueStage: { label: 'In review', description: 'Verification pending', tone: 'info' },
+        notes: [{ message: 'Sample task note', date: borrower.occurredAt, author: 'Reviewer', role: null, entryType: 'note' }],
+        checklistItems: [{ label: 'Income verification', status: 'ORDERED', note: 'Awaiting the report' }],
+        submittedFields: [{ label: 'Loan Type', value: 'Conventional' }],
+      },
+    },
+  };
+
+  function details(row: PipelineMilestoneRow, overrides: Partial<React.ComponentProps<typeof ClientDetailsModal>> = {}) {
+    return renderToStaticMarkup(
+      <ClientDetailsModal
+        livePilot row={row} signal={row.updateSignal} shortcutLoading={null}
+        onClose={vi.fn()} onActionPendingStp={vi.fn()} onReviewUpdate={vi.fn()} onSubmissionShortcut={vi.fn()}
+        {...overrides}
+      />,
+    );
+  }
+
+  it('puts allowed actions and a live warning before the file and preserves the review information', () => {
+    const html = details(taskRow);
+    const header = html.split('File Overview')[0];
+    expect(html).toContain('File Overview');
+    for (const text of ['Review Task', 'Submit for Disclosures', 'Submit for Processing', 'Submissions create real tasks']) {
+      expect(header).toContain(text);
+    }
+    expect(html).not.toContain('STP Action');
+    for (const text of ['Alex Example / Drew Example', 'Verification pending', 'Income verification', 'Awaiting the report', 'Sample task note', 'Conventional']) {
+      expect(html).toContain(text);
+    }
+  });
+
+  it('keeps the separate Pending STP action and only the permitted shortcut', () => {
+    const html = details({
+      ...taskRow, milestone: 'pendingStp', availableSubmissions: { disclosures: false, processing: true },
+    }, { shortcutError: 'Cannot open this loan' });
+    expect(html).toContain('STP Action');
+    expect(html).toContain('Pending STP actions update this loan');
+    expect(html).toContain('Submit for Processing');
+    expect(html).not.toContain('Submit for Disclosures');
+    expect(html).toContain('role="alert">Cannot open this loan');
+  });
+
+  it('keeps both submission shortcuts disabled during prefill and does not invent actions for an unlinked record', () => {
+    const html = details(taskRow, { shortcutLoading: taskRow.id + ':QC' });
+    expect(html.match(/<button[^>]+disabled/g)).toHaveLength(2);
+    expect(details(borrower)).not.toContain('Loan actions');
+    expect(details(borrower, { signal: { tone: 'info', label: 'Updated' } })).toMatch(/<button[^>]+disabled/);
+  });
+
+  it('identifies a funding amount as expected revenue and keeps payroll navigation', () => {
+    const html = details({
+      ...borrower, milestone: 'fundings', milestoneLabel: 'Fundings',
+      fileDetails: {
+        ...borrower.fileDetails,
+        payroll: {
+          expectedRevenue: borrower.amount, submittedAt: borrower.occurredAt, paidAt: null,
+          lender: 'Example Lender', loanType: 'VA', loanChannel: 'WHOLESALE', processingType: null,
+        },
+      },
+    });
+    expect(html).toContain('Expected Revenue');
+    expect(html).toContain('Review Payroll');
+    expect(html).toContain('Example Lender');
+    expect(html).not.toContain('Review Task');
+    expect(html).not.toContain('Submit for Processing');
+  });
+
+  it('leaves the regular popup in its original order outside Pilot', () => {
+    const html = details(taskRow, { livePilot: false });
+    expect(html).not.toContain('Loan actions');
+    expect(html).not.toContain('Live record');
+    expect(html).toContain('Core details currently captured in the portal.');
+    expect(html.indexOf('Review Task')).toBeGreaterThan(html.indexOf('Sample task note'));
+    expect(html).toContain('Submit for Disclosures');
+    expect(html).toContain('Submit for Processing');
   });
 });
 

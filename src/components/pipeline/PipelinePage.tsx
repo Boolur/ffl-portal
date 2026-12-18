@@ -3,7 +3,9 @@
 import React, { useDeferredValue, useEffect, useMemo, useRef, useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 import {
+  AlertTriangle,
   ArrowRight,
+  ArrowUpRight,
   CalendarDays,
   CheckCircle2,
   ChevronDown,
@@ -14,9 +16,11 @@ import {
   Home,
   Loader2,
   Mail,
+  MessageSquare,
   Phone,
   RefreshCw,
   Search,
+  Users,
   X,
 } from 'lucide-react';
 import {
@@ -344,6 +348,7 @@ export function PipelinePage({ initialReport, submissionConfig, active = true, p
     data: Record<string, unknown>;
   } | null>(null);
   const [shortcutLoading, setShortcutLoading] = useState<string | null>(null);
+  const [shortcutError, setShortcutError] = useState<string | null>(null);
   const [reviewedUpdates, setReviewedUpdates] = useState<Set<string>>(() => new Set());
   const [pipelineSearch, setPipelineSearch] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -443,6 +448,7 @@ export function PipelinePage({ initialReport, submissionConfig, active = true, p
 
   const openBorrowerDetails = (row: PipelineMilestoneRow) => {
     markUpdateReviewed(row);
+    setShortcutError(null);
     setSelectedCard(row);
   };
 
@@ -450,20 +456,20 @@ export function PipelinePage({ initialReport, submissionConfig, active = true, p
     row: PipelineMilestoneRow,
     target: 'DISCLOSURES' | 'QC',
   ) => {
+    const showFailure = pilotDesign ? setShortcutError : setError;
     if (!row.loanId) {
-      setError('This pipeline record is not linked to a loan.');
+      showFailure('This pipeline record is not linked to a loan.');
       return;
     }
-    const loadingKey = `${row.id}:${target}`;
-    setShortcutLoading(loadingKey);
-    setError(null);
-    const result = await getSubmissionPrefillContext({
-      loanId: row.loanId,
-      target,
-    });
+    setShortcutLoading(`${row.id}:${target}`);
+    showFailure(null);
+    const request = getSubmissionPrefillContext({ loanId: row.loanId, target });
+    const result = pilotDesign
+      ? await request.catch(() => ({ success: false as const, error: 'Could not open the submission. Please try again.' }))
+      : await request;
     setShortcutLoading(null);
     if (!result.success) {
-      setError(result.error);
+      showFailure(result.error);
       return;
     }
     setSelectedCard(null);
@@ -868,8 +874,10 @@ export function PipelinePage({ initialReport, submissionConfig, active = true, p
         </div>
       </div>}
 
-      {selectedCard && (
+      {/* Release the Pilot dialog's top layer while the Pending STP confirmation is open. */}
+      {selectedCard && (!pilotDesign || !actioningRow) && (
         <ClientDetailsModal
+          shortcutError={shortcutError}
           livePilot={pilotDesign}
           row={selectedCard}
           signal={visibleUpdateSignal(selectedCard, reviewedUpdates)}
@@ -1391,8 +1399,154 @@ function PipelineCard({
   );
 }
 
-function ClientDetailsModal({
+type LoanDetailFields = Array<readonly [label: string, value: string | null, wide?: boolean]>;
+
+function LoanFields({ fields }: { fields: LoanDetailFields }) {
+  return (
+    <dl className={board.loanFields}>
+      {fields.map(([label, value, wide], index) => (
+        <div key={`${label}-${index}`} className={wide ? board.wideField : undefined}>
+          <dt>{label}</dt>
+          <dd>{value || 'N/A'}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+function PilotLoanDialog({ row, signal, onClose, error, children }: {
+  row: PipelineMilestoneRow;
+  signal: PipelineMilestoneRow['updateSignal'];
+  onClose: () => void;
+  error?: string | null;
+  children: React.ReactNode;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const title = React.useId();
+  const { loan, task, payroll } = row.fileDetails;
+  const queue = task?.queueStage;
+  const canSubmit = row.availableSubmissions.disclosures || row.availableSubmissions.processing;
+  const pending = row.milestone === 'pendingStp';
+  const team = row.sharedLoanOfficerNames.length ? row.sharedLoanOfficerNames : [row.loanOfficerName];
+
+  useEffect(() => {
+    const element = dialog.current!;
+    element.showModal();
+    return () => element.close();
+  }, []);
+
+  return (
+    <dialog
+      ref={dialog}
+      className={board.loanDialog}
+      data-milestone={row.milestone}
+      aria-labelledby={title}
+      onCancel={(event) => { event.preventDefault(); onClose(); }}
+      onClick={(event) => { if (event.target === event.currentTarget) onClose(); }}
+    >
+      <div className={board.loanSheet}>
+        <header className={board.loanTop}>
+          <div className={board.loanIdentity}>
+            <span className={board.avatar} aria-hidden>{initials(row.borrowerName)}</span>
+            <div className={board.loanName}>
+              <h2 id={title}>{row.borrowerName}</h2>
+              <span className={board.stageLabel}>{row.milestoneLabel}</span>
+              <p>ARIVE Loan Number <strong>{row.loanNumber}</strong></p>
+            </div>
+            <div className={board.loanAmount}>
+              {row.milestone === 'fundings' ? 'Expected Revenue' : 'Loan Amount'}
+              <strong>{formatCurrency(row.amount)}</strong>
+            </div>
+            <button type="button" className={board.closeLoan} aria-label="Close client details" onClick={onClose}>
+              <X size={19} />
+            </button>
+          </div>
+          {(signal || task || payroll || pending) && (
+            <div className={board.loanActions} role="group" aria-label="Loan actions">{children}</div>
+          )}
+          {(pending || canSubmit) && (
+            <p className={board.liveNote}>
+              <AlertTriangle size={15} aria-hidden />
+              <span><strong>Live record</strong> · {canSubmit && 'Submissions create real tasks. '}{pending && 'Pending STP actions update this loan.'}</span>
+            </p>
+          )}
+          {error && <p className={board.loanError} role="alert">{error}</p>}
+        </header>
+
+        <div className={board.loanBody} tabIndex={0} role="region" aria-label="Loan details">
+          {(signal || queue) && (
+            <div className={board.queue}>
+              {signal && <span className={updateSignalClassName(signal.tone)}>{signal.label}</span>}
+              {queue && <>
+                <span className={updateSignalClassName(queue.tone)}>{queue.label}</span>
+                <p>{queue.description}</p>
+              </>}
+            </div>
+          )}
+          <section>
+            <h3><FileText />File Overview</h3>
+            <LoanFields fields={[
+              ['Loan Program', loan.program], ['Loan Stage', formatStatus(loan.stage)], ['Milestone Status', formatStatus(row.status)],
+              ['Created in Portal', formatDateTime(loan.createdAt)], ['Last Updated', formatDateTime(loan.updatedAt)], ['Milestone Date', formatDateTime(row.occurredAt)],
+            ]} />
+          </section>
+          <section>
+            <h3><Users />Contact &amp; Team</h3>
+            <LoanFields fields={[
+              ['Phone', loan.borrowerPhone], ['Email', loan.borrowerEmail, true],
+              ['Assigned Team', team.join(' / ')], ['Property', loan.propertyAddress, true],
+            ]} />
+          </section>
+          {payroll && (
+            <section>
+              <h3><CircleDollarSign />Funding / Payroll Details</h3>
+              <LoanFields fields={[
+                ['Lender', payroll.lender], ['Loan Type', payroll.loanType], ['Channel', formatStatus(payroll.loanChannel)],
+                ['Processing Type', formatStatus(payroll.processingType)], ['Submitted At', formatDateTime(payroll.submittedAt)], ['Paid At', formatDateTime(payroll.paidAt)],
+              ]} />
+            </section>
+          )}
+          {!!task?.checklistItems.length && (
+            <section>
+              <h3><ClipboardCheck />File Checklist</h3>
+              <ul className={board.checklist}>
+                {task.checklistItems.map((item, index) => (
+                  <li key={index}>
+                    <strong>{item.label}</strong>
+                    <span className={checklistStatusClassName(item.status)}>{formatStatus(item.status)}</span>
+                    {item.note && <p>{item.note}</p>}
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+          {!!task?.notes.length && (
+            <section>
+              <h3><MessageSquare />Task Notes</h3>
+              {task.notes.slice(0, 4).map((note, index) => (
+                <div className={board.taskNote} key={index}>
+                  <strong>{note.author}</strong>
+                  <time dateTime={note.date}>{formatDateTime(note.date)}</time>
+                  <p>{note.message}</p>
+                </div>
+              ))}
+            </section>
+          )}
+          {!!task?.submittedFields.length && (
+            <section>
+              <h3><FileText />{task.title || 'Submitted File Details'}</h3>
+              <LoanFields fields={task.submittedFields.map(field => [field.label, field.value, field.value.length > 55])} />
+            </section>
+          )}
+        </div>
+      </div>
+    </dialog>
+  );
+}
+
+export function ClientDetailsModal({
   livePilot,
+  shortcutError,
   row,
   signal,
   onReviewUpdate,
@@ -1402,6 +1556,7 @@ function ClientDetailsModal({
   onClose,
 }: {
   livePilot: boolean;
+  shortcutError?: string | null;
   row: PipelineMilestoneRow;
   signal: PipelineMilestoneRow['updateSignal'];
   onReviewUpdate: () => void;
@@ -1415,6 +1570,69 @@ function ClientDetailsModal({
   const checklistItems = row.fileDetails.task?.checklistItems || [];
   const taskQueueStage = row.fileDetails.task?.queueStage || null;
   const reviewLabel = row.fileDetails.payroll ? 'Review Payroll' : 'Review Task';
+  const pendingAction = row.milestone === 'pendingStp' && (
+    <button
+      type="button"
+      onClick={onActionPendingStp}
+      className={livePilot ? board.pendingAction : "inline-flex items-center justify-center gap-2 rounded-full border border-slate-200 bg-white px-4 py-2 text-sm font-extrabold text-slate-900 shadow-sm transition hover:border-slate-300 hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-300"}
+    >
+      <Edit3 className="h-4 w-4" />
+      {livePilot ? 'STP Action' : 'Action'}
+    </button>
+  );
+  const reviewActions = (signal || row.fileDetails.task || row.fileDetails.payroll) && (
+    <>
+      <button
+        type="button"
+        onClick={onReviewUpdate}
+        disabled={!row.fileDetails.task && !row.fileDetails.payroll}
+        className={livePilot ? board.reviewAction : "mt-4 inline-flex h-9 w-full items-center justify-center rounded-lg bg-slate-950 px-3 text-sm font-bold text-white transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-60"}
+      >
+        {livePilot && <ArrowUpRight size={17} aria-hidden />}
+        {reviewLabel}
+      </button>
+      {(row.availableSubmissions.disclosures ||
+        row.availableSubmissions.processing) && (
+        <div className={livePilot ? board.submitActions : 'mt-2 grid gap-2'}>
+          {row.availableSubmissions.disclosures && (
+            <button
+              type="button"
+              onClick={() => onSubmissionShortcut('DISCLOSURES')}
+              disabled={Boolean(shortcutLoading)}
+              className={livePilot ? board.disclosureAction : "inline-flex h-9 w-full items-center justify-center gap-2 rounded-lg bg-blue-600 px-3 text-sm font-bold text-white transition hover:bg-blue-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-300 disabled:cursor-wait disabled:opacity-60"}
+            >
+              {shortcutLoading === `${row.id}:DISCLOSURES` ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : livePilot && <FileText size={16} aria-hidden />}
+              Submit for Disclosures
+            </button>
+          )}
+          {row.availableSubmissions.processing && (
+            <button
+              type="button"
+              onClick={() => onSubmissionShortcut('QC')}
+              disabled={Boolean(shortcutLoading)}
+              className={livePilot ? board.processingAction : "inline-flex h-9 w-full items-center justify-center gap-2 rounded-lg bg-violet-600 px-3 text-sm font-bold text-white transition hover:bg-violet-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-300 disabled:cursor-wait disabled:opacity-60"}
+            >
+              {shortcutLoading === `${row.id}:QC` ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : livePilot && <ClipboardCheck size={16} aria-hidden />}
+              Submit for Processing
+            </button>
+          )}
+        </div>
+      )}
+    </>
+  );
+
+  if (livePilot) {
+    return (
+      <PilotLoanDialog row={row} signal={signal} error={shortcutError} onClose={onClose}>
+        {reviewActions}
+        {pendingAction}
+      </PilotLoanDialog>
+    );
+  }
   return (
     <div
       className="fixed inset-0 z-[80] flex items-center justify-center bg-slate-900/45 p-4"
@@ -1453,16 +1671,7 @@ function ClientDetailsModal({
             </div>
           </div>
           <div className="flex shrink-0 items-center gap-3">
-            {row.milestone === 'pendingStp' && (
-              <button
-                type="button"
-                onClick={onActionPendingStp}
-                className="inline-flex items-center justify-center gap-2 rounded-full border border-slate-200 bg-white px-4 py-2 text-sm font-extrabold text-slate-900 shadow-sm transition hover:border-slate-300 hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-300"
-              >
-                <Edit3 className="h-4 w-4" />
-                Action
-              </button>
-            )}
+            {pendingAction}
             <button
               type="button"
               onClick={onClose}
@@ -1474,9 +1683,6 @@ function ClientDetailsModal({
           </div>
         </div>
 
-        {livePilot && (row.milestone === 'pendingStp' || row.availableSubmissions.disclosures || row.availableSubmissions.processing) && (
-          <p className={board.warning}>Live record · Submissions create real tasks. Pending STP actions update this loan.</p>
-        )}
         <div className="mt-6 grid gap-5 lg:grid-cols-[minmax(0,1fr)_320px]">
           <div className="space-y-5">
             <section className="rounded-2xl bg-white p-5 shadow-sm ring-1 ring-slate-200/70">
@@ -1641,45 +1847,7 @@ function ClientDetailsModal({
                   </div>
                 ) : null}
 
-                <button
-                  type="button"
-                  onClick={onReviewUpdate}
-                  disabled={!row.fileDetails.task && !row.fileDetails.payroll}
-                  className="mt-4 inline-flex h-9 w-full items-center justify-center rounded-lg bg-slate-950 px-3 text-sm font-bold text-white transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-60"
-                >
-                  {reviewLabel}
-                </button>
-                {(row.availableSubmissions.disclosures ||
-                  row.availableSubmissions.processing) && (
-                  <div className="mt-2 grid gap-2">
-                    {row.availableSubmissions.disclosures && (
-                      <button
-                        type="button"
-                        onClick={() => onSubmissionShortcut('DISCLOSURES')}
-                        disabled={Boolean(shortcutLoading)}
-                        className="inline-flex h-9 w-full items-center justify-center gap-2 rounded-lg bg-blue-600 px-3 text-sm font-bold text-white transition hover:bg-blue-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-300 disabled:cursor-wait disabled:opacity-60"
-                      >
-                        {shortcutLoading === `${row.id}:DISCLOSURES` && (
-                          <Loader2 className="h-4 w-4 animate-spin" />
-                        )}
-                        Submit for Disclosures
-                      </button>
-                    )}
-                    {row.availableSubmissions.processing && (
-                      <button
-                        type="button"
-                        onClick={() => onSubmissionShortcut('QC')}
-                        disabled={Boolean(shortcutLoading)}
-                        className="inline-flex h-9 w-full items-center justify-center gap-2 rounded-lg bg-violet-600 px-3 text-sm font-bold text-white transition hover:bg-violet-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-300 disabled:cursor-wait disabled:opacity-60"
-                      >
-                        {shortcutLoading === `${row.id}:QC` && (
-                          <Loader2 className="h-4 w-4 animate-spin" />
-                        )}
-                        Submit for Processing
-                      </button>
-                    )}
-                  </div>
-                )}
+                {reviewActions}
               </section>
             )}
           </aside>
