@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { MediaFile } from '@/lib/media';
 import { MediaFileEditor, MediaGallery } from './MediaFiles';
 import { downloadAlbum, downloadNames, ZIP_LIMIT } from './mediaDownloads';
-import { describeUpload, mediaFileUrl, uploadMediaFile } from './mediaUploads';
+import { describeUpload, MAX_ALBUM_FILES, mediaFileUrl, uploadMediaFile } from './mediaUploads';
 
 const image: MediaFile = { id: 'photo', name: 'First light.JPG', mime: 'image/jpeg', size: 4, cover: false };
 const movie: MediaFile = { id: 'movie', name: 'Awards.mov', mime: 'video/quicktime', size: 3, cover: false };
@@ -23,7 +23,7 @@ describe('album display and validation', () => {
   it('links authorized originals by id and filename and avoids preloading every video', () => {
     const html = renderToStaticMarkup(<MediaGallery files={[image, movie]} />);
     expect(html).toContain('Download all');
-    expect(html).toContain('loading="lazy"');
+    expect(html).toContain('loading="eager"');
     expect(html).toContain('Preview Awards.mov');
     expect(html).not.toContain('<video');
     for (const file of [image, movie]) {
@@ -52,13 +52,28 @@ describe('album display and validation', () => {
     expect(() => describeUpload({ name: 'big.jpg', size: 50 * 1024 ** 2 + 1 } as File, true)).toThrow('50 MB');
   });
 
-  it('bounds initial photo requests and keeps originals available without folder support', () => {
-    const files = Array.from({ length: 30 }, (_, i) => ({ ...image, id: 'photo' + i, size: 4 * 1024 ** 2 }));
+  it('shows every file on open, including the last video and all original downloads', () => {
+    const files = Array.from({ length: MAX_ALBUM_FILES - 1 }, (_, i) => ({
+      ...image, id: 'photo' + i, name: 'Photo ' + (i + 1) + '.jpg', size: 4 * 1024 ** 2,
+    }));
+    files.push(movie);
     const html = renderToStaticMarkup(<MediaGallery files={files} />);
-    expect(html.match(/<img /g)).toHaveLength(12);
-    expect(html).toContain('Show more (18 remaining)');
+    expect(html).not.toContain('Show more');
+    expect(html.match(/loading="eager"/g)).toHaveLength(files.length - 1);
+    expect(html.match(/aria-label="Preview ([^"]+)"/g)).toEqual(
+      files.map(file => 'aria-label="Preview ' + file.name + '"'),
+    );
+    expect(html).not.toContain('<video');
     expect(html).toContain('Download each original');
-    expect(html).toContain('download="First light.JPG"');
+    expect(html.match(/download="[^"]+"/g)).toEqual(files.map(file => 'download="' + file.name + '"'));
+  });
+
+  it('keeps the upload editor independent from album preview loading', () => {
+    const html = renderToStaticMarkup(
+      <MediaFileEditor files={[image]} onBusy={vi.fn()} onChange={vi.fn()} />,
+    );
+    expect(html).toContain('loading="lazy"');
+    expect(html).toContain('Remove First light.JPG');
   });
 });
 

@@ -27,7 +27,9 @@ function DownloadLink({ file, full }: { file: MediaFile; full?: boolean }) {
   );
 }
 
-function Preview({ file, src, full }: { file: MediaFile; src: string; full?: boolean }) {
+function Preview({ file, src, full, loading = 'eager' }: {
+  file: MediaFile; src: string; full?: boolean; loading?: 'eager' | 'lazy';
+}) {
   const [failed, setFailed] = useState(false);
   const video = file.mime.startsWith('video/');
   if (failed || (!full && video)) {
@@ -44,7 +46,7 @@ function Preview({ file, src, full }: { file: MediaFile; src: string; full?: boo
   }
   // Both local object URLs and authenticated original downloads must bypass the image optimizer.
   // eslint-disable-next-line @next/next/no-img-element
-  return <img src={src} alt={full ? file.name : ''} loading={full ? 'eager' : 'lazy'} decoding="async"
+  return <img src={src} alt={full ? file.name : ''} loading={loading} decoding="async"
     referrerPolicy="no-referrer" onError={() => setFailed(true)} />;
 }
 
@@ -105,20 +107,17 @@ function FileGrid({ files, previews, editing, remove, disabled }: Files & {
   remove?: (file: MediaFile) => void; disabled?: boolean;
 }) {
   const [index, setIndex] = useState<number | null>(null);
-  // Limit initial reads of high-resolution originals, even on browsers with
-  // aggressive lazy-image prefetching. The viewer can step through all files.
-  const [limit, setLimit] = useState(12);
-  const visible = editing ? files : files.slice(0, limit);
   return (
     <>
       <div className="mf-grid">
-        {visible.map((file, position) => {
+        {files.map((file, position) => {
           const Icon = file.mime.startsWith('video/') ? Play : Maximize2;
           return (
             <div key={file.id} className="mf-card">
               <button type="button" className="mf-thumb" aria-label={'Preview ' + file.name}
                 onClick={() => setIndex(position)}>
-                <Preview file={file} src={previews?.[file.id] || mediaFileUrl(file.id)} />
+                <Preview file={file} src={previews?.[file.id] || mediaFileUrl(file.id)}
+                  loading={editing ? 'lazy' : 'eager'} />
                 <span className="mf-zoom"><Icon size={14} aria-hidden /></span>
               </button>
               <div className="mf-caption">
@@ -132,11 +131,6 @@ function FileGrid({ files, previews, editing, remove, disabled }: Files & {
           );
         })}
       </div>
-      {visible.length < files.length && (
-        <button type="button" className="mf-action" onClick={() => setLimit(count => count + 12)}>
-          Show more ({files.length - visible.length} remaining)
-        </button>
-      )}
       {index !== null && files[index] && (
         <Viewer files={files} previews={previews} index={index} change={setIndex} editing={editing} />
       )}
