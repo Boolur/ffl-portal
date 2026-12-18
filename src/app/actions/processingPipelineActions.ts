@@ -27,6 +27,8 @@ import { pilotMiddleNameReview, type PilotReportedBorrower } from '../../lib/ari
 import { standardSharedTestData } from '../../lib/pilotLeadership';
 import type { AriveSyncView } from '@/lib/ariveSyncTypes';
 import { prisma } from '@/lib/prisma';
+import { dashboardPipelineTotals, dashboardPreProcessingFilters } from '../../lib/dashboardPipeline';
+import { canAccessPipelinePortal } from '../../lib/pipelinePilot';
 import { PIPELINE_ROW_BATCH_SIZE, orderPipelineRows } from '../../lib/processingPipelinePagination';
 import {
   addMonthsClamped,
@@ -743,6 +745,46 @@ export async function getProcessingPipelineMetadata() {
         ? seniorProcessors
         : [],
   };
+}
+
+export async function getDashboardPipelineCounts() {
+  noStore();
+  const actor = await getActor();
+  if (!actor) return { success: false as const, error: 'Not authenticated.' };
+  if (!canAccessPipelinePortal(actor) || !getProcessingPipelineAccess(actor.role).canView) {
+    return { success: false as const, error: 'Not authorized.' };
+  }
+
+  const where = scopeWhere(actor);
+  const { counts, sheets, add } = dashboardPipelineTotals();
+  if (actor.canViewGeneralizedArive) {
+    // Pilot displays the effective processing index only. Never mix in standard pre-processing.
+    const rows = await pilotReadIndex(actor, where);
+    for (const row of rows) add(row.sheet, row.pipelineStatus, 1, row.ariveSync?.sourceStage);
+  } else {
+    const grouped = prisma.processingPipelineLoan.groupBy({
+      by: ['sheet', 'pipelineStatus'],
+      where,
+      _count: { _all: true },
+    });
+    const early = dashboardPreProcessingFilters(actor);
+    if (early) {
+      // Read one snapshot so a handoff to Processing cannot count the same loan in both views.
+      const [groups, plusOne, disclosures, processing] = await prisma.$transaction([
+        grouped,
+        prisma.loan.count({ where: early.plusOne }),
+        prisma.loan.count({ where: early.disclosures }),
+        prisma.loan.count({ where: early.processing }),
+      ], { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
+      counts.PLUS_ONE = plusOne;
+      counts.DISCLOSURE_SENT = disclosures;
+      counts.SUBMITTED_TO_PROCESSING = processing;
+      for (const row of groups) add(row.sheet, row.pipelineStatus, row._count._all);
+    } else {
+      for (const row of await grouped) add(row.sheet, row.pipelineStatus, row._count._all);
+    }
+  }
+  return { success: true as const, userId: actor.id, role: actor.role, counts, sheets };
 }
 
 export async function getProcessingPipelineSheetCounts() {

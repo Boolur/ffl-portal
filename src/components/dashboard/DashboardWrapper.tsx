@@ -19,6 +19,8 @@ import type { MediaFeed } from '@/lib/media';
 import styles from './CompactOverview.module.css';
 import { AdminShortcuts } from './AdminDashboard';
 import { CompactQueue } from './CompactQueue';
+import { DashboardPipeline } from './DashboardPipeline';
+import { canAccessPipelinePortal } from '../../lib/pipelinePilot';
 
 type DashboardWrapperProps = {
   mediaEnabled?: boolean;
@@ -142,7 +144,7 @@ function DashboardContent({
   const manager = activeRole === UserRole.MANAGER;
   const junior = activeRole === UserRole.PROCESSOR_JR;
   const specialist = activeRole === UserRole.DISCLOSURE_SPECIALIST;
-  const showDesks = admin || (mediaEnabled && (manager || isLoanDashboard || junior || specialist));
+  const showPipeline = mediaEnabled && canAccessPipelinePortal({ role: activeRole });
   const heading = (
     <>
       <h1 className="app-page-title">{currentRoleContent.title}</h1>
@@ -159,10 +161,8 @@ function DashboardContent({
       ) : <div className="app-page-header">{heading}</div>}
       {error && <p role="status" className="text-xs text-muted-foreground">{error} <button type="button" className="app-btn-secondary" onClick={refresh}>Retry</button></p>}
 
-      {showDesks && <CompactQueue
-        summary={summary}
-        scope={junior ? 'processing' : specialist ? 'disclosure' : isLoanDashboard ? 'officer' : 'team'}
-      />}
+      {showPipeline && <DashboardPipeline userId={user.id} role={activeRole} summary={summary} />}
+      {!showPipeline && admin && <CompactQueue summary={summary} scope="team" />}
 
       {isLoanDashboard && (
         <LoanOfficerDashboard
@@ -199,18 +199,17 @@ function DashboardContent({
         </div>
       )}
 
-      {junior && !showDesks && (
+      {junior && !showPipeline && (
         <QcOverview summary={summary.processing} personalStarted />
       )}
 
-      {(activeRole === UserRole.PROCESSOR_SR ||
+      {!showPipeline && (activeRole === UserRole.PROCESSOR_SR ||
         activeRole === UserRole.PROCESSING_MANAGER) && (
-        <ProcessorPipelineOverview compact={mediaEnabled} />
+        <ProcessorPipelineOverview compact={false} />
       )}
 
-      {specialist && !showDesks && (
-        <DisclosureOverview summary={summary.disclosure} />
-      )}
+      {specialist && (mediaEnabled ? <CompactQueue summary={summary} scope="disclosure" /> :
+        <DisclosureOverview summary={summary.disclosure} />)}
 
       {activeRole === UserRole.QC && <QcOverview summary={summary.processing} />}
       {mediaEnabled && <div className={styles.feed}><PortalMedia initialFeed={initialFeed} /></div>}

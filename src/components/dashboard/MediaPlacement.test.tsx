@@ -1,4 +1,5 @@
 import React from 'react';
+import { UserRole } from '@prisma/client';
 import { DomUtils, parseDocument } from 'htmlparser2';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
@@ -8,6 +9,7 @@ vi.mock('@/lib/impersonation', () => ({ useImpersonation: () => ({ activeRole: s
 vi.mock('@/lib/adminTiers', async () => import('../../lib/adminTiers'));
 vi.mock('@/lib/usePortalRefresh', () => ({ usePortalRefresh: () => ({}) }));
 vi.mock('@/app/actions/dashboardActions', () => ({ loadDashboardSnapshot: vi.fn() }));
+vi.mock('@/app/actions/processingPipelineActions', () => ({ getDashboardPipelineCounts: vi.fn() }));
 vi.mock('@/components/layout/DashboardShell', () => ({ DashboardShell: ({children}: {children: React.ReactNode}) => children }));
 vi.mock('@/components/layout/PortalLoadingState', () => ({ PortalLoadingState: () => null }));
 vi.mock('@/components/loanOfficer/NewTaskModal', () => ({ NewTaskModal: () => null }));
@@ -19,6 +21,7 @@ vi.mock('@/components/dashboard/ProcessorPipelineOverview', () => ({ ProcessorPi
 vi.mock('@/components/media/PortalMedia', () => ({ PortalMedia: ({editor}: {editor?: boolean}) => <div>{editor ? 'Editor' : 'Announcements'}</div> }));
 import { DashboardWrapper } from './DashboardWrapper';
 import { OpenRequests } from './AdminDashboard';
+import { canAccessPipelinePortal } from '../../lib/pipelinePilot';
 
 function submissionButtons(html: string) {
   const groups = DomUtils.findAll(
@@ -47,6 +50,37 @@ function render(
   />);
 }
 describe('dashboard rollout', () => {
+  it.each(Object.values(UserRole))('matches dashboard charts to Pipeline access for %s', role => {
+    const html = render(role, true);
+    const eligible = canAccessPipelinePortal({ role });
+    const links = DomUtils.getElementsByTagName('a', parseDocument(html).children)
+      .filter(link => DomUtils.textContent(link).trim() === 'View Pipeline');
+    expect(links).toHaveLength(eligible ? 1 : 0);
+    expect(render(role, false)).not.toMatch(/Current Pipeline|Loans by status|View Pipeline/);
+    if (!eligible) {
+      expect(html).not.toMatch(/Current Pipeline|Loans by status|View Pipeline|href="\/pipeline"/);
+      return;
+    }
+
+    expect(links[0].attribs.href).toBe('/pipeline');
+    const boundary = role === UserRole.LOAN_OFFICER || role === UserRole.LOA
+      ? 'aria-label="Submit a request"' : 'Announcements';
+    expect(html).toContain(boundary);
+    const top = html.split(boundary)[0];
+    expect(top).toContain('Current Pipeline');
+    expect(top).toContain('Loans by status');
+    expect(top).toContain('View Pipeline');
+    expect(top.indexOf('Current Pipeline')).toBeLessThan(top.indexOf('Loans by status'));
+  });
+
+  it.each([
+    ['ADMIN_III', 'DISCLOSURE_SPECIALIST'],
+    ['LOAN_OFFICER', 'LOA'],
+    ['PROCESSING_MANAGER', 'PROCESSOR_SR'],
+  ])('hides the previous %s pipeline while switching to %s', (previous, current) => {
+    expect(render(previous, true, current)).not.toMatch(/Current Pipeline|Loans by status|View Pipeline|href="\/pipeline"/);
+  });
+
   it.each([
     ['ADMIN_I', false, false], ['ADMIN_II', true, false],
     ['ADMIN_III', true, true], ['ADMIN', true, true],
@@ -117,6 +151,9 @@ describe('dashboard rollout', () => {
     expect(header).toContain('Open requests');
     expect(header).toContain('>Disclosure Desk</h2>');
     expect(header).toContain('>Jr Processing Desk</h2>');
+    expect(header.indexOf('Open requests')).toBeLessThan(header.indexOf('>Disclosure Desk</h2>'));
+    expect(header.indexOf('>Disclosure Desk</h2>')).toBeLessThan(header.indexOf('>Jr Processing Desk</h2>'));
+    expect(header.indexOf('>Jr Processing Desk</h2>')).toBeLessThan(header.indexOf('Current Pipeline'));
     expect(header).toContain('href="/tasks"');
     const taskLinks = Array.from(after.matchAll(/href="(\/tasks[^"]*)"/g), match => match[1]);
     const buckets = [
@@ -182,11 +219,10 @@ describe('dashboard rollout', () => {
 
   it.each(['PROCESSOR_SR', 'PROCESSING_MANAGER'])('keeps %s pipeline totals above announcements without desk links', role => {
     const after = render(role, true);
-    expect(after).toContain('data-compact="true"');
-    expect(after).toContain('Pipeline data');
+    const header = after.split('Announcements')[0];
+    for (const sheet of ['Active Pipeline', 'Restructures', 'Fundings']) expect(header).toContain(sheet);
     expect(after.match(/Announcements/g)).toHaveLength(1);
-    expect(after.indexOf('Announcements')).toBeGreaterThan(after.indexOf('Pipeline data'));
-    expect(after).not.toMatch(/Open requests|href="\/tasks|Submit a request|Request Status|Editor|app-page-subtitle/);
+    expect(after).not.toMatch(/Open requests|href="\/tasks|Submit a request|Request Status|Editor|app-page-subtitle|Pipeline data/);
     const before = render(role, false);
     expect(before).toContain('data-compact="false"');
     expect(before).not.toContain('Announcements');

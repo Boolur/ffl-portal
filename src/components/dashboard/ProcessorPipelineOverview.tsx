@@ -2,37 +2,17 @@
 
 import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { ArrowUpRight, FileSpreadsheet, Landmark, RefreshCw } from 'lucide-react';
+import { ArrowUpRight, RefreshCw } from 'lucide-react';
 import { PortalLoadingState } from '@/components/layout/PortalLoadingState';
 import { ProcessingPipelineSheet } from '@prisma/client';
 import { getProcessingPipelineSheetCounts } from '@/app/actions/processingPipelineActions';
 import { usePortalRefresh } from '@/lib/usePortalRefresh';
+import { pipelineSheetCards } from './pipelineSheetCards';
 import { WorkloadRing } from './AdminDashboard';
 import overview from './CompactOverview.module.css';
 import styles from './ProcessorPipelineOverview.module.css';
 
 type SheetCounts = Partial<Record<ProcessingPipelineSheet, number>>;
-
-const cards = [
-  {
-    sheet: ProcessingPipelineSheet.PIPELINE,
-    label: 'Active Pipeline',
-    helper: 'Files currently in Processing',
-    icon: FileSpreadsheet,
-  },
-  {
-    sheet: ProcessingPipelineSheet.RESTRUCTURE,
-    label: 'Restructures',
-    helper: 'Files moved for restructuring',
-    icon: RefreshCw,
-  },
-  {
-    sheet: ProcessingPipelineSheet.FUNDING,
-    label: 'Fundings',
-    helper: 'Funded and signing records',
-    icon: Landmark,
-  },
-] as const;
 
 export function CompactPipelineTotals({ counts, loading, error, refresh }: {
   counts: SheetCounts;
@@ -61,7 +41,7 @@ export function CompactPipelineTotals({ counts, loading, error, refresh }: {
           <h2>Pipeline files</h2>
           <WorkloadRing counts={totals} />
         </div>
-        {cards.map(({ sheet, label, helper, icon: Icon }, index) => (
+        {pipelineSheetCards.map(({ sheet, label, helper, icon: Icon }, index) => (
           <Link key={sheet} href="/pipeline" className={styles.link}>
             <div className={styles.header}>
               <span><Icon size={20} aria-hidden /></span>
@@ -98,7 +78,7 @@ export function ProcessorPipelineOverview({ compact = false }: { compact?: boole
     <div className="grid gap-4 md:grid-cols-3">
       {loading && !error && <div className="flex justify-center md:col-span-3"><PortalLoadingState variant="navigation" label="Loading pipeline totals" /></div>}
       {error && <p role="status" className="text-xs text-muted-foreground md:col-span-3">{error} <button type="button" className="app-btn-secondary" onClick={refresh}>Retry</button></p>}
-      {cards.map((card) => {
+      {pipelineSheetCards.map((card) => {
         const Icon = card.icon;
         return (
           <Link
