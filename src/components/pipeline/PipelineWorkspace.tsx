@@ -4,8 +4,10 @@ import { Activity, useEffect, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
 import { useSession } from 'next-auth/react';
 import Link from 'next/link';
-import { BarChart3, CheckCircle2, Sheet } from 'lucide-react';
+import { BarChart3, CheckCircle2, FlaskConical, Settings2, Sheet, UserRound } from 'lucide-react';
+import pilotStyles from './PipelinePilot.module.css';
 import { UserRole } from '@prisma/client';
+import { isAdminIII } from '@/lib/adminTiers';
 import type { PipelineReport } from '@/app/actions/pipelineReportingActions';
 import { getProcessingPipelineWorkspace, type ProcessingPipelineWorkspaceData } from '@/app/actions/pipelineWorkspaceActions';
 import { createPipelineRefresh } from '@/lib/pipelineRefresh';
@@ -83,10 +85,14 @@ function PipelineWorkspaceContent({
     if (view === 'processing' && !workspace && !loaderRef.current?.isBusy()) loaderRef.current?.request();
   }, [view, workspace]);
   const initialProcessing = workspace?.data;
+  // The processing grid also serves non-Pilot staff. Require both the route
+  // and its current dataset to be in Pilot before changing its presentation.
+  const pilotDesign = pilotMode === true && initialProcessing?.pilotMode === true;
 
   return (
-    <div className="w-full space-y-6">
+    <div className={pilotDesign ? pilotStyles.workspace : 'w-full space-y-6'}>
       {!isProcessingRole && initialReport && (
+        <>
         <div className="inline-flex rounded-2xl border border-slate-200 bg-slate-50 p-1.5 shadow-sm" role="tablist" aria-label="Pipeline phase">
           <button
             type="button"
@@ -117,11 +123,20 @@ function PipelineWorkspaceContent({
             Processing
           </button>
         </div>
+        {pilotDesign && view === 'pre-processing' && (
+          <div className={pilotStyles.actions}>
+            <span className={pilotStyles.pilot}><FlaskConical size={14} />Pilot · Live records</span>
+            {isAdminIII(role) && <Link href="/admin/arive"><Settings2 size={15} />Arive integration settings</Link>}
+            {role !== UserRole.LOAN_OFFICER && <Link href="/pilot/submission"><UserRound size={15} />Act as Loan Officer</Link>}
+          </div>
+        )}
+        </>
       )}
 
       {initialReport && (
         <Activity mode={view === 'pre-processing' ? 'visible' : 'hidden'}>
         <PipelinePage
+          pilotDesign={pilotDesign}
           active={view === 'pre-processing'}
           initialReport={initialReport}
           submissionConfig={submissionConfig}
@@ -143,6 +158,7 @@ function PipelineWorkspaceContent({
         </div>
       ) : (
         <div className="space-y-6">
+          {!pilotDesign && (
           <header className="app-page-header flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
             <div>
               <div className="inline-flex items-center gap-2 rounded-full border border-blue-100 bg-blue-50 px-3 py-1 text-xs font-bold uppercase tracking-[0.14em] text-blue-700">
@@ -171,8 +187,11 @@ function PipelineWorkspaceContent({
                 : 'Live processing visibility'}
             </div>
           {pilotMode && role !== UserRole.LOAN_OFFICER && <Link className="app-btn-secondary" href="/pilot/submission">Act as Loan Officer</Link>}
+          {pilotMode && isAdminIII(role) && <Link className="app-btn-secondary" href="/admin/arive">Arive integration settings</Link>}
           </header>
+          )}
           <ProcessingPipelineGrid
+            pilotDesign={pilotDesign}
             cacheScope={cacheScope}
             active={view === 'processing'}
             restoredView={restored?.snapshot.view}

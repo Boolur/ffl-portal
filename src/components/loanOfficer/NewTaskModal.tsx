@@ -29,6 +29,7 @@ import { ProcessingDocumentsStep } from './ProcessingDocumentsStep';
 import { LeadershipSubmissionStage, SubmissionNumberFeedback, useLeadershipSubmissionNumber, useLeadershipSubmissionStage } from './LeadershipSubmissionStage';
 
 type NewTaskModalProps = {
+  livePipelineSubmission?: boolean;
   leadershipTest?: boolean;
   submittingOfficer?: { id: string; name: string };
   open: boolean;
@@ -114,6 +115,7 @@ function isValidQcInvestorValue(value: string | null | undefined) {
 
 export function NewTaskModal({
   open,
+  livePipelineSubmission = false,
   onClose,
   isLoanOfficerAssistant = false,
   loanOfficerOptions = [],
@@ -236,6 +238,9 @@ export function NewTaskModal({
         <div className="flex items-start justify-between">
           <div>
             <h2 className="text-xl font-bold text-slate-900">{leadershipTest ? 'Test submission to Processing' : 'New Task Submission'}</h2>
+            {livePipelineSubmission && !leadershipTest && (
+              <p className="mt-1 text-sm font-semibold text-amber-800">Live submission · Submitting creates a real task for this loan.</p>
+            )}
             <p className="text-sm text-slate-500 mt-1">
               Complete each step to submit your {
                 type === 'PLUS_ONE'

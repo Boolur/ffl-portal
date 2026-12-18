@@ -52,6 +52,62 @@ const render = () => renderToStaticMarkup(<PipelinePage initialReport={report} s
 
 beforeEach(() => { loading.report = false; loading.deferredSearch = null; });
 
+describe('Pre-Processing Pilot board', () => {
+  const stages = ['+1s', 'Disclosures', 'Pending STP', 'Submitted to Processing', 'Fundings'];
+  function client(milestone: PipelineMilestoneRow['milestone'], borrowerName: string, loanNumber: string) {
+    return [{ ...borrower, id: milestone, loanId: milestone, milestone, milestoneLabel: milestone, borrowerName, loanNumber }];
+  }
+  const fullReport: PipelineReport = {
+    ...report,
+    canViewAll: true,
+    loanOfficers: [{ id: 'officer', name: 'Taylor Example', email: '' }],
+    totals: { plusOne: 1, disclosures: 1, pendingStp: 1, processing: 1, fundings: 1 },
+    bucketRows: {
+      plusOne: [borrower],
+      disclosures: client('disclosures', 'Alex Example', '20002'),
+      pendingStp: client('pendingStp', 'Jules Example', '30003'),
+      processing: client('processing', 'Drew Example', '40004'),
+      fundings: client('fundings', 'Cameron Example', '50005'),
+    },
+  };
+  const renderPilot = () => renderToStaticMarkup(
+    <PipelinePage initialReport={fullReport} submissionConfig={null} pilotDesign={true} />,
+  );
+
+  it('keeps all five stages, borrower cards, date and officer controls, and alternate boards', () => {
+    const html = renderPilot();
+    expect(html).toContain('data-pipeline-board="pilot"');
+    for (const stage of stages) expect(html).toContain('>' + stage + '<');
+    for (const [row] of Object.values(fullReport.bucketRows)) {
+      expect(html).toContain(row.borrowerName);
+      expect(html).toContain(row.loanNumber);
+    }
+    for (const control of ['Daily', 'Weekly', 'Monthly', 'Previous Month', 'YTD', 'All Time', 'Date Range',
+      'Apply', 'All loan officers', 'Taylor Example', 'Pipeline Board', 'Lender Board', 'Lead Source Board']) {
+      expect(html).toContain(control);
+    }
+    expect(html).toContain('aria-label="Search pipeline clients"');
+  });
+
+  it.each(['jules', '30003'])('filters borrower cards locally by %s without dropping a stage', term => {
+    loading.deferredSearch = term;
+    const html = renderPilot();
+    expect(html).toContain('Jules Example');
+    expect(html).not.toContain('Mindy Example');
+    expect(html).not.toContain('Cameron Example');
+    for (const stage of stages) expect(html).toContain('>' + stage + '<');
+  });
+
+  it('leaves the standard board unchanged when the Pilot prop is absent or false', () => {
+    const normal = render();
+    expect(normal).not.toContain('data-pipeline-board="pilot"');
+    expect(normal).not.toContain('All loan officers');
+    expect(normal).toBe(renderToStaticMarkup(
+      <PipelinePage initialReport={report} submissionConfig={null} pilotDesign={false} />,
+    ));
+  });
+});
+
 describe('Pre-Processing loading feedback', () => {
   it('renders ready cards immediately without an artificial search loading state', () => {
     const html = render();

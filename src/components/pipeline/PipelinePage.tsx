@@ -36,8 +36,10 @@ import { NewTaskModal } from '@/components/loanOfficer/NewTaskModal';
 import { PortalLoadingState } from '@/components/layout/PortalLoadingState';
 import { publishPortalUpdates, subscribePortalUpdates } from '@/lib/portalLiveUpdates';
 import { pipelineWorkspaceCacheRevision } from '@/lib/pipelineWorkspaceCache';
+import board from './PipelineBoardPilot.module.css';
 
 type Props = {
+  pilotDesign?: boolean;
   active?: boolean;
   initialReport: PipelineReport;
   submissionConfig: {
@@ -326,7 +328,7 @@ function loadReviewedUpdates() {
   }
 }
 
-export function PipelinePage({ initialReport, submissionConfig, active = true }: Props) {
+export function PipelinePage({ initialReport, submissionConfig, active = true, pilotDesign = false }: Props) {
   const router = useRouter();
   const [report, setReport] = useState(initialReport);
   const [boardView, setBoardView] = useState<PipelineBoardView>('pipeline');
@@ -519,14 +521,50 @@ export function PipelinePage({ initialReport, submissionConfig, active = true }:
     }
   };
 
+  const clientSearch = (
+    <div className="mb-5 w-full rounded-2xl border border-slate-200/80 bg-white p-3 shadow-sm sm:w-fit">
+      <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+        <label className="relative w-full sm:w-[420px]">
+          <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+          <input
+            value={pipelineSearch}
+            onChange={(event) => setPipelineSearch(event.target.value)}
+            placeholder="Search clients, loan numbers, lenders..."
+            className="w-full rounded-lg border border-slate-200 bg-white py-2 pl-8 pr-3 text-xs font-medium text-slate-700 focus:border-blue-400 focus:outline-none focus:ring-1 focus:ring-blue-300"
+            aria-label="Search pipeline clients"
+          />
+        </label>
+        <div className="flex items-center justify-between gap-3 text-xs font-semibold text-slate-500 sm:justify-end">
+          {isPipelineSearchPending ? (
+            <PortalLoadingState variant="navigation" label="Filtering clients" />
+          ) : pipelineSearch.trim() ? (
+            <span>{formatNumber(filteredPipelineClientCount)} matching client{filteredPipelineClientCount === 1 ? '' : 's'}</span>
+          ) : (
+            <span>{formatNumber(filteredPipelineClientCount)} visible client{filteredPipelineClientCount === 1 ? '' : 's'}</span>
+          )}
+          {pipelineSearch.trim() && (
+            <button
+              type="button"
+              onClick={() => setPipelineSearch('')}
+              className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+            >
+              Clear
+            </button>
+          )}
+        </div>
+      </div>
+    </div>
+  );
   return (
-    <div className="w-full space-y-6">
-      <div className="app-page-header flex flex-col gap-4 xl:flex-row xl:items-end xl:justify-between">
+    <div data-pipeline-board={pilotDesign ? 'pilot' : undefined} className={pilotDesign ? board.page : 'w-full space-y-6'}>
+      <div className={pilotDesign ? board.heading : 'app-page-header flex flex-col gap-4 xl:flex-row xl:items-end xl:justify-between'}>
         <div>
           <h1 className="app-page-title">Pipeline</h1>
-          <p className="app-page-subtitle max-w-3xl">
+          {pilotDesign ? (
+            <span className={board.dates}><CalendarDays size={14} />{formatDate(report.filters.startDate)} – {formatDate(report.filters.endDate)}</span>
+          ) : <p className="app-page-subtitle max-w-3xl">
             Track clients by active pipeline milestone. Shared loans appear for both assigned LOs, while edits continue to live on the same underlying loan/task record.
-          </p>
+          </p>}
         </div>
         <div className="rounded-2xl border border-border bg-card p-3 shadow-sm">
           <div className="flex flex-col gap-3 lg:flex-row lg:items-center">
@@ -536,6 +574,7 @@ export function PipelinePage({ initialReport, submissionConfig, active = true }:
                   key={option.value}
                   type="button"
                   onClick={() => handlePresetChange(option.value)}
+                  aria-pressed={pilotDesign ? preset === option.value : undefined}
                   className={cx(
                     'rounded-full px-3 py-1.5 text-xs font-bold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/30',
                     preset === option.value
@@ -552,6 +591,7 @@ export function PipelinePage({ initialReport, submissionConfig, active = true }:
                 <input
                   type="date"
                   value={startDate}
+                  aria-label={pilotDesign ? 'Start date' : undefined}
                   onChange={(event) => setStartDate(event.target.value)}
                   className="h-9 rounded-lg border border-input bg-background px-3 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-primary/20"
                 />
@@ -559,6 +599,7 @@ export function PipelinePage({ initialReport, submissionConfig, active = true }:
                 <input
                   type="date"
                   value={endDate}
+                  aria-label={pilotDesign ? 'End date' : undefined}
                   onChange={(event) => setEndDate(event.target.value)}
                   className="h-9 rounded-lg border border-input bg-background px-3 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-primary/20"
                 />
@@ -567,6 +608,7 @@ export function PipelinePage({ initialReport, submissionConfig, active = true }:
             {report.canViewAll && (
               <select
                 value={loanOfficerId}
+                aria-label={pilotDesign ? 'Filter by loan officer' : undefined}
                 onChange={(event) => {
                   const nextLoanOfficerId = event.target.value;
                   setLoanOfficerId(nextLoanOfficerId);
@@ -601,12 +643,17 @@ export function PipelinePage({ initialReport, submissionConfig, active = true }:
         </div>
       )}
 
-      <PipelineBoardViewSwitch view={boardView} onChange={setBoardView} />
+      {pilotDesign ? (
+        <div className={board.toolbar}>
+          <PipelineBoardViewSwitch view={boardView} onChange={setBoardView} pilotDesign />
+          {boardView === 'pipeline' && clientSearch}
+        </div>
+      ) : <PipelineBoardViewSwitch view={boardView} onChange={setBoardView} />}
 
       <section
-        className="relative rounded-[28px] border border-slate-200 bg-white p-5 shadow-sm shadow-slate-200/70"
+        className={pilotDesign && boardView === 'pipeline' ? board.content : 'relative rounded-[28px] border border-slate-200 bg-white p-5 shadow-sm shadow-slate-200/70'}
       >
-        <div className="flex flex-col gap-3 px-1 pb-5 sm:flex-row sm:items-end sm:justify-between">
+        <div className={pilotDesign && boardView === 'pipeline' ? 'sr-only' : 'flex flex-col gap-3 px-1 pb-5 sm:flex-row sm:items-end sm:justify-between'}>
           <div>
             <h2 className="text-2xl font-bold tracking-tight text-slate-950">
               {boardView === 'pipeline'
@@ -629,7 +676,7 @@ export function PipelinePage({ initialReport, submissionConfig, active = true }:
 
         {boardView === 'pipeline' ? (
           <>
-            <div className="mb-5 grid gap-4 md:grid-cols-2 xl:grid-cols-5">
+            {!pilotDesign && <div className="mb-5 grid gap-4 md:grid-cols-2 xl:grid-cols-5">
               <BoardMetricCard
                 stage="plusOne"
                 title="+1s"
@@ -680,48 +727,19 @@ export function PipelinePage({ initialReport, submissionConfig, active = true }:
                 secondaryLabel="Revenue"
                 secondaryValue={formatCurrency(report.boardMetrics.fundings.revenueTotal)}
               />
-            </div>
+            </div>}
 
-            <div className="mb-5 w-full rounded-2xl border border-slate-200/80 bg-white p-3 shadow-sm sm:w-fit">
-              <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-                <label className="relative w-full sm:w-[420px]">
-                  <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
-                  <input
-                    value={pipelineSearch}
-                    onChange={(event) => setPipelineSearch(event.target.value)}
-                    placeholder="Search clients, loan numbers, lenders..."
-                    className="w-full rounded-lg border border-slate-200 bg-white py-2 pl-8 pr-3 text-xs font-medium text-slate-700 focus:border-blue-400 focus:outline-none focus:ring-1 focus:ring-blue-300"
-                    aria-label="Search pipeline clients"
-                  />
-                </label>
-                <div className="flex items-center justify-between gap-3 text-xs font-semibold text-slate-500 sm:justify-end">
-                  {isPipelineSearchPending ? (
-                    <PortalLoadingState variant="navigation" label="Filtering clients" />
-                  ) : pipelineSearch.trim() ? (
-                    <span>{formatNumber(filteredPipelineClientCount)} matching client{filteredPipelineClientCount === 1 ? '' : 's'}</span>
-                  ) : (
-                    <span>{formatNumber(filteredPipelineClientCount)} visible client{filteredPipelineClientCount === 1 ? '' : 's'}</span>
-                  )}
-                  {pipelineSearch.trim() && (
-                    <button
-                      type="button"
-                      onClick={() => setPipelineSearch('')}
-                      className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100"
-                    >
-                      Clear
-                    </button>
-                  )}
-                </div>
-              </div>
-            </div>
+            {!pilotDesign && clientSearch}
 
-            <div className="grid gap-5 xl:grid-cols-5">
+            <div className={pilotDesign ? board.columns : 'grid gap-5 xl:grid-cols-5'}>
               {BUCKETS.map((bucket) => {
                 const rows = filteredBucketRows[bucket.key] || [];
                 const surface = MILESTONE_SURFACES[bucket.key];
                 return (
-                  <div key={bucket.key} className={cx('flex min-h-[360px] flex-col overflow-hidden rounded-[24px] border shadow-sm', surface.column)}>
-                    <div className="max-h-[560px] flex-1 space-y-3 overflow-y-auto p-4">
+                  <div key={bucket.key} data-stage={pilotDesign ? bucket.key : undefined}
+                    className={pilotDesign ? board.column : cx('flex min-h-[360px] flex-col overflow-hidden rounded-[24px] border shadow-sm', surface.column)}>
+                    {pilotDesign && <PilotBucketHeading stage={bucket.key} report={report} matches={deferredPipelineSearch ? rows.length : null} />}
+                    <div className={pilotDesign ? board.clients : 'max-h-[560px] flex-1 space-y-3 overflow-y-auto p-4'}>
                       {rows.length === 0 ? (
                         <div className="flex min-h-[92px] items-center justify-center rounded-2xl border border-dashed border-white/80 bg-white/70 p-4 text-center text-sm font-medium text-slate-500 shadow-sm">
                           {deferredPipelineSearch
@@ -733,6 +751,7 @@ export function PipelinePage({ initialReport, submissionConfig, active = true }:
                           <PipelineCard
                             key={`${row.milestone}-${row.id}`}
                             row={row}
+                            pilotDesign={pilotDesign}
                             surface={surface}
                             signal={visibleUpdateSignal(row, reviewedUpdates)}
                             onSelect={openBorrowerDetails}
@@ -826,7 +845,9 @@ export function PipelinePage({ initialReport, submissionConfig, active = true }:
           </div>
       </section>
 
-      <div className="rounded-2xl border border-dashed border-border bg-card p-5 text-sm text-muted-foreground">
+      {pilotDesign ? (
+        <p className={board.note}>Shared loans appear for both assigned loan officers. Changes affect the same loan or task.</p>
+      ) : <div className="rounded-2xl border border-dashed border-border bg-card p-5 text-sm text-muted-foreground">
         <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
           <div className="flex items-start gap-3">
             <CalendarDays className="mt-0.5 h-5 w-5 text-muted-foreground" />
@@ -845,10 +866,11 @@ export function PipelinePage({ initialReport, submissionConfig, active = true }:
             Pipeline
           </div>
         </div>
-      </div>
+      </div>}
 
       {selectedCard && (
         <ClientDetailsModal
+          livePilot={pilotDesign}
           row={selectedCard}
           signal={visibleUpdateSignal(selectedCard, reviewedUpdates)}
           onReviewUpdate={() => reviewUpdate(selectedCard)}
@@ -862,12 +884,14 @@ export function PipelinePage({ initialReport, submissionConfig, active = true }:
       )}
       {actioningRow && (
         <PipelinePendingStpActionModal
+          livePilot={pilotDesign}
           row={actioningRow}
           onSubmit={handlePendingStpAction}
           onClose={() => setActioningRow(null)}
         />
       )}
       <NewTaskModal
+        livePipelineSubmission={pilotDesign}
         open={Boolean(shortcutPrefill)}
         onClose={() => setShortcutPrefill(null)}
         initialType={shortcutPrefill?.target || 'DISCLOSURES'}
@@ -886,6 +910,41 @@ export function PipelinePage({ initialReport, submissionConfig, active = true }:
         onSubmissionSuccess={() => { publishPortalUpdates(['pipeline', 'overview', 'tasks']); pendingLiveRefresh.current = true; flushLiveRefresh.current(); }}
       />
     </div>
+  );
+}
+
+const pilotMilestones = {
+  plusOne: { label: '+1s', Icon: Home },
+  disclosures: { label: 'Disclosures', Icon: ClipboardCheck },
+  pendingStp: { label: 'Pending STP', Icon: FileText },
+  processing: { label: 'Submitted to Processing', Icon: CheckCircle2 },
+  fundings: { label: 'Fundings', Icon: CircleDollarSign },
+};
+
+function PilotBucketHeading({ stage, report, matches }: {
+  stage: PipelineMilestoneKey; report: PipelineReport; matches: number | null;
+}) {
+  const { label, Icon } = pilotMilestones[stage];
+  const metrics = report.boardMetrics[stage];
+  const count = report.totals[stage];
+  const shown = report.bucketRows[stage].length;
+  return (
+    <header className={board.bucketHeading}>
+      <div>
+        <span><Icon size={17} aria-hidden /></span>
+        <h3>{label}</h3>
+        <strong title="Total in date range">{formatNumber(count)}</strong>
+      </div>
+      <dl>
+        <div><dt>Volume</dt><dd>{formatCurrency(metrics.volumeTotal)}</dd></div>
+        {'revenueTotal' in metrics
+          ? <div><dt>Revenue</dt><dd>{formatCurrency(metrics.revenueTotal)}</dd></div>
+          : <div><dt>Units</dt><dd>{formatNumber(metrics.units)}</dd></div>}
+      </dl>
+      {matches !== null
+        ? <p>{formatNumber(matches)} {matches === 1 ? 'match' : 'matches'} in {formatNumber(shown)} shown</p>
+        : shown < count && <p>Showing the latest {formatNumber(shown)}</p>}
+    </header>
   );
 }
 
@@ -950,7 +1009,9 @@ function BoardMetricCard({
 function PipelineBoardViewSwitch({
   view,
   onChange,
+  pilotDesign,
 }: {
+  pilotDesign?: boolean;
   view: PipelineBoardView;
   onChange: (view: PipelineBoardView) => void;
 }) {
@@ -962,6 +1023,7 @@ function PipelineBoardViewSwitch({
             key={option.value}
             type="button"
             onClick={() => onChange(option.value)}
+            aria-pressed={pilotDesign ? view === option.value : undefined}
             className={cx(
               'rounded-full px-3 py-1.5 text-xs font-bold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-200',
               view === option.value
@@ -1222,11 +1284,13 @@ function PipelineGroupBoard({
 }
 
 function PipelineCard({
+  pilotDesign,
   row,
   surface,
   signal,
   onSelect,
 }: {
+  pilotDesign?: boolean;
   row: PipelineMilestoneRow;
   surface: (typeof MILESTONE_SURFACES)[PipelineMilestoneKey];
   signal: PipelineMilestoneRow['updateSignal'];
@@ -1236,6 +1300,26 @@ function PipelineCard({
   const teamLabel = row.sharedLoanOfficerNames.length > 0
     ? row.sharedLoanOfficerNames.join(' / ')
     : row.loanOfficerName;
+  if (pilotDesign) {
+    return (
+      <button type="button" className={board.client} onClick={() => onSelect(row)}>
+        <span className={board.identity}>
+          <span className={board.avatar} aria-hidden>{initials(row.borrowerName)}</span>
+          <span><strong title={row.borrowerName}>{row.borrowerName}</strong><span>{row.loanNumber}</span></span>
+          {signal?.tone === 'danger' ? <span className={board.update} aria-label="New update">1</span> : <ArrowRight size={14} />}
+        </span>
+        <span className={board.values}>
+          <strong>{formatCurrency(row.amount)}</strong>
+          <span>{formatDate(row.occurredAt)}</span>
+        </span>
+        <span className={board.owner} title={teamLabel}>{teamLabel}</span>
+        <span className={board.tags}>
+          <span>{row.milestoneLabel}</span>
+          {queueStage && <span className={updateSignalClassName(queueStage.tone)}>{queueStage.label}</span>}
+        </span>
+      </button>
+    );
+  }
   return (
     <button
       type="button"
@@ -1308,6 +1392,7 @@ function PipelineCard({
 }
 
 function ClientDetailsModal({
+  livePilot,
   row,
   signal,
   onReviewUpdate,
@@ -1316,6 +1401,7 @@ function ClientDetailsModal({
   onSubmissionShortcut,
   onClose,
 }: {
+  livePilot: boolean;
   row: PipelineMilestoneRow;
   signal: PipelineMilestoneRow['updateSignal'];
   onReviewUpdate: () => void;
@@ -1388,6 +1474,9 @@ function ClientDetailsModal({
           </div>
         </div>
 
+        {livePilot && (row.milestone === 'pendingStp' || row.availableSubmissions.disclosures || row.availableSubmissions.processing) && (
+          <p className={board.warning}>Live record · Submissions create real tasks. Pending STP actions update this loan.</p>
+        )}
         <div className="mt-6 grid gap-5 lg:grid-cols-[minmax(0,1fr)_320px]">
           <div className="space-y-5">
             <section className="rounded-2xl bg-white p-5 shadow-sm ring-1 ring-slate-200/70">
@@ -1609,10 +1698,12 @@ const PIPELINE_PENDING_STP_DISPOSITION_OPTIONS = [
 ] as const;
 
 function PipelinePendingStpActionModal({
+  livePilot,
   row,
   onSubmit,
   onClose,
 }: {
+  livePilot: boolean;
   row: PipelineMilestoneRow;
   onSubmit: (input: PendingStpActionInput) => Promise<{ success: boolean; error?: string }>;
   onClose: () => void;
@@ -1735,7 +1826,7 @@ function PipelinePendingStpActionModal({
             className="inline-flex items-center gap-2 rounded-full bg-cyan-600 px-5 py-2 text-sm font-extrabold text-white shadow-lg shadow-cyan-600/20 transition hover:bg-cyan-700 disabled:cursor-not-allowed disabled:opacity-70"
           >
             {isSaving && <Loader2 className="h-4 w-4 animate-spin" />}
-            Apply Action
+            {livePilot ? 'Apply to live loan' : 'Apply Action'}
           </button>
         </div>
       </div>

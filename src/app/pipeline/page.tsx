@@ -40,8 +40,9 @@ export default async function Pipeline() {
     isAdmin(role);
   const [initialWorkspace, initialReport, submissionConfig] = await Promise.all([
     isProcessingRole || pilotMode ? getProcessingPipelineWorkspace() : Promise.resolve(null),
-    isProcessingRole || pilotMode ? Promise.resolve(null) : getPipelineReport(),
-    canUseSubmissionShortcuts && !pilotMode
+    // Pre-Processing uses live task milestones, separate from the read-only Arive grid.
+    isProcessingRole ? Promise.resolve(null) : getPipelineReport(),
+    canUseSubmissionShortcuts
       ? Promise.all([
           prisma.user.findUnique({
             where: { id: session.user.id },
@@ -82,7 +83,7 @@ export default async function Pipeline() {
 
   return (
     <DashboardShell user={user}>
-      {isAdminIII(role) && (
+      {isAdminIII(role) && !pilotMode && (
         <div className="mb-4"><Link className="app-btn-secondary" href="/admin/arive">Arive integration settings</Link></div>
       )}
       <PipelineWorkspace

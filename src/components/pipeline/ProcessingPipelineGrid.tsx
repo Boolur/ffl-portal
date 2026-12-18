@@ -90,6 +90,8 @@ import { ariveFieldMissing, arivePipelineWarnings, formatAriveCalendarDate } fro
 import { ProcessingPipelineLayoutManager } from './ProcessingPipelineLayoutManager';
 import { ProcessingPipelineReportsModal } from './ProcessingPipelineReportsModal';
 import { ProcessingFundingDialog } from './ProcessingFundingDialog';
+import { PipelinePilotHeader } from './PipelinePilotHeader';
+import pilotStyles from './PipelinePilot.module.css';
 import {
   buildDefaultProcessingLayoutConfig,
   processingLayoutBucketColumns,
@@ -108,6 +110,7 @@ type PipelineFilterOptions = Extract<
 
 type Props = {
   cacheScope: string;
+  pilotDesign?: boolean;
   active: boolean;
   restoredView?: ProcessingPipelineViewSnapshot;
   restoredObservedAt?: number;
@@ -674,6 +677,7 @@ function parseAuditDetails(details: string | null) {
 
 export function ProcessingPipelineGrid({
   cacheScope, active, restoredView, restoredObservedAt, restoredStale,
+  pilotDesign = false,
   initialData,
   initialLayouts,
   role,
@@ -2894,13 +2898,42 @@ export function ProcessingPipelineGrid({
     }
   };
 
+  const stageSelector = initialData.pilotMode && (
+    <label className="flex items-center gap-2 text-xs font-semibold text-slate-600">
+      Arive stage
+      <select className="app-input !w-auto" value={appliedFilters.ariveStages?.[0] || ''} onChange={event => {
+        const ariveStages = event.target.value ? [event.target.value] : undefined;
+        const filters = { ...appliedFilters, ariveStages };
+        setAppliedFilters(filters);
+        setDraftFilters(current => ({ ...current, ariveStages }));
+        loadRows(sheet, search, sortBy, sortDirection, filters);
+      }}>
+        <option value="">All stages</option>
+        {pilotStageOptions.map(stage => <option key={stage.value} value={stage.value}>
+          {stage.label}{hasCurrentViewResults && !remainingCount && stage.count ? ` (${stage.count})` : ''}
+        </option>)}
+      </select>
+    </label>
+  );
+
   return (
-    <section className="space-y-5">
+    <section className={pilotDesign ? pilotStyles.scope : 'space-y-5'}>
+      {pilotDesign && (
+        <PipelinePilotHeader
+          role={role}
+          rows={visibleRows}
+          ready={hasCurrentViewResults && remainingCount === 0}
+          failed={Boolean(refreshError)}
+          updating={isPending}
+          now={clockNow}
+          viewName={search.trim() ? 'Search results' : activeViewLabel}
+        />
+      )}
       {initialData.pilotMode && pilotCollectionEnabled === false &&
         <p role="status" className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
           Pilot collection is paused. Files show their last verified snapshot.
         </p>}
-      <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm shadow-slate-200/60">
+      <div data-pipeline-part={pilotDesign ? 'navigation' : undefined} className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm shadow-slate-200/60">
         <div className="flex flex-col gap-4 xl:flex-row xl:items-center xl:justify-between">
           <div
             className="inline-flex w-fit rounded-xl border border-slate-200 bg-slate-50 p-1"
@@ -3000,7 +3033,7 @@ export function ProcessingPipelineGrid({
         </p>
       </div>
 
-      <div className="relative z-20 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+      <div data-pipeline-part={pilotDesign ? 'tools' : undefined} className="relative z-20 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
         <div className="flex flex-col gap-3 lg:flex-row lg:items-end">
           {sheet === ProcessingPipelineSheet.FUNDING && (
             <div
@@ -3064,8 +3097,9 @@ export function ProcessingPipelineGrid({
               </span>
             )}
           </button>
+          {pilotDesign && stageSelector}
           {canFilterByTeam && initialData.teams.length > 0 && (
-            <div className="flex min-w-0 flex-1 items-center gap-2 overflow-x-auto whitespace-nowrap [scrollbar-width:thin]">
+            <div data-pipeline-part={pilotDesign ? 'teams' : undefined} className="flex min-w-0 flex-1 items-center gap-2 overflow-x-auto whitespace-nowrap [scrollbar-width:thin]">
               <div className="mr-1 flex shrink-0 items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-slate-500">
                 <Users2 className="h-3.5 w-3.5" />
                 Teams
@@ -3119,7 +3153,7 @@ export function ProcessingPipelineGrid({
               Clear
             </button>
           )}
-          <div className="flex max-w-full items-center gap-2 overflow-x-auto lg:ml-auto">
+          <div data-pipeline-part={pilotDesign ? 'layouts' : undefined} className="flex max-w-full items-center gap-2 overflow-x-auto lg:ml-auto">
             {layouts.map((layout) => (
               <button
                 key={layout.id}
@@ -3168,6 +3202,7 @@ export function ProcessingPipelineGrid({
           <button
             type="button"
             aria-pressed={detailsExpanded}
+            title={pilotDesign ? 'Drag headers to resize columns. Expand to show every available detail.' : undefined}
             onClick={() => setDetailsExpanded((expanded) => !expanded)}
             className={`flex h-10 shrink-0 items-center gap-2 rounded-xl border px-3 text-sm font-bold shadow-sm transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-300 ${
               detailsExpanded
@@ -3180,10 +3215,10 @@ export function ProcessingPipelineGrid({
               : <Maximize2 className="h-4 w-4 text-blue-600" />}
             {detailsExpanded ? 'Condense' : 'Expand'}
           </button>
-          <div className="flex h-10 items-center gap-2 rounded-xl bg-slate-50 px-3 text-xs font-semibold text-slate-500">
+          {!pilotDesign && <div className="flex h-10 items-center gap-2 rounded-xl bg-slate-50 px-3 text-xs font-semibold text-slate-500">
             <SlidersHorizontal className="h-4 w-4" />
             {canEdit ? (isLoanOfficer ? 'Eligible loans editable' : 'Autosave on') : 'Read-only'}
-          </div>
+          </div>}
         </div>
         {filtersExpanded && (
           <div className="mt-4 border-t border-slate-100 pt-4">
@@ -3358,8 +3393,8 @@ export function ProcessingPipelineGrid({
       )}
       {ariveConflictWarning && <div role="alert" className="flex items-start justify-between gap-3 rounded-2xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm font-semibold text-amber-950"><p>{ariveConflictWarning}</p><button type="button" onClick={() => setAriveConflictWarning('')} aria-label="Dismiss Arive conflict warning" className="rounded-lg p-1 hover:bg-amber-100"><X size={16} /></button></div>}
 
-      <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm shadow-slate-200/60">
-        <div className="flex flex-col gap-3 border-b border-slate-100 bg-slate-50/70 px-4 py-3 xl:flex-row xl:items-center xl:justify-between">
+      <div data-pipeline-part={pilotDesign ? 'results' : undefined} className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm shadow-slate-200/60">
+        {!pilotDesign && <div className="flex flex-col gap-3 border-b border-slate-100 bg-slate-50/70 px-4 py-3 xl:flex-row xl:items-center xl:justify-between">
           <div className="shrink-0">
             <p className="text-sm font-bold text-slate-900">
               {activeViewLabel}
@@ -3368,21 +3403,7 @@ export function ProcessingPipelineGrid({
               Resize headers or click Expand to show every available detail.
             </p>
           </div>
-          {initialData.pilotMode && <label className="flex items-center gap-2 text-xs font-semibold text-slate-600">
-            Arive stage
-            <select className="app-input !w-auto" value={appliedFilters.ariveStages?.[0] || ''} onChange={event => {
-              const ariveStages = event.target.value ? [event.target.value] : undefined;
-              const filters = { ...appliedFilters, ariveStages };
-              setAppliedFilters(filters);
-              setDraftFilters(current => ({ ...current, ariveStages }));
-              loadRows(sheet, search, sortBy, sortDirection, filters);
-            }}>
-              <option value="">All stages</option>
-              {pilotStageOptions.map(stage => <option key={stage.value} value={stage.value}>
-                {stage.label}{hasCurrentViewResults && !remainingCount && stage.count ? ` (${stage.count})` : ''}
-              </option>)}
-            </select>
-          </label>}
+          {stageSelector}
           {!initialData.pilotMode && sheet !== ProcessingPipelineSheet.FUNDING && (
             <div className="flex flex-wrap items-center gap-1.5 xl:justify-end" aria-label="Quick pipeline status filters">
               <button
@@ -3418,7 +3439,7 @@ export function ProcessingPipelineGrid({
               })}
             </div>
           )}
-        </div>
+        </div>}
         <div className="relative min-h-72">
           {hasCurrentViewResults && (isPending || remainingCount > 0) && (
             <div className="flex items-center gap-2 border-b border-border bg-card px-4 py-2 text-xs text-muted-foreground" role="status" aria-live="polite">
@@ -3456,7 +3477,7 @@ export function ProcessingPipelineGrid({
           >
             <ColumnMenuContext.Provider value={columnMenuContextValue}>
             <table
-              className="border-separate border-spacing-0 text-left text-[13px] leading-5 text-slate-700"
+              className={pilotDesign ? pilotStyles.grid : 'border-separate border-spacing-0 text-left text-[13px] leading-5 text-slate-700'}
               style={{ width: Math.max(tableWidth, 720), tableLayout: 'fixed' }}
               aria-rowcount={remainingCount > 0 || isPending ? -1 : visibleRows.length + 1}
             >
@@ -3485,6 +3506,7 @@ export function ProcessingPipelineGrid({
                   data-pilot-render-version={row.ariveSync?.projectionVersion}
                   ref={rowVirtualizer.measureElement}
                   data-index={virtualRow.index}
+                  data-status={pilotDesign ? row.pipelineStatus : undefined}
                   aria-rowindex={virtualRow.index + 2}
                   className={`group transition-colors ${rowSurfaceTone[row.pipelineStatus]}`}
                 >
