@@ -4,15 +4,15 @@
   display: block;
   overflow: hidden;
   position: relative;
-  background: var(--bm-placeholder, #e9eef6);
+  background: var(--bm-placeholder, var(--bm-sky));
   border-radius: 7px;
 }
 .bm-loading .bm-head .bm-loading-bar { max-width: 32%; }
-.bm-loading .bm-hero-copy { --bm-placeholder: #dbeaff47; gap: 12px; }
+.bm-loading .bm-hero-copy { --bm-placeholder: color-mix(in srgb, var(--bm-sky) 28%, transparent); gap: 12px; }
 .bm-loading .bm-hero-copy .bm-loading-bar:last-child { margin-top: 8px; }
-.bm-loading .bm-picture { border-radius: 0; --bm-placeholder: #e0eafb; }
-.bm-loading .bm-event:nth-child(2) .bm-picture { --bm-placeholder: #e9e6fa; }
-.bm-loading .bm-event:nth-child(3) .bm-picture { --bm-placeholder: #ddf0f3; }
+.bm-loading .bm-picture { border-radius: 0; --bm-placeholder: var(--bm-edge); }
+.bm-loading .bm-event:nth-child(2) .bm-picture { --bm-placeholder: var(--bm-sky); }
+.bm-loading .bm-event:nth-child(3) .bm-picture { --bm-placeholder: var(--bm-mist); }
 .bm-loading .bm-info { display: grid; gap: 13px; }
 .bm-loading .bm-info :nth-child(2) { margin-bottom: 10px; }
 .bm-loading .bm-event-footer { min-height: 43px; }

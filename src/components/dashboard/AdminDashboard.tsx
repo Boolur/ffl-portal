@@ -31,7 +31,7 @@ export function OpenRequests({ requests }: { requests: DashboardSummary['request
   // BLOCKED is the only remaining non-completed TaskStatus.
   const blocked = open - pendingCount - inProgressCount;
   return <Link href="/tasks" className={styles.workload} title="View Tasks">
-    <h2>Open requests <ArrowUpRight size={16} aria-hidden /></h2>
+    <h2>Open Requests <ArrowUpRight size={16} aria-hidden /></h2>
     <div className={styles.breakdown}>
       <WorkloadRing counts={[pendingCount, inProgressCount, blocked]} />
       <dl>

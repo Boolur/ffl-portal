@@ -76,7 +76,7 @@ function StageRing({ rows, total, selected, focus, toggle, open }: {
           stroke={row.color} strokeWidth={selected === row ? 20 : 15}
           strokeDasharray={`${part - gap} ${100 - part + gap}`} strokeDashoffset={-start - gap / 2}
           transform="rotate(-90 80 80)" opacity={!selected || selected === row ? 1 : .28}
-          onMouseEnter={() => focus(row.key)} onClick={() => toggle(row.key)}>
+          onMouseEnter={() => focus(row.key)} onMouseLeave={() => focus(null)} onClick={() => toggle(row.key)}>
           <title>{row.label} · {format(row.count)} of {format(total)}</title>
         </circle>;
       })}
@@ -114,8 +114,8 @@ export function PipelineCharts({ counts, loading }: { counts: Counts | null; loa
         </Link>
       </div>
     </section>
-    <section className="lr-panel lr-graph" aria-label="Loans by status" aria-busy={loading}>
-      <header><h2>Loans by status</h2>
+    <section className="lr-panel lr-graph" aria-label="Loans by Status" aria-busy={loading}>
+      <header><h2>Loans by Status</h2>
         <button type="button" className="lr-more" aria-label="Expand loan status chart" disabled={!counts} onClick={open}>
           <Maximize2 size={15} aria-hidden />
         </button>
@@ -123,7 +123,8 @@ export function PipelineCharts({ counts, loading }: { counts: Counts | null; loa
       {rows.length ? <div className="lr-bars" onMouseLeave={() => focus(null)}>
         {rows.map(row =>
           <button type="button" key={row.key} className="lr-bar" aria-label={row.label + ', ' + format(row.count) + (row.count === 1 ? ' loan' : ' loans')}
-            data-highlight={selected === row} aria-pressed={chosen === row.key}
+            data-highlight={selected === row} data-dimmed={!!selected && selected !== row}
+            aria-pressed={chosen === row.key}
             onMouseEnter={() => focus(row.key)} onFocus={() => focus(row.key)} onBlur={() => focus(null)}
             onClick={() => toggle(row.key)} onKeyDown={e => { if (e.key === 'Escape') { select(null); focus(null); } }}>
             <span>{row.label}</span>

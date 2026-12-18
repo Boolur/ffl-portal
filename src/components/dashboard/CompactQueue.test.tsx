@@ -81,7 +81,7 @@ describe('Compact dashboard queues', () => {
       disclosure: summary, processing: summary,
       requests: { total: 11, completedCount: 6, pendingCount: 2, inProgressCount: 3 },
     }} />);
-    expect(html.match(/Open requests/g)).toHaveLength(1);
+    expect(html.match(/Open Requests/g)).toHaveLength(1);
     expect(html.match(/href="\/tasks\?bucket=/g)).toHaveLength(5);
     expect(html.includes('>Jr Processing Desk</h2>')).toBe(processing);
     expect(html.includes('>Disclosure Desk</h2>')).toBe(!processing);

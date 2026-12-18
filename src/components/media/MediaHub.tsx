@@ -10,6 +10,8 @@ import { isTeamsJoinLink, safeMediaImage, safeMediaLink, WELCOME_PANEL_ID } from
 import { Calendar, Cover, EventCard, Highlights, icons, names, replies, type OpenItem } from './Highlights';
 import { dayKey, display, eventFile, outlookCalendarUrl, shortDate, time } from './dates';
 import { MediaGallery } from './MediaFiles';
+import { HolidayList } from './HolidayList';
+import type { CalendarHoliday } from '../../lib/calendarHolidays';
 import { MediaEditor } from './MediaEditor';
 import './media.css';
 
@@ -28,10 +30,10 @@ function sectionOf(item: MediaItem): Section {
   return item.kind === 'event' && item.eventType === 'meeting' ? 'meeting' : item.kind;
 }
 type Panel =
-  | { view: 'detail' | 'delete' | 'responses'; item: MediaItem }
+  | { view: 'detail' | 'delete' | 'responses'; item: MediaItem; holidays?: CalendarHoliday[] }
   | { view: 'edit'; item?: MediaItem; kind: Section }
   | { view: 'create' }
-  | { view: 'list'; title: string; entries: MediaItem[] };
+  | { view: 'list'; title: string; entries: MediaItem[]; holidays?: CalendarHoliday[]; month?: boolean };
 const explanations: Record<Section,string> = {
   event: 'Company events, holidays and training', meeting: 'Microsoft Teams with Outlook invitations',
   announcement: 'Staff news and highlights',
@@ -68,7 +70,7 @@ function ItemList({ entries, open }: {entries: MediaItem[]; open: OpenItem}) {
     {entries.map(item => {
       const Icon = sectionIcons[sectionOf(item)];
       return <button key={item.id} className="bm-row" onClick={() => open(item)}>
-        {item.kind === 'resource' ? <span className="bm-thumb"><Cover item={item}/></span> :
+        {item.kind === 'resource' ? <span className="bm-thumb bm-resource-thumb"><Cover item={item}/></span> :
           <span className="bm-symbol"><Icon size={18} /></span>}
         <span className="bm-grow"><b>{item.title}</b><small>{item.kind === 'event' ?
           shortDate(item.start) + ' · ' + time(item.start) + ' PT' + (item.reply ? ' · ' + replies[item.reply] : '') :
@@ -250,8 +252,11 @@ export function MediaHub({ items, editor = false, commit, reviewDate }: Props) {
     </> :
       <div className={'bm-grid' + (slides.length ? '' : ' bm-no-slides')}>
         <Highlights items={slides} open={open} suspended={!!panel}/>
-        <Calendar events={schedule} today={dayKey(now)} choose={(date, matching) =>
-          matching.length === 1 ? open(matching[0]) : list(shortDate(date), matching)}/>
+        <Calendar events={schedule} today={dayKey(now)}
+          browse={(month, holidays) => show({ view: 'list', title: month + ' Holidays', entries: [], holidays, month: true })}
+          choose={(date, matching, holidays) => matching.length === 1
+            ? show({ view: 'detail', item: matching[0], holidays })
+            : show({ view: 'list', title: display(date, { dateStyle: 'full' }), entries: matching, holidays })}/>
         <div className="bm-column bm-schedule">
           {!!meetings.length && <section>
             <div className="bm-between bm-subhead"><h3>Upcoming Meetings</h3>
@@ -284,7 +289,7 @@ export function MediaHub({ items, editor = false, commit, reviewDate }: Props) {
               <button className="bm-link" onClick={() => list('Media & Content',links)}>See All <ArrowRight size={15}/></button>
             </div>
             <div className="bm-box">{links.slice(0,3).map(i => <button className="bm-row bm-resource" key={i.id} onClick={() => open(i)}>
-              <div className="bm-thumb"><Cover item={i}/></div>
+              <div className="bm-thumb bm-resource-thumb"><Cover item={i}/></div>
               <span className="bm-grow"><b>{i.title}</b><small><FolderOpen size={14}/>{albumLabel(i)}</small></span>
               <ChevronRight size={17} />
             </button>)}</div>
@@ -310,8 +315,10 @@ export function MediaHub({ items, editor = false, commit, reviewDate }: Props) {
       panel.view === 'list' ? panel.title : panel.view === 'create' ? 'Create Content' :
       panel.view === 'responses' ? sectionNames[sectionOf(panel.item)] + ' Responses' : 'Delete Post?'}>
       {panel.view === 'list' && (panel.entries.length ? <ItemList entries={panel.entries} open={open}/> :
-        <p className="bm-empty">Meetings and events you mark Going or Maybe will appear here.</p>)}
+        !panel.holidays?.length && <p className="bm-empty">Meetings and events you mark Going or Maybe will appear here.</p>)}
       {panel.view === 'detail' && selected && <Details item={selected} respond={reply => save({action:'rsvp',id:selected.id,reply})} busy={busy || (editor && !reviewDate)} review={!!reviewDate || editor}/>}
+      {(panel.view === 'list' || panel.view === 'detail') && panel.holidays &&
+        <HolidayList entries={panel.holidays} month={panel.view === 'list' && panel.month}/>}
       {editor && panel.view === 'create' && sections.map(kind => {
         const Icon = sectionIcons[kind];
         return <button className="bm-row" key={kind} onClick={() => show({view:'edit',kind})}>

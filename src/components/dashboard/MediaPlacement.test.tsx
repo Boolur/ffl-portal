@@ -56,9 +56,9 @@ describe('dashboard rollout', () => {
     const links = DomUtils.getElementsByTagName('a', parseDocument(html).children)
       .filter(link => DomUtils.textContent(link).trim() === 'View Pipeline');
     expect(links).toHaveLength(eligible ? 1 : 0);
-    expect(render(role, false)).not.toMatch(/Current Pipeline|Loans by status|View Pipeline/);
+    expect(render(role, false)).not.toMatch(/Current Pipeline|Loans by Status|View Pipeline/);
     if (!eligible) {
-      expect(html).not.toMatch(/Current Pipeline|Loans by status|View Pipeline|href="\/pipeline"/);
+      expect(html).not.toMatch(/Current Pipeline|Loans by Status|View Pipeline|href="\/pipeline"/);
       return;
     }
 
@@ -68,9 +68,9 @@ describe('dashboard rollout', () => {
     expect(html).toContain(boundary);
     const top = html.split(boundary)[0];
     expect(top).toContain('Current Pipeline');
-    expect(top).toContain('Loans by status');
+    expect(top).toContain('Loans by Status');
     expect(top).toContain('View Pipeline');
-    expect(top.indexOf('Current Pipeline')).toBeLessThan(top.indexOf('Loans by status'));
+    expect(top.indexOf('Current Pipeline')).toBeLessThan(top.indexOf('Loans by Status'));
   });
 
   it.each([
@@ -78,7 +78,7 @@ describe('dashboard rollout', () => {
     ['LOAN_OFFICER', 'LOA'],
     ['PROCESSING_MANAGER', 'PROCESSOR_SR'],
   ])('hides the previous %s pipeline while switching to %s', (previous, current) => {
-    expect(render(previous, true, current)).not.toMatch(/Current Pipeline|Loans by status|View Pipeline|href="\/pipeline"/);
+    expect(render(previous, true, current)).not.toMatch(/Current Pipeline|Loans by Status|View Pipeline|href="\/pipeline"/);
   });
 
   it.each([
@@ -92,7 +92,7 @@ describe('dashboard rollout', () => {
     expect(html).toContain('href="/admin/support"');
     expect(html.includes('href="/admin/leads"')).toBe(leads);
     expect(html.includes('href="/reports"')).toBe(reports);
-    expect(html).toContain('Open requests');
+    expect(html).toContain('Open Requests');
     expect(render(role, true, 'LOAN_OFFICER')).not.toContain('Admin shortcuts');
   });
   it.each(['MANAGER','LOAN_OFFICER','LOA','PROCESSOR_SR','PROCESSOR_JR','PROCESSING_MANAGER','DISCLOSURE_SPECIALIST'])(
@@ -148,10 +148,10 @@ describe('dashboard rollout', () => {
     const header = after.slice(0, after.indexOf('aria-label="Submit a request"'));
     expect(after).not.toContain('aria-label="Request Status"');
     expect(header).toContain('aria-label="Request overview"');
-    expect(header).toContain('Open requests');
+    expect(header).toContain('Open Requests');
     expect(header).toContain('>Disclosure Desk</h2>');
     expect(header).toContain('>Jr Processing Desk</h2>');
-    expect(header.indexOf('Open requests')).toBeLessThan(header.indexOf('>Disclosure Desk</h2>'));
+    expect(header.indexOf('Open Requests')).toBeLessThan(header.indexOf('>Disclosure Desk</h2>'));
     expect(header.indexOf('>Disclosure Desk</h2>')).toBeLessThan(header.indexOf('>Jr Processing Desk</h2>'));
     expect(header.indexOf('>Jr Processing Desk</h2>')).toBeLessThan(header.indexOf('Current Pipeline'));
     expect(header).toContain('href="/tasks"');
@@ -198,7 +198,7 @@ describe('dashboard rollout', () => {
     const admin = role.startsWith('ADMIN');
     const leadership = role === 'MANAGER' || admin;
     const header = after.split('Announcements')[0];
-    expect(header).toContain('Open requests');
+    expect(header).toContain('Open Requests');
     expect(header.includes('>Disclosure Desk</h2>')).toBe(leadership || role === 'DISCLOSURE_SPECIALIST');
     expect(header.includes('>Jr Processing Desk</h2>')).toBe(leadership || role === 'PROCESSOR_JR');
     expect(header.includes('Files you already started')).toBe(role === 'PROCESSOR_JR');
@@ -222,7 +222,7 @@ describe('dashboard rollout', () => {
     const header = after.split('Announcements')[0];
     for (const sheet of ['Active Pipeline', 'Restructures', 'Fundings']) expect(header).toContain(sheet);
     expect(after.match(/Announcements/g)).toHaveLength(1);
-    expect(after).not.toMatch(/Open requests|href="\/tasks|Submit a request|Request Status|Editor|app-page-subtitle|Pipeline data/);
+    expect(after).not.toMatch(/Open Requests|href="\/tasks|Submit a request|Request Status|Editor|app-page-subtitle|Pipeline data/);
     const before = render(role, false);
     expect(before).toContain('data-compact="false"');
     expect(before).not.toContain('Announcements');

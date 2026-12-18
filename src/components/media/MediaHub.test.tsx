@@ -40,6 +40,9 @@ describe('Welcome Panel', () => {
     expect(html).toContain(contact.phone);
     expect(html).toContain('See All');
     expect(html).toContain('Album 3');
+    expect(html.match(/bm-resource-thumb/g)).toHaveLength(3);
+    const album = renderToStaticMarkup(<Details item={resources[0]} review={false} busy={false} respond={vi.fn()} />);
+    expect(album).not.toContain('bm-resource-thumb');
     expect(html).not.toContain('Album 4');
     const details = renderToStaticMarkup(<Details item={contact} review={false} busy={false} respond={vi.fn()} />);
     expect(details).toContain('tel:5551234567');
