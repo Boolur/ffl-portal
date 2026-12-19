@@ -36,7 +36,7 @@ function WorkspacePreview({ table }: { table: boolean }) {
       </div>
       {table ? (
         <div className="overflow-hidden rounded-xl border border-border/80 bg-card shadow-sm">
-          <div className="grid grid-cols-[2fr_1fr_1fr] gap-6 border-b border-border/70 bg-muted px-5 py-3">
+          <div className="grid grid-cols-[2fr_1fr_1fr] gap-6 border-b border-border/70 px-5 py-3">
             <div className="h-1.5 w-16 rounded-full bg-foreground/10" />
             <div className="h-1.5 w-12 rounded-full bg-foreground/10" />
             <div className="h-1.5 w-10 rounded-full bg-foreground/10" />

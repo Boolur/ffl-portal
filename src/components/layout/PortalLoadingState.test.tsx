@@ -25,6 +25,14 @@ describe('shared portal loading state', () => {
     expect(html.match(/role="status"/g)).toHaveLength(1);
   });
 
+  it.each(['workspace', 'compact'] as const)('keeps the %s Processing preview free of a muted header bar', variant => {
+    const html = renderToStaticMarkup(<PortalLoadingState variant={variant} label="Loading Processing" preview="table" />);
+    expect(html).toContain('Loading Processing');
+    expect(html).toContain('bisu-icon.png');
+    expect(html).toContain('grid-cols-[2fr_1fr_1fr]');
+    expect(html).not.toContain('bg-muted');
+  });
+
   it('uses motion only when the viewer has not requested reduced motion', () => {
     const html = renderToStaticMarkup(<PortalLoadingState />);
     const animationClasses = [...html.matchAll(/class="([^"]*)"/g)].flatMap(match => match[1].split(' ')).filter(value => value.includes('animate-'));
