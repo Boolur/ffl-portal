@@ -37,9 +37,10 @@ function render(children: React.ReactNode = <p>Page contents</p>) {
 describe('persistent portal shell', () => {
   beforeEach(() => Object.assign(state, { pathname: '/', userId: 'viewer', role: 'LOAN_OFFICER', status: 'authenticated', roles: ['LOAN_OFFICER'], updatedRole: '' }));
 
-  it.each(['/', '/tasks', '/pipeline', '/pipeline/submission-pilot', '/admin/users/onboarding/example', '/admin/leads/all', '/payroll', '/team'])('renders one shell, even with legacy page wrappers, at %s', (pathname) => {
+  it.each(['/', '/tasks', '/pipeline', '/leads', '/pipeline/submission-pilot', '/admin/users/onboarding/example', '/admin/leads/all', '/payroll', '/team'])('renders one shell, even with legacy page wrappers, at %s', (pathname) => {
     state.pathname = pathname;
     const html = render();
+    expect(html).toContain('portal-shell');
     expect(html.match(/data-test="sidebar"/g)).toHaveLength(1);
     expect(html.match(/data-test="top-nav"/g)).toHaveLength(1);
     expect(html.match(/id="app-main-scroll"/g)).toHaveLength(1);
@@ -68,11 +69,13 @@ describe('persistent portal shell', () => {
 
   it.each(['LOAN_OFFICER', 'LOA', 'PROCESSOR_SR', 'PROCESSING_MANAGER', 'PROCESSOR_JR',
     'MANAGER', 'DISCLOSURE_SPECIALIST', 'ADMIN_I', 'ADMIN_II', 'ADMIN_III'])(
-    'groups navigation on the %s dashboard without switching other pages to Pilot', role => {
+    'keeps the shared sidebar for %s without switching other pages to Pilot', role => {
       Object.assign(state, { role, roles: [role] });
       expect(render()).toContain('data-ui-pilot="on"');
       state.pathname = '/tasks';
-      expect(render()).not.toContain('data-ui-pilot');
+      const tasks = render();
+      expect(tasks).toContain('portal-shell');
+      expect(tasks).not.toContain('data-ui-pilot');
     },
   );
 

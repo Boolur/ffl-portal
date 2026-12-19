@@ -133,6 +133,8 @@ export type PipelineMilestoneRow = {
       borrowerEmail: string | null;
       program: string | null;
       propertyAddress: string | null;
+      borrowerAddress?: string | null;
+      mailingAddress?: string | null;
       stage: string | null;
       createdAt: string | null;
       updatedAt: string | null;
@@ -414,50 +416,60 @@ function money(value: Prisma.Decimal | number | string | null | undefined) {
   return Number.isFinite(parsed) ? parsed : null;
 }
 
-function toReadableLabel(key: string) {
-  const labelOverrides: Record<string, string> = {
-    arriveLoanNumber: 'ARIVE Loan Number',
-    loanOfficer: 'Primary Loan Officer',
-    secondaryLoanOfficerName: 'Secondary Loan Officer',
-    loanAmount: 'Loan Amount',
-    projectedRevenue: 'Projected Revenue',
-    loanType: 'Loan Type',
-    loanProgram: 'Loan Program',
-    cashBack: 'Cash Back',
-    creditReportType: 'Credit Report Type',
-    aus: 'AUS',
-    investor: 'Investor',
-    titleCompany: 'Title Company',
-    appraisalWaiver: 'Appraisal Waiver',
-    notesGoals: 'Notes / Goals',
-  };
-  if (labelOverrides[key]) return labelOverrides[key];
-  const spaced = key
-    .replace(/_/g, ' ')
-    .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
-    .trim();
-  return spaced.charAt(0).toUpperCase() + spaced.slice(1);
-}
+// Project only the fields used by the Pre-Processing file and its report.
+// Task provenance, internal IDs and raw workflow data stay on the server.
+const fileFields: Record<string, string[]> = {
+  'Co-Borrower First Name': ['coBorrowerFirstName'],
+  'Co-Borrower Last Name': ['coBorrowerLastName'],
+  'Co-Borrower Phone': ['coBorrowerPhone'],
+  'Co-Borrower Email': ['coBorrowerEmail'],
+  'Loan Type': ['loanType'],
+  'Loan Program': ['loanProgram'],
+  'Loan Purpose': ['loanPurpose'],
+  'Channel': ['channel', 'loanChannel'],
+  'Investor': ['investor', 'investorName'],
+  'Cash Back': ['cashBack'],
+  'Pricing Option': ['pricingOption'],
+  'Home Value': ['homeValue', 'propertyValue'],
+  'Occupancy': ['propertyOccupancy', 'occupancy'],
+  'Year Built': ['yearBuiltProperty', 'yearBuilt'],
+  'Year Acquired': ['yearAcquired', 'yearAquired'],
+  'Title Held As': ['mannerInWhichTitleWillBeHeld'],
+  'Title Company': ['titleCompany'],
+  'Appraisal Needed': ['appraisalNeeded'],
+  'Appraisal Waiver': ['appraisalWaiver'],
+  'Appraisal Notes': ['appraisalNotes'],
+  'Qualification': ['qualificationStatus'],
+  'Pre-Approved': ['preApproved'],
+  'AUS': ['aus'],
+  'Credit Report Type': ['creditReportType'],
+  'Experian': ['creditReportNotesExp'],
+  'Equifax': ['creditReportNotesEqf'],
+  'TransUnion': ['creditReportNotesTui'],
+  'Employer': ['employerName'],
+  'Employer Address': ['employerAddress'],
+  'Time in Line of Work': ['employerDurationLineOfWork'],
+  'Processing Method': ['processingMethodLabel', 'processingMethod'],
+  'Processing Team': ['processingAssignmentLabel'],
+  'Assignment Instructions': ['processorAssignedNote'],
+  'Next Milestone': ['nextMilestone'],
+  'Goals': ['notesGoals'],
+  'Submission Notes': ['notes'],
+};
 
 function submittedFieldsFromJson(value: unknown) {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return [];
-  return Object.entries(value as Record<string, unknown>)
-    .filter(([, fieldValue]) => {
-      return (
-        fieldValue !== null &&
-        fieldValue !== undefined &&
-        fieldValue !== '' &&
-        (typeof fieldValue === 'string' ||
-          typeof fieldValue === 'number' ||
-          typeof fieldValue === 'boolean')
-      );
-    })
-    .map(([key, fieldValue]) => ({
-      label: toReadableLabel(key),
-      value: String(fieldValue),
-    }))
-    .sort((a, b) => a.label.localeCompare(b.label))
-    .slice(0, 80);
+  const data = submissionObject(value);
+  if (!data) return [];
+  return Object.entries(fileFields).flatMap(([label, keys]) => {
+    for (const key of keys) {
+      const raw = data[key];
+      if (typeof raw !== 'string' && typeof raw !== 'number' && typeof raw !== 'boolean') continue;
+      const text = String(raw).trim();
+      if (!text || /^(?:n\/a|null|undefined|[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12})$/i.test(text)) continue;
+      return [{ label, value: text }];
+    }
+    return [];
+  });
 }
 
 function submissionObject(value: unknown): Record<string, unknown> | null {
@@ -478,23 +490,21 @@ function firstStringFromSubmission(value: unknown, keys: string[]) {
 
 function propertyAddressFromSubmission(value: unknown) {
   const direct = firstStringFromSubmission(value, [
-    'propertyAddress',
-    'subjectPropertyAddress',
-    'subjectProperty',
-    'address',
-    'property_address',
-    'subject_property_address',
+    'propertyAddress', 'subjectPropertyAddress', 'subjectProperty',
+    'property_address', 'subject_property_address',
   ]);
-  if (direct) return direct;
-
-  const data = submissionObject(value);
-  if (!data) return null;
-  const street = firstStringFromSubmission(value, ['propertyStreet', 'street', 'propertyStreetAddress']);
-  const city = firstStringFromSubmission(value, ['propertyCity', 'city']);
-  const state = firstStringFromSubmission(value, ['propertyState', 'state']);
-  const zip = firstStringFromSubmission(value, ['propertyZip', 'zip', 'propertyZipCode']);
-  const cityStateZip = [city, state, zip].filter(Boolean).join(', ').replace(', ,', ',');
-  return [street, cityStateZip].filter(Boolean).join(', ') || null;
+  const street = firstStringFromSubmission(value, ['propertyStreet', 'propertyStreetAddress']);
+  const unit = firstStringFromSubmission(value, ['propertyUnit', 'propertyUnitNumber']);
+  const city = firstStringFromSubmission(value, ['propertyCity']);
+  const state = firstStringFromSubmission(value, ['propertyState']);
+  const zip = firstStringFromSubmission(value, ['propertyZip', 'propertyZipCode']);
+  // Processing stores the complete address. Payroll may supply only the street
+  // in propertyAddress alongside separate propertyCity, propertyState and ZIP.
+  if (direct && (direct.includes(',') || (street && direct !== street))) return direct;
+  const line = direct || street;
+  if (!line) return null;
+  const unitLabel = unit && !/^(?:#|unit\b|apt\b|suite\b)/i.test(unit) ? 'Unit ' + unit : unit;
+  return [line, unitLabel, city, [state, zip].filter(Boolean).join(' ')].filter(Boolean).join(', ');
 }
 
 function parseTaskNotesFromJson(value: unknown): NonNullable<PipelineMilestoneRow['fileDetails']['task']>['notes'] {
@@ -663,10 +673,12 @@ function loanFileDetails(loan: {
   updatedAt?: Date | null;
 }, submissionData?: unknown) {
   return {
-    borrowerPhone: loan.borrowerPhone || null,
-    borrowerEmail: loan.borrowerEmail || null,
+    borrowerPhone: loan.borrowerPhone?.trim() || firstStringFromSubmission(submissionData, ['borrowerPhone']),
+    borrowerEmail: loan.borrowerEmail?.trim() || firstStringFromSubmission(submissionData, ['borrowerEmail']),
     program: loan.program || null,
-    propertyAddress: loan.propertyAddress || propertyAddressFromSubmission(submissionData) || null,
+    propertyAddress: loan.propertyAddress?.trim() || propertyAddressFromSubmission(submissionData),
+    borrowerAddress: firstStringFromSubmission(submissionData, ['borrowerCurrentAddress', 'borrowerResidenceAddress', 'borrowerAddress']),
+    mailingAddress: firstStringFromSubmission(submissionData, ['borrowerMailingAddress', 'mailingAddress']),
     stage: loan.stage || null,
     createdAt: loan.createdAt ? loan.createdAt.toISOString() : null,
     updatedAt: loan.updatedAt ? loan.updatedAt.toISOString() : null,
@@ -1548,17 +1560,7 @@ export async function getPipelineReport(filters: PipelineReportFilters = {}): Pr
     updateSignal: fundingUpdateSignal(funding.status),
     availableSubmissions: availableSubmissions(funding.loanId, 'fundings'),
     fileDetails: {
-      loan: funding.loan
-        ? loanFileDetails(funding.loan, funding.mismoDetails)
-        : {
-            borrowerPhone: null,
-            borrowerEmail: null,
-            program: null,
-            propertyAddress: null,
-            stage: null,
-            createdAt: null,
-            updatedAt: null,
-          },
+      loan: loanFileDetails(funding.loan ?? {}, funding.mismoDetails),
       task: null,
       payroll: {
         loanType: funding.loanType,
@@ -1689,17 +1691,7 @@ export async function getPipelineReport(filters: PipelineReportFilters = {}): Pr
     updateSignal: fundingUpdateSignal(funding.status),
     availableSubmissions: availableSubmissions(funding.loanId, 'fundings'),
     fileDetails: {
-      loan: funding.loan
-        ? loanFileDetails(funding.loan, funding.mismoDetails)
-        : {
-            borrowerPhone: null,
-            borrowerEmail: null,
-            program: null,
-            propertyAddress: null,
-            stage: null,
-            createdAt: null,
-            updatedAt: null,
-          },
+      loan: loanFileDetails(funding.loan ?? {}, funding.mismoDetails),
       task: null,
       payroll: {
         loanType: funding.loanType,

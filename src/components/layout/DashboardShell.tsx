@@ -140,9 +140,8 @@ function DashboardContent({ children, user, uiPilot = false }: DashboardShellPro
   }, []);
 
   return (
-    <div className="h-[100dvh] overflow-hidden app-shell-bg" data-ui-pilot={uiPilot ? 'on' : undefined}>
+    <div className="portal-shell h-[100dvh] overflow-hidden app-shell-bg" data-ui-pilot={uiPilot ? 'on' : undefined}>
       <Sidebar
-        pilot={uiPilot}
         collapsed={sidebarCollapsed}
         mobileOpen={mobileSidebarOpen}
         onCloseMobile={() => setMobileSidebarOpen(false)}
@@ -231,8 +230,7 @@ export function PersistentDashboardShell({ children, initialRevisions, pilotRole
   const showShell = Boolean(userId) && status !== 'unauthenticated' &&
     activeRole !== UserRole.ONBOARDING && portalRoute;
   if (!showShell) return <DashboardShellContext.Provider value="bare">{children}</DashboardShellContext.Provider>;
-  // The dashboard groups each role's existing links.
-  // The visual treatment never toggles pipeline or submission access.
+  // Only the top bar varies by route. The shared sidebar always uses the active role's links.
   const dashboard = pathname === '/' && canViewTeamDirectory(activeRole);
   const workspace = (
     <DashboardContent key={identity} uiPilot={dashboard || pilotRole === activeRole} user={{ name: session?.user?.name || 'User', role: activeRole }}>

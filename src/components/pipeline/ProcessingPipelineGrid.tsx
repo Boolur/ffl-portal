@@ -91,6 +91,7 @@ import { ProcessingPipelineReportsModal } from './ProcessingPipelineReportsModal
 import { ProcessingFundingDialog } from './ProcessingFundingDialog';
 import { PipelinePilotHeader } from './PipelinePilotHeader';
 import { ProcessingNoteDialog, ProcessingNotePreview, type ProcessingNote } from './ProcessingNotePreview';
+import { ProcessingStatusBar } from './ProcessingStatusBar';
 import pilotStyles from './PipelinePilot.module.css';
 import {
   buildDefaultProcessingLayoutConfig,
@@ -186,45 +187,6 @@ const RESTRUCTURE_STATUS_OPTIONS = PROCESSING_PIPELINE_STATUS_OPTIONS.filter((op
 const STANDARD_STATUS_OPTIONS = PROCESSING_PIPELINE_STATUS_OPTIONS.filter((option) =>
   !RESTRUCTURE_STATUS_VALUES.has(option.value),
 );
-
-const statusTone: Record<ProcessingPipelineStatus, string> = {
-  SUBBED_TO_UW: 'border-sky-200 bg-sky-100 text-sky-900',
-  APPROVED_WITH_CONDITIONS: 'border-lime-200 bg-lime-100 text-lime-900',
-  RE_SUB: 'border-green-300 bg-green-200 text-green-900',
-  CTC: 'border-green-400 bg-green-300 text-green-950',
-  DOCS_OUT: 'border-green-700 bg-green-700 text-white',
-  SUSPENDED: 'border-orange-400 bg-orange-300 text-orange-950',
-  FUNDED: 'border-amber-300 bg-amber-300 text-amber-950',
-  SUSPENDED_RESTRUCTURE: 'border-red-500 bg-red-500 text-white',
-  ADVERSE_PENDING: 'border-red-900 bg-red-800 text-white',
-  PENDING_APPROVAL: 'border-orange-300 bg-orange-200 text-orange-950',
-};
-
-const rowSurfaceTone: Record<ProcessingPipelineStatus, string> = {
-  SUBBED_TO_UW: 'bg-sky-50/80 hover:bg-sky-100/80',
-  APPROVED_WITH_CONDITIONS: 'bg-lime-50/80 hover:bg-lime-100/80',
-  RE_SUB: 'bg-green-50/80 hover:bg-green-100/80',
-  CTC: 'bg-emerald-50/80 hover:bg-emerald-100/80',
-  DOCS_OUT: 'bg-green-100/80 hover:bg-green-200/80',
-  SUSPENDED: 'bg-orange-50/90 hover:bg-orange-100/90',
-  FUNDED: 'bg-amber-50/80 hover:bg-amber-100/80',
-  SUSPENDED_RESTRUCTURE: 'bg-red-50/80 hover:bg-red-100/80',
-  ADVERSE_PENDING: 'bg-red-200/90 hover:bg-red-300/90',
-  PENDING_APPROVAL: 'bg-orange-50/90 hover:bg-orange-100/90',
-};
-
-const stickyRowSurfaceTone: Record<ProcessingPipelineStatus, string> = {
-  SUBBED_TO_UW: 'bg-sky-50 group-hover:bg-sky-100',
-  APPROVED_WITH_CONDITIONS: 'bg-lime-50 group-hover:bg-lime-100',
-  RE_SUB: 'bg-green-50 group-hover:bg-green-100',
-  CTC: 'bg-emerald-50 group-hover:bg-emerald-100',
-  DOCS_OUT: 'bg-green-100 group-hover:bg-green-200',
-  SUSPENDED: 'bg-orange-50 group-hover:bg-orange-100',
-  FUNDED: 'bg-amber-50 group-hover:bg-amber-100',
-  SUSPENDED_RESTRUCTURE: 'bg-red-50 group-hover:bg-red-100',
-  ADVERSE_PENDING: 'bg-red-200 group-hover:bg-red-300',
-  PENDING_APPROVAL: 'bg-orange-50 group-hover:bg-orange-100',
-};
 
 const itemStatusTone: Record<ProcessingItemStatus, string> = {
   NOT_STARTED: 'border-slate-300 bg-slate-100 text-slate-700',
@@ -442,7 +404,7 @@ function ResizableHeader({
       scope="col"
       data-field={id}
       style={{ width, minWidth: width, maxWidth: width, left: stickyLeft }}
-      className={`group/header border-b border-r border-slate-200 bg-slate-50 px-3 py-3 text-left text-[11px] font-bold uppercase tracking-[0.08em] text-slate-500 ${
+      className={`group/header border-b border-r border-slate-200 bg-slate-50 px-3 py-3 text-left text-[11px] font-bold text-slate-500 ${
         stickyLeft === undefined ? 'relative' : 'relative lg:sticky lg:z-30'
       } ${className}`}
     >
@@ -1533,22 +1495,10 @@ export function ProcessingPipelineGrid({
     loadRows(sheet, search, sortBy, sortDirection, nextFilters);
   };
 
-  const toggleQuickStatus = (status?: ProcessingPipelineStatus) => {
-    const currentStatuses = appliedFilters.pipelineStatuses || [];
-    const nextStatuses = status === undefined
-      ? []
-      : currentStatuses.includes(status)
-        ? currentStatuses.filter((value) => value !== status)
-        : [...currentStatuses, status];
-    const nextFilters: ProcessingPipelineFilters = {
-      ...appliedFilters,
-      pipelineStatuses: nextStatuses.length > 0 ? nextStatuses : undefined,
-    };
+  const changeQuickFilters = (change: Pick<ProcessingPipelineFilters, 'pipelineStatuses' | 'ariveStages'>) => {
+    const nextFilters = { ...appliedFilters, ...change };
     setAppliedFilters(nextFilters);
-    setDraftFilters((current) => ({
-      ...current,
-      pipelineStatuses: nextStatuses.length > 0 ? nextStatuses : undefined,
-    }));
+    setDraftFilters(current => ({ ...current, ...change }));
     loadRows(sheet, search, sortBy, sortDirection, nextFilters);
   };
 
@@ -2276,7 +2226,7 @@ export function ProcessingPipelineGrid({
           <td data-field={id}
             key={id}
             style={{ left: stickyLeftByColumn.get(id) }}
-            className={`truncate border-b border-r border-slate-200 font-medium text-slate-600 lg:sticky lg:z-10 ${cellPadding} ${stickyRowSurfaceTone[row.pipelineStatus]}`}
+            className={`truncate border-b border-r border-slate-200 font-medium text-slate-600 lg:sticky lg:z-10 ${cellPadding}`}
           >
             {formatDate(row.dateAssigned)}
           </td>
@@ -2286,7 +2236,7 @@ export function ProcessingPipelineGrid({
           <td data-field={id}
             key={id}
             style={{ left: stickyLeftByColumn.get(id) }}
-            className={`border-b border-r border-slate-200 font-mono text-[12px] font-semibold text-slate-700 lg:sticky lg:z-10 ${cellPadding} ${stickyRowSurfaceTone[row.pipelineStatus]}`}
+            className={`border-b border-r border-slate-200 font-mono text-[12px] font-semibold text-slate-700 lg:sticky lg:z-10 ${cellPadding}`}
           >
             <span className="block truncate">{row.loan.loanNumber}</span>
             <AriveFileNotice view={row.ariveSync} borrowerName={row.loan.borrowerName} onOpen={() => setBorrowerWorkspaceRowId(row.id)} />
@@ -2297,7 +2247,7 @@ export function ProcessingPipelineGrid({
           <td data-field={id}
             key={id}
             style={{ left: stickyLeftByColumn.get(id) }}
-            className={`truncate border-b border-r border-slate-200 font-semibold text-slate-900 lg:sticky lg:z-10 ${cellPadding} ${stickyRowSurfaceTone[row.pipelineStatus]}`}
+            className={`truncate border-b border-r border-slate-200 font-semibold text-slate-900 lg:sticky lg:z-10 ${cellPadding}`}
             title={row.loan.loanOfficer.name}
           >
             {row.loan.loanOfficer.name}
@@ -2308,7 +2258,7 @@ export function ProcessingPipelineGrid({
           <td data-field={id}
             key={id}
             style={{ left: stickyLeftByColumn.get(id) }}
-            className={`truncate border-b border-r border-slate-200 font-bold text-slate-950 lg:sticky lg:z-10 ${cellPadding} ${stickyRowSurfaceTone[row.pipelineStatus]}`}
+            className={`truncate border-b border-r border-slate-200 font-bold text-slate-950 lg:sticky lg:z-10 ${cellPadding}`}
             title={row.loan.borrowerFirstName}
           >
             <button
@@ -2327,7 +2277,7 @@ export function ProcessingPipelineGrid({
           <td data-field={id}
             key={id}
             style={{ left: stickyLeftByColumn.get(id) }}
-            className={`truncate border-b border-r border-slate-200 font-bold text-slate-950 lg:sticky lg:z-10 lg:shadow-[1px_0_0_#cbd5e1] ${cellPadding} ${stickyRowSurfaceTone[row.pipelineStatus]}`}
+            className={`truncate border-b border-r border-slate-200 font-bold text-slate-950 lg:sticky lg:z-10 lg:shadow-[1px_0_0_#cbd5e1] ${cellPadding}`}
             title={row.loan.borrowerLastName || undefined}
           >
             <button
@@ -2346,7 +2296,7 @@ export function ProcessingPipelineGrid({
           <td data-field={id}
             key={id}
             style={{ left: stickyLeftByColumn.get(id) }}
-            className={`truncate border-b border-r border-slate-200 font-bold text-slate-950 lg:sticky lg:z-10 lg:shadow-[1px_0_0_#cbd5e1] ${cellPadding} ${stickyRowSurfaceTone[row.pipelineStatus]}`}
+            className={`truncate border-b border-r border-slate-200 font-bold text-slate-950 lg:sticky lg:z-10 lg:shadow-[1px_0_0_#cbd5e1] ${cellPadding}`}
             title={row.loan.borrowerName}
           >
             <button
@@ -2539,32 +2489,26 @@ export function ProcessingPipelineGrid({
             )}
           </td>
         );
-      case 'pipelineStatus':
+      case 'pipelineStatus': {
+        const arive = row.ariveSync?.enabled;
+        const editable = !arive && canEditRow(row) && row.sheet !== ProcessingPipelineSheet.RESTRUCTURE
+          && !isLockedField(row, 'pipelineStatus');
+        const current = PROCESSING_PIPELINE_STATUS_OPTIONS.find(option => option.value === row.pipelineStatus);
+        const label = arive ? row.ariveSync?.stageLabel : current?.label;
+        const options = current && !statusOptions.some(option => option.value === row.pipelineStatus)
+          ? [...statusOptions, current] : statusOptions;
         return (
           <td data-field={id} key={id} className="border-b border-r border-slate-200 px-1.5 py-1">
-            {row.ariveSync?.enabled ? <span className={`inline-flex max-w-full rounded-full border px-2.5 py-1 text-xs font-bold ${statusTone[row.pipelineStatus]}`} title="Current stage from Arive">{row.ariveSync.stageLabel}</span> : canEditRow(row) && row.sheet !== ProcessingPipelineSheet.RESTRUCTURE ? (
-              editableSelect(
-                row,
-                'pipelineStatus',
-                row.pipelineStatus,
-                statusOptions.some(option => option.value === row.pipelineStatus)
-                  ? statusOptions
-                  : [...statusOptions, ...PROCESSING_PIPELINE_STATUS_OPTIONS.filter(option => option.value === row.pipelineStatus)],
-                statusTone[row.pipelineStatus],
-              )
-            ) : (
-              <span
-                className={`inline-flex max-w-full truncate rounded-full border px-2.5 py-1 text-xs font-bold ${statusTone[row.pipelineStatus]}`}
-              >
-                {
-                  PROCESSING_PIPELINE_STATUS_OPTIONS.find(
-                    (option) => option.value === row.pipelineStatus,
-                  )?.label
-                }
-              </span>
-            )}
+            <span className={pilotStyles.statusBadge} title={arive ? 'Current stage from Arive' : undefined}>
+              <span aria-hidden={editable || undefined}>{label || '—'}</span>
+              {editable && <>
+                <ChevronDown size={14} aria-hidden />
+                {editableSelect(row, 'pipelineStatus', row.pipelineStatus, options)}
+              </>}
+            </span>
           </td>
         );
+      }
       case 'missingItemsCurrentStatus':
       case 'restructureNotes':
       case 'appraisalNotes':
@@ -2848,7 +2792,7 @@ export function ProcessingPipelineGrid({
               actionsPinnedRight
                 ? 'lg:sticky lg:right-0 lg:z-20 lg:shadow-[-1px_0_0_#e2e8f0]'
                 : ''
-            } ${stickyRowSurfaceTone[row.pipelineStatus]}`}
+            }`}
           >
             <div className="flex items-center justify-end gap-1.5">
               {savingRows.has(row.id) && (
@@ -2871,24 +2815,6 @@ export function ProcessingPipelineGrid({
         );
     }
   };
-
-  const stageSelector = initialData.pilotMode && (
-    <label className="flex items-center gap-2 text-xs font-semibold text-slate-600">
-      Arive stage
-      <select className="app-input !w-auto" value={appliedFilters.ariveStages?.[0] || ''} onChange={event => {
-        const ariveStages = event.target.value ? [event.target.value] : undefined;
-        const filters = { ...appliedFilters, ariveStages };
-        setAppliedFilters(filters);
-        setDraftFilters(current => ({ ...current, ariveStages }));
-        loadRows(sheet, search, sortBy, sortDirection, filters);
-      }}>
-        <option value="">All stages</option>
-        {pilotStageOptions.map(stage => <option key={stage.value} value={stage.value}>
-          {stage.label}{hasCurrentViewResults && !remainingCount && stage.count ? ` (${stage.count})` : ''}
-        </option>)}
-      </select>
-    </label>
-  );
 
   return (
     <section className={pilotStyles.scope}>
@@ -3004,7 +2930,7 @@ export function ProcessingPipelineGrid({
           role={search.trim() ? 'status' : undefined}
         >
           Search results include Pipeline, Restructures, Rate Lock Requests, and
-          Fundings. Each result is labeled with its bucket.
+          Fundings. Each result is labeled with its bucket. Clear search to use the status filters.
         </p>
       </div>
 
@@ -3072,7 +2998,6 @@ export function ProcessingPipelineGrid({
               </span>
             )}
           </button>
-          {stageSelector}
           {canFilterByTeam && initialData.teams.length > 0 && (
             <div data-pipeline-part="teams" className="flex min-w-0 flex-1 items-center gap-2 overflow-x-auto whitespace-nowrap [scrollbar-width:thin]">
               <div className="mr-1 flex shrink-0 items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-slate-500">
@@ -3365,40 +3290,13 @@ export function ProcessingPipelineGrid({
       {ariveConflictWarning && <div role="alert" className="flex items-start justify-between gap-3 rounded-2xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm font-semibold text-amber-950"><p>{ariveConflictWarning}</p><button type="button" onClick={() => setAriveConflictWarning('')} aria-label="Dismiss Arive conflict warning" className="rounded-lg p-1 hover:bg-amber-100"><X size={16} /></button></div>}
 
       <div data-pipeline-part="results" className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm shadow-slate-200/60">
-        {!initialData.pilotMode && sheet !== ProcessingPipelineSheet.FUNDING && (
-          <div className={pilotStyles.quickFilters} aria-label="Quick pipeline status filters">
-            <button
-              type="button"
-              aria-pressed={!appliedFilters.pipelineStatuses?.length}
-              onClick={() => toggleQuickStatus()}
-              className={`rounded-full border px-3 py-1.5 text-[11px] font-bold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-300 ${
-                !appliedFilters.pipelineStatuses?.length
-                  ? 'border-blue-500 bg-blue-600 text-white'
-                  : 'border-slate-200 bg-white text-slate-600 hover:border-blue-200 hover:text-blue-700'
-              }`}
-            >
-              All
-            </button>
-            {statusOptions.map((option) => {
-              const selected = appliedFilters.pipelineStatuses?.includes(option.value) || false;
-              return (
-                <button
-                  key={option.value}
-                  type="button"
-                  aria-pressed={selected}
-                  onClick={() => toggleQuickStatus(option.value)}
-                  className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1.5 text-[11px] font-bold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-300 ${statusTone[option.value]} ${
-                    selected
-                      ? 'ring-2 ring-blue-400 ring-offset-1 shadow-sm'
-                      : 'opacity-75 hover:opacity-100'
-                  }`}
-                >
-                  {selected && <Check className="h-3 w-3" />}
-                  {option.label}
-                </button>
-              );
-            })}
-          </div>
+        {!search.trim() && (
+          <ProcessingStatusBar
+            statuses={sheet === ProcessingPipelineSheet.FUNDING ? [] : statusOptions}
+            stages={pilotStageOptions}
+            filters={appliedFilters}
+            onChange={changeQuickFilters}
+          />
         )}
         <div className="relative min-h-72">
           {hasCurrentViewResults && (isPending || remainingCount > 0) && (
@@ -3469,7 +3367,7 @@ export function ProcessingPipelineGrid({
                   data-index={virtualRow.index}
                   data-status={row.pipelineStatus}
                   aria-rowindex={virtualRow.index + 2}
-                  className={`group transition-colors ${rowSurfaceTone[row.pipelineStatus]}`}
+                  className="group"
                 >
                   {currentColumns.map((column) =>
                     renderCell(row, column.id, reminders),

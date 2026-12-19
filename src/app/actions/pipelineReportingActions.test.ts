@@ -134,6 +134,44 @@ describe('Pre-Processing report scope', () => {
     });
   });
 
+  it('projects only named file fields for both the board and recent rows, keeping address types distinct', async () => {
+    const file = task('subject', 'subject', {
+      autoCreatedFromTaskId: 'private-reference', loanOfficerId: 'private-user', autoCreatedFrom: 'private-source',
+      arbitraryNewKey: 'private-metadata', loanType: 'HELOC', creditReportType: 'Soft Check', yearAquired: 2022,
+      propertyStreet: '12 Example Rd', propertyUnit: 'A', propertyCity: 'Irvine', propertyState: 'CA', propertyZip: '92614',
+      borrowerAddress: '25 Home Lane', employerAddress: '8 Employer Blvd', appraisalNeeded: false,
+    });
+    file.loan.propertyAddress = '';
+    const empty = task('no-subject', 'different', { employerAddress: '12 Work Drive', loanOfficerId: 'private-user' });
+    empty.loan.propertyAddress = '';
+    period = [file, empty];
+    const report = await getPipelineReport(filters);
+    for (const rows of [report.bucketRows.plusOne, report.recentRows]) {
+      const { loan, task: submitted } = rows.find(row => row.id === 'subject')!.fileDetails;
+      expect(loan.propertyAddress).toBe('12 Example Rd, Unit A, Irvine, CA 92614');
+      expect(loan.borrowerAddress).toBe('25 Home Lane');
+      expect(submitted?.submittedFields).toEqual(expect.arrayContaining([
+        { label: 'Year Acquired', value: '2022' }, { label: 'Appraisal Needed', value: 'false' },
+        { label: 'Loan Type', value: 'HELOC' }, { label: 'Employer Address', value: '8 Employer Blvd' },
+      ]));
+      expect(JSON.stringify(rows)).not.toContain('private-');
+      expect(rows.find(row => row.id === 'no-subject')?.fileDetails.loan.propertyAddress).toBeNull();
+    }
+  });
+
+  it('uses the saved subject first and shows payroll address components once on an unlinked funding', async () => {
+    period = [task('linked', 'linked', { subjectPropertyAddress: 'Older address' })];
+    mocks.payrollCompRequest.findMany.mockResolvedValue([{
+      id: 'unlinked', loan: null, loanId: null, loanNumber: '123', borrowerName: 'Example',
+      loanOfficer: { name: 'Officer' }, loanType: 'VA', status: 'PAID', expectedRevenue: 1000,
+      submittedAt: new Date('2026-11-03T12:00:00Z'),
+      mismoDetails: { propertyAddress: '120 Elm St', propertyCity: 'Irvine', propertyState: 'CA', propertyZip: '92614' },
+    }]);
+    const report = await getPipelineReport(filters);
+    expect(report.bucketRows.plusOne[0].fileDetails.loan.propertyAddress).toBe('123 Main St');
+    expect(report.bucketRows.fundings[0].fileDetails.loan.propertyAddress).toBe('120 Elm St, Irvine, CA 92614');
+  });
+
   it('uses principal for Pre-Processing volume while keeping funding revenue on the board', async () => {
     const { loan } = task('loan-1');
     mocks.payrollCompRequest.count.mockResolvedValue(1);

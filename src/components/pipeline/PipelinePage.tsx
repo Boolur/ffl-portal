@@ -13,7 +13,9 @@ import {
   Edit3,
   FileText,
   Home,
+  Landmark,
   Loader2,
+  MapPin,
   MessageSquare,
   RefreshCw,
   Search,
@@ -123,7 +125,7 @@ function formatDate(value: string) {
 }
 
 function formatDateTime(value: string | null) {
-  if (!value) return 'N/A';
+  if (!value || !Number.isFinite(Date.parse(value))) return 'Not provided';
   return new Intl.DateTimeFormat('en-US', {
     month: 'short',
     day: 'numeric',
@@ -132,11 +134,6 @@ function formatDateTime(value: string | null) {
     minute: '2-digit',
     timeZone: PORTAL_TIME_ZONE,
   }).format(new Date(value));
-}
-
-function formatStatus(value: string | null) {
-  if (!value) return 'N/A';
-  return value.replace(/_/g, ' ');
 }
 
 function initials(name: string) {
@@ -1021,18 +1018,211 @@ function PipelineCard({
   );
 }
 
-type LoanDetailFields = Array<readonly [label: string, value: string | null, wide?: boolean]>;
+type LoanDetailFields = Array<readonly [label: string, value: React.ReactNode, wide?: boolean]>;
 
 function LoanFields({ fields }: { fields: LoanDetailFields }) {
+  const visible = fields.filter(([, value]) => value != null && value !== '');
+  if (!visible.length) return null;
   return (
     <dl className={board.loanFields}>
-      {fields.map(([label, value, wide], index) => (
-        <div key={`${label}-${index}`} className={wide ? board.wideField : undefined}>
+      {visible.map(([label, value, wide]) => (
+        <div key={label} className={wide ? board.wideField : undefined}>
           <dt>{label}</dt>
-          <dd>{value || 'N/A'}</dd>
+          <dd>{value}</dd>
         </div>
       ))}
     </dl>
+  );
+}
+
+function MoreFields({ title, fields }: { title: string; fields: LoanDetailFields }) {
+  if (!fields.some(([, value]) => value != null && value !== '')) return null;
+  return (
+    <details className={board.moreFields}>
+      <summary>{title}<ChevronDown size={16} aria-hidden /></summary>
+      <LoanFields fields={fields} />
+    </details>
+  );
+}
+
+function contactPhone(phone?: string | null) {
+  if (!phone) return null;
+  const parts = phone.replace(/\D/g, '').match(/^1?(\d{3})(\d{3})(\d{4})$/);
+  if (!parts || !/^[\d +().-]+$/.test(phone)) return phone;
+  const [, area, prefix, line] = parts;
+  return <a href={'tel:+1' + area + prefix + line}>({area}) {prefix}-{line}</a>;
+}
+
+function contactEmail(email?: string | null) {
+  if (!email) return null;
+  return /^[^@\s?&#]+@[^@\s?&#]+$/.test(email) ? <a href={'mailto:' + email}>{email}</a> : email;
+}
+
+function displayTerm(value?: string | null) {
+  if (!value) return null;
+  const clean = value.trim();
+  if (/^true$/i.test(clean)) return 'Yes';
+  if (/^false$/i.test(clean)) return 'No';
+  if (/^[A-Z]+(_[A-Z]+)*$/.test(clean)) {
+    return clean.split('_').map(word => /^(STP|LO|QC|VA|FHA|UW|CD|CTC|HELOC|HELOAN|USDA|ARM|DSCR|AUS|QM|DU|LP|ID|US|CA|NV)$/.test(word)
+      ? word : word[0] + word.slice(1).toLowerCase()).join(' ');
+  }
+  return clean.replace(/([a-z])([A-Z])/g, '$1 $2');
+}
+
+function submittedMoney(value?: string) {
+  if (!value) return null;
+  const number = Number(value.replace(/[$,\s]/g, ''));
+  return Number.isFinite(number) && /\d/.test(value) ? formatCurrency(number) : value;
+}
+
+function LoanFileBody({ row, signal }: {
+  row: PipelineMilestoneRow;
+  signal: PipelineMilestoneRow['updateSignal'];
+}) {
+  const { loan, task, payroll } = row.fileDetails;
+  const queue = task?.queueStage;
+  // Select the fields by name. Even an older cached report must never render a raw submission.
+  const fields = new Map(task?.submittedFields.map(({ label, value }) => [label, value.trim()]));
+  const value = (label: string) => fields.get(label) || undefined;
+  const term = (label: string) => displayTerm(value(label));
+  const coName = [value('Co-Borrower First Name'), value('Co-Borrower Last Name')].filter(Boolean).join(' ');
+  const coPhone = value('Co-Borrower Phone');
+  const coEmail = value('Co-Borrower Email');
+  const program = loan.program || value('Loan Program');
+  const purpose = value('Loan Purpose');
+  const lender = payroll?.lender || row.lender || value('Investor');
+  const investor = value('Investor');
+  const same = (a?: string | null, b?: string | null) => a?.trim().toLowerCase() === b?.trim().toLowerCase();
+  const notes = task?.notes || [];
+  const submissionNote = (label: string) => {
+    const text = value(label);
+    return text && !notes.some(note => note.message.includes(text)) ? text : null;
+  };
+  const goals = submissionNote('Goals');
+  const initial = submissionNote('Submission Notes');
+  const status = displayTerm(row.status);
+  const milestoneDate = formatDateTime(row.occurredAt);
+  const lastChange = loan.updatedAt && formatDateTime(loan.updatedAt);
+  return (
+    <div className={board.loanBody} tabIndex={0} role="region" aria-label="Loan details">
+      <div className={board.fileColumn}>
+        <section className={board.fileCard}>
+          <h3><Users aria-hidden />Borrower Contact</h3>
+          <LoanFields fields={[
+            ['Borrower', row.borrowerName],
+            ['Phone', contactPhone(loan.borrowerPhone) || 'Not provided'],
+            ['Email', contactEmail(loan.borrowerEmail) || 'Not provided'],
+            ['Borrower Address', loan.borrowerAddress, true],
+            ['Mailing Address', same(loan.borrowerAddress, loan.mailingAddress) ? null : loan.mailingAddress, true],
+          ]} />
+          {(coName || coPhone || coEmail) && (
+            <LoanFields fields={[
+              ['Co-Borrower', coName || 'Name not provided'],
+              ['Phone', contactPhone(coPhone)], ['Email', contactEmail(coEmail)],
+            ]} />
+          )}
+        </section>
+        <section className={board.fileCard}>
+          <h3><Home aria-hidden />Subject Property</h3>
+          <div className={board.propertyLine}>
+            <MapPin size={18} aria-hidden />
+            {loan.propertyAddress || 'Property address not provided'}
+          </div>
+          <LoanFields fields={[
+            ['Estimated Value', submittedMoney(value('Home Value'))],
+            ['Occupancy', term('Occupancy')], ['Year Built', value('Year Built')],
+            ['Year Acquired', value('Year Acquired')], ['Title Held As', term('Title Held As')],
+            ['Title Company', value('Title Company')],
+          ]} />
+        </section>
+        <section className={board.fileCard}>
+          <h3><Landmark aria-hidden />Loan Details</h3>
+          <LoanFields fields={[
+            ['Loan Type', payroll?.loanType || value('Loan Type') || 'Not provided'],
+            ['Loan Program', displayTerm(program)], ['Lender', lender],
+            ['Loan Purpose', same(purpose, program) ? null : displayTerm(purpose)],
+            ['Investor', same(investor, lender) ? null : investor],
+            ['Channel', displayTerm(payroll?.loanChannel) || term('Channel')],
+            ['Loan Amount', payroll && row.principalAmount != null ? formatCurrency(row.principalAmount) : null],
+            ['Lead Source', row.leadSource], ['Next Milestone', term('Next Milestone')],
+            ['Projected Revenue', !payroll && row.revenue != null ? formatCurrency(row.revenue) : null],
+            ['Cash Back', submittedMoney(value('Cash Back'))], ['Pricing Option', value('Pricing Option')],
+          ]} />
+          <MoreFields title="Underwriting & credit" fields={[
+            ['AUS', value('AUS')], ['Credit Report Type', term('Credit Report Type')],
+            ['Qualification', term('Qualification')], ['Pre-Approved', term('Pre-Approved')],
+            ['Experian', value('Experian')], ['Equifax', value('Equifax')], ['TransUnion', value('TransUnion')],
+          ]} />
+          <MoreFields title="Employment" fields={[
+            ['Employer', value('Employer')], ['Time in Line of Work', value('Time in Line of Work')],
+            ['Employer Address', value('Employer Address'), true],
+          ]} />
+          <MoreFields title="Processing & appraisal" fields={[
+            ['Processing Method', term('Processing Method')], ['Processing Team', value('Processing Team')],
+            ['Appraisal Needed', term('Appraisal Needed')], ['Appraisal Waiver', term('Appraisal Waiver')],
+            ['Assignment Instructions', value('Assignment Instructions'), true], ['Appraisal Notes', value('Appraisal Notes'), true],
+          ]} />
+        </section>
+      </div>
+      <div className={board.fileColumn}>
+        <section className={board.fileCard}>
+          <h3><FileText aria-hidden />File Overview</h3>
+          {(signal || queue) && (
+            <div className={board.queue}>
+              {signal && signal.label !== queue?.label && <span className={updateSignalClassName(signal.tone)}>{signal.label}</span>}
+              {queue && <>
+                <span className={updateSignalClassName(queue.tone)}>{queue.label}</span>
+                <p>{queue.description}</p>
+              </>}
+            </div>
+          )}
+          <LoanFields fields={[
+            ['Loan Stage', displayTerm(loan.stage)],
+            [payroll ? 'Funding Status' : 'Task Status', same(status, queue?.label) ? null : status],
+            ['Milestone Date', milestoneDate],
+            ['Last Updated', lastChange === milestoneDate ? null : lastChange],
+          ]} />
+        </section>
+        {payroll && (
+          <section className={board.fileCard}>
+            <h3><CircleDollarSign aria-hidden />Funding / Payroll Details</h3>
+            <LoanFields fields={[
+              ['Processing Type', displayTerm(payroll.processingType)],
+              ['Submitted At', formatDateTime(payroll.submittedAt)], ['Paid At', payroll.paidAt && formatDateTime(payroll.paidAt)],
+            ]} />
+          </section>
+        )}
+        {!!task?.checklistItems.length && (
+          <section className={board.fileCard}>
+            <h3><ClipboardCheck aria-hidden />File Checklist</h3>
+            <ul className={board.checklist}>
+              {task.checklistItems.map((item, index) => (
+                <li key={index}>
+                  <strong>{item.label}</strong>
+                  <span className={checklistStatusClassName(item.status)}>{displayTerm(item.status)}</span>
+                  {item.note && <p>{item.note}</p>}
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+        {(notes.length > 0 || initial || goals) && (
+          <section className={board.fileCard}>
+            <h3><MessageSquare aria-hidden />Task Notes</h3>
+            {goals && <div className={board.taskNote}><strong>Goals</strong><p>{goals}</p></div>}
+            {initial && initial !== goals && <div className={board.taskNote}><strong>Submission Notes</strong><p>{initial}</p></div>}
+            {notes.map((note, index) => (
+              <div className={board.taskNote} key={index}>
+                <strong>{note.author}</strong>
+                <time dateTime={note.date}>{formatDateTime(note.date)}</time>
+                <p>{note.message}</p>
+              </div>
+            ))}
+          </section>
+        )}
+      </div>
+    </div>
   );
 }
 
@@ -1045,8 +1235,7 @@ function LoanDialog({ row, signal, onClose, error, children }: {
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const title = React.useId();
-  const { loan, task, payroll } = row.fileDetails;
-  const queue = task?.queueStage;
+  const { task, payroll } = row.fileDetails;
   const canSubmit = row.availableSubmissions.disclosures || row.availableSubmissions.processing;
   const pending = row.milestone === 'pendingStp';
   const team = row.sharedLoanOfficerNames.length ? row.sharedLoanOfficerNames : [row.loanOfficerName];
@@ -1072,8 +1261,10 @@ function LoanDialog({ row, signal, onClose, error, children }: {
             <span className={board.avatar} aria-hidden>{initials(row.borrowerName)}</span>
             <div className={board.loanName}>
               <h2 id={title}>{row.borrowerName}</h2>
-              <span className={board.stageLabel}>{row.milestoneLabel}</span>
-              <p>ARIVE Loan Number <strong>{row.loanNumber}</strong></p>
+              <span className={board.ariveNumber}><span className="sr-only">ARIVE Loan Number </span><span aria-hidden>Arive #</span>{row.loanNumber}</span>
+              <p><span className={board.stageLabel}>{row.milestoneLabel}</span>
+                <span>{team.length > 1 ? 'Loan Officers' : 'Loan Officer'} <strong>{team.join(' / ')}</strong></span>
+              </p>
             </div>
             <div className={board.loanAmount}>
               {row.milestone === 'fundings' ? 'Expected Revenue' : 'Loan Amount'}
@@ -1084,83 +1275,20 @@ function LoanDialog({ row, signal, onClose, error, children }: {
             </button>
           </div>
           {(signal || task || payroll || pending) && (
-            <div className={board.loanActions} role="group" aria-label="Loan actions">{children}</div>
-          )}
-          {(pending || canSubmit) && (
-            <p className={board.liveNote}>
-              <AlertTriangle size={15} aria-hidden />
-              <span><strong>Live record</strong> · {canSubmit && 'Submissions create real tasks. '}{pending && 'Pending STP actions update this loan.'}</span>
-            </p>
+            <div className={board.actionStrip}>
+              <div className={board.loanActions} role="group" aria-label="Loan actions">{children}</div>
+              {(pending || canSubmit) && (
+                <p className={board.liveNote}>
+                  <AlertTriangle size={15} aria-hidden />
+                  <span><strong>Live record</strong> · {canSubmit && 'Submissions create real tasks. '}{pending && 'Pending STP actions update this loan.'}</span>
+                </p>
+              )}
+            </div>
           )}
           {error && <p className={board.loanError} role="alert">{error}</p>}
         </header>
 
-        <div className={board.loanBody} tabIndex={0} role="region" aria-label="Loan details">
-          {(signal || queue) && (
-            <div className={board.queue}>
-              {signal && <span className={updateSignalClassName(signal.tone)}>{signal.label}</span>}
-              {queue && <>
-                <span className={updateSignalClassName(queue.tone)}>{queue.label}</span>
-                <p>{queue.description}</p>
-              </>}
-            </div>
-          )}
-          <section>
-            <h3><FileText />File Overview</h3>
-            <LoanFields fields={[
-              ['Loan Program', loan.program], ['Loan Stage', formatStatus(loan.stage)], ['Milestone Status', formatStatus(row.status)],
-              ['Created in Portal', formatDateTime(loan.createdAt)], ['Last Updated', formatDateTime(loan.updatedAt)], ['Milestone Date', formatDateTime(row.occurredAt)],
-            ]} />
-          </section>
-          <section>
-            <h3><Users />Contact &amp; Team</h3>
-            <LoanFields fields={[
-              ['Phone', loan.borrowerPhone], ['Email', loan.borrowerEmail, true],
-              ['Assigned Team', team.join(' / ')], ['Property', loan.propertyAddress, true],
-            ]} />
-          </section>
-          {payroll && (
-            <section>
-              <h3><CircleDollarSign />Funding / Payroll Details</h3>
-              <LoanFields fields={[
-                ['Lender', payroll.lender], ['Loan Type', payroll.loanType], ['Channel', formatStatus(payroll.loanChannel)],
-                ['Processing Type', formatStatus(payroll.processingType)], ['Submitted At', formatDateTime(payroll.submittedAt)], ['Paid At', formatDateTime(payroll.paidAt)],
-              ]} />
-            </section>
-          )}
-          {!!task?.checklistItems.length && (
-            <section>
-              <h3><ClipboardCheck />File Checklist</h3>
-              <ul className={board.checklist}>
-                {task.checklistItems.map((item, index) => (
-                  <li key={index}>
-                    <strong>{item.label}</strong>
-                    <span className={checklistStatusClassName(item.status)}>{formatStatus(item.status)}</span>
-                    {item.note && <p>{item.note}</p>}
-                  </li>
-                ))}
-              </ul>
-            </section>
-          )}
-          {!!task?.notes.length && (
-            <section>
-              <h3><MessageSquare />Task Notes</h3>
-              {task.notes.slice(0, 4).map((note, index) => (
-                <div className={board.taskNote} key={index}>
-                  <strong>{note.author}</strong>
-                  <time dateTime={note.date}>{formatDateTime(note.date)}</time>
-                  <p>{note.message}</p>
-                </div>
-              ))}
-            </section>
-          )}
-          {!!task?.submittedFields.length && (
-            <section>
-              <h3><FileText />{task.title || 'Submitted File Details'}</h3>
-              <LoanFields fields={task.submittedFields.map(field => [field.label, field.value, field.value.length > 55])} />
-            </section>
-          )}
-        </div>
+        <LoanFileBody row={row} signal={signal} />
       </div>
     </dialog>
   );

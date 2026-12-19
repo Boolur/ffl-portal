@@ -1,9 +1,9 @@
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const state = vi.hoisted(() => ({ role: 'MEDIA' }));
-vi.mock('next/navigation', () => ({ usePathname: () => '/team', useRouter: () => ({}) }));
+const state = vi.hoisted(() => ({ role: 'MEDIA', pathname: '/team' }));
+vi.mock('next/navigation', () => ({ usePathname: () => state.pathname, useRouter: () => ({}) }));
 vi.mock('next-auth/react', () => ({ useSession: () => ({
   data: { user: { id: 'viewer', role: 'ADMIN_III', activeRole: state.role, roles: ['ADMIN_III', state.role] } },
 }) }));
@@ -20,15 +20,17 @@ vi.mock('@/lib/leaderboardAccess', async () => import('../../lib/leaderboardAcce
 vi.mock('@/lib/onboardingFeature', async () => import('../../lib/onboardingFeature'));
 import { Sidebar } from './Sidebar';
 
-function sidebar(role: string, collapsed = false, pilot = false, mobileOpen = false) {
+beforeEach(() => { state.pathname = '/team'; });
+
+function sidebar(role: string, collapsed = false, mobileOpen = false) {
   state.role = role;
   return renderToStaticMarkup(
-    <Sidebar pilot={pilot} collapsed={collapsed} mobileOpen={mobileOpen} onCloseMobile={() => {}} />
+    <Sidebar collapsed={collapsed} mobileOpen={mobileOpen} onCloseMobile={() => {}} />
   );
 }
 
-function links(role: string, collapsed = false, pilot = false) {
-  const markup = sidebar(role, collapsed, pilot);
+function links(role: string, collapsed = false) {
+  const markup = sidebar(role, collapsed);
   return Array.from(markup.matchAll(/<a [^>]*href="([^"]+)"/g), match => match[1]);
 }
 
@@ -36,12 +38,10 @@ describe('active role navigation', () => {
   it.each(['ADMIN', 'ADMIN_I', 'ADMIN_II', 'ADMIN_III', 'MANAGER', 'LOAN_OFFICER', 'LOA',
     'DISCLOSURE_SPECIALIST', 'PROCESSOR_JR', 'PROCESSOR_SR', 'PROCESSING_MANAGER'])(
     'labels home as Dashboard for %s in both navigation layouts', role => {
-      for (const pilot of [false, true]) {
-        expect(sidebar(role, false, pilot)).toContain('>Dashboard</span>');
-        expect(sidebar(role, true, pilot)).toMatch(/<a [^>]*aria-label="Dashboard"[^>]*href="\/"/);
-        if (role === 'LOA' || role === 'LOAN_OFFICER') {
-          expect(links(role, false, pilot).slice(0, 2)).toEqual(['/', '/tasks']);
-        }
+      expect(sidebar(role)).toContain('>Dashboard</span>');
+      expect(sidebar(role, true)).toMatch(/<a [^>]*aria-label="Dashboard"[^>]*href="\/"/);
+      if (role === 'LOA' || role === 'LOAN_OFFICER') {
+        expect(links(role).slice(0, 2)).toEqual(['/', '/tasks']);
       }
     }
   );
@@ -63,19 +63,35 @@ describe('active role navigation', () => {
   });
 });
 
-describe('Pilot sidebar', () => {
+describe('shared compact sidebar', () => {
   it.each(['ADMIN_III', 'ADMIN_II', 'ADMIN_I', 'MANAGER', 'LOAN_OFFICER', 'LOA', 'PROCESSOR_SR',
     'PROCESSOR_JR', 'DISCLOSURE_SPECIALIST', 'PROCESSING_MANAGER', 'MEDIA'])(
-    'keeps exactly the same authorized links for %s', role => {
-      const standard = links(role).sort();
-      expect(links(role, false, true).sort()).toEqual(standard);
-      expect(links(role, true, true).sort()).toEqual(standard);
+    'keeps the same groups and authorized links for %s across pages', role => {
+      state.pathname = '/';
+      const dashboard = links(role);
+      const headings = sidebar(role).match(/<h2>[^<]+<\/h2>/g);
+      expect(headings).toContain('<h2>Workspace</h2>');
+      expect(headings).toContain('<h2>Directory</h2>');
+      state.pathname = '/team';
+      expect(sidebar(role).match(/<h2>[^<]+<\/h2>/g)).toEqual(headings);
+      expect(links(role)).toEqual(dashboard);
+      expect(links(role, true)).toEqual(dashboard);
     }
   );
 
-  it('groups Media links only in Pilot and marks the current page', () => {
-    expect(sidebar('MEDIA')).not.toContain('<h2>');
-    const markup = sidebar('MEDIA', false, true);
+  it('retains the grouped loan officer links on Leads and highlights only Leads', () => {
+    state.pathname = '/leads';
+    const markup = sidebar('LOAN_OFFICER');
+    expect(markup.match(/<h2>[^<]+<\/h2>/g)).toEqual([
+      '<h2>Workspace</h2>', '<h2>Performance</h2>', '<h2>Directory</h2>',
+    ]);
+    expect(markup.match(/aria-current="page"/g)).toHaveLength(1);
+    expect(markup).toMatch(/<a [^>]*aria-current="page"[^>]*href="\/leads"/);
+    expect(markup).not.toContain('href="/admin/');
+  });
+
+  it('groups Media links and marks the current page', () => {
+    const markup = sidebar('MEDIA');
     expect(markup.match(/<h2>[^<]+<\/h2>/g)).toEqual([
       '<h2>Workspace</h2>', '<h2>Performance</h2>', '<h2>Directory</h2>',
     ]);
@@ -83,10 +99,10 @@ describe('Pilot sidebar', () => {
   });
 
   it('labels collapsed links and restores full text when the mobile drawer opens', () => {
-    const collapsed = sidebar('MEDIA', true, true);
+    const collapsed = sidebar('MEDIA', true);
     expect(collapsed).not.toContain('<h2>');
     expect(collapsed).toContain('aria-label="Team"');
-    const drawer = sidebar('MEDIA', true, true, true);
+    const drawer = sidebar('MEDIA', true, true);
     expect(drawer).toContain('aria-label="Close navigation"');
     expect(drawer).toContain('>Team</span>');
     expect(drawer).toContain('<h2>Directory</h2>');

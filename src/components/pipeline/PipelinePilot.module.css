@@ -207,11 +207,6 @@
 .scope [data-pipeline-part="tools"] button:not([aria-pressed=true]) svg { color: #2676ac; }
 .scope > [data-pipeline-part="tools"] { padding: 10px 14px; border-top: 0; box-shadow: 0 2px 4px #14365605; border-radius: 0 0 16px 16px; margin-bottom: 15px; }
 .scope [data-pipeline-part="tools"] > div:first-child { flex-flow: row wrap; align-items: center; gap: 8px; }
-.scope [data-pipeline-part="tools"] > div:first-child > label { min-width: 0; max-width: 100%; font-size: 12px; color: #50647e; white-space: nowrap; }
-.scope [data-pipeline-part="tools"] > div:first-child > label select {
-  background-color: white; padding-block: 4px; font-size: 13px; height: 36px; max-width: 165px; min-width: 0;
-  border-color: #dbe3ee; border-radius: 9px; color: #213957; font-weight: 530; text-overflow: ellipsis;
-}
 .scope [data-pipeline-part="teams"] { flex: 1 1 200px; padding: 3px; width: 100%; }
 .scope [data-pipeline-part="layouts"] { margin-left: auto; scrollbar-width: thin; }
 .scope [data-pipeline-part="layouts"] button[aria-pressed] { max-width: 260px; overflow: hidden; }
@@ -225,10 +220,32 @@
     scroll-padding-inline: min(50%,var(--pinned-left)) min(20%,var(--pinned-right));
   }
 }
-.quickFilters { display:flex; align-items:center; flex-wrap:wrap; gap:7px; padding:10px 14px; border-bottom:1px solid var(--line); }
-.quickFilters button { font-size:12px; font-weight:610; }
+.statusBar { border-bottom:1px solid var(--line); background:white; }
+.quickFilters { display:flex; align-items:center; flex-wrap:wrap; gap:7px; padding:10px 14px; }
+.quickFilters + .quickFilters { background:#f7fafd; border-top:1px solid #edf2f8; }
+.quickFilters button {
+  display:inline-flex; align-items:center; justify-content:center; gap:6px;
+  border-radius:999px; border:1px solid #d9e4ef; background:#fff; color:#405d7c;
+  padding:6px 12px; min-height:33px; font-size:12.5px; font-weight:620; line-height:1.3;
+}
+.quickFilters button[aria-pressed="true"], .quickFilters button[aria-expanded="true"] {
+  color:#fff; background:#1b69a8; border-color:#1b69a8;
+}
+.quickFilters button[data-status] {
+  background:color-mix(in srgb,var(--accent) 13%,white); color:var(--stageText);
+  border-color:color-mix(in srgb,var(--accent) 35%,white);
+}
+.quickFilters button[data-status] i { width:8px; height:8px; background:var(--accent); border-radius:50%; margin-inline:3px; }
+.quickFilters button[data-status][aria-pressed="true"] {
+  color:var(--stageText); background:var(--stageFill); border-color:var(--stageText); box-shadow:inset 0 0 0 .5px var(--stageText);
+}
+.quickFilters button:hover:not(:disabled) { border-color:currentColor; box-shadow:0 1px 4px #14335322; }
+.quickFilters button:focus-visible { outline:2px solid #236da5; outline-offset:2px; }
+.quickFilters .stageToggle { margin-left:auto; border-radius:9px; }
+.quickFilters .stageToggle[aria-expanded="true"] svg { transform:rotate(180deg); }
 .grid thead th {
   height:50px; vertical-align:middle; font-size:12.5px; font-weight:670; letter-spacing:-.01em;
+  line-height:1.28; text-transform:none;
   color:#1a4266; border-color:#cfdfef; border-bottom-color:#b4cfe6;
   background:linear-gradient(#eaf4fe,#deedfb); padding:8px 6px 8px 12px;
 }
@@ -242,21 +259,24 @@
 .grid thead th > div > div { text-wrap:balance; line-height:1.22; overflow-wrap:anywhere; white-space:normal; }
 .grid th[data-field=actions] { text-align:center; padding-inline:6px; }
 .grid th:is([data-field=daysInStatus],[data-field=appraisalNeeded]) { text-align:center; }
-.grid tbody tr[data-status] {
+.scope [data-status] {
   /* Match the portal's current status palette, including Arive's mapped status.
      Mix with solid white so scrolling cells never show through the pinned columns. */
   --accent:#578de5; --stageText:#154e90;
   --stageFill:color-mix(in srgb,var(--accent) 28%,white);
+}
+.grid tbody tr[data-status] {
+  background:white;
   --row:color-mix(in srgb,var(--accent) 8%,white);
 }
-.grid tbody tr[data-status="APPROVED_WITH_CONDITIONS"] { --accent:#84b548; --stageText:#395d1b; }
-.grid tbody tr[data-status="RE_SUB"] { --accent:#41ab76; --stageText:#145d3d; }
-.grid tbody tr[data-status="CTC"] { --accent:#0a9c89; --stageText:#045c54; }
-.grid tbody tr[data-status="DOCS_OUT"] { --accent:#187349; --stageText:#0e5032; }
-.grid tbody tr:is([data-status="SUSPENDED"],[data-status="PENDING_APPROVAL"],[data-status="FUNDED"]) { --accent:#ed9629; --stageText:#804909; }
-.grid tbody tr:is([data-status="SUSPENDED_RESTRUCTURE"],[data-status="ADVERSE_PENDING"]) { --accent:#dc565f; --stageText:#8c223a; }
-.grid tbody tr[data-status="FUNDED"] { --accent:#d3a22b; }
-.grid tbody tr[data-status="ADVERSE_PENDING"] { --accent:#ae344d; }
+.scope [data-status="APPROVED_WITH_CONDITIONS"] { --accent:#84b548; --stageText:#395d1b; }
+.scope [data-status="RE_SUB"] { --accent:#41ab76; --stageText:#145d3d; }
+.scope [data-status="CTC"] { --accent:#0a9c89; --stageText:#045c54; }
+.scope [data-status="DOCS_OUT"] { --accent:#187349; --stageText:#0e5032; }
+.scope :is([data-status="SUSPENDED"],[data-status="PENDING_APPROVAL"],[data-status="FUNDED"]) { --accent:#ed9629; --stageText:#804909; }
+.scope :is([data-status="SUSPENDED_RESTRUCTURE"],[data-status="ADVERSE_PENDING"]) { --accent:#dc565f; --stageText:#8c223a; }
+.scope [data-status="FUNDED"] { --accent:#d3a22b; }
+.scope [data-status="ADVERSE_PENDING"] { --accent:#ae344d; }
 .grid tbody tr[data-status]:is(:hover,:focus-within) { --row:color-mix(in srgb,var(--accent) 13%,white); }
 /* Deadline cells keep their warning colors, including on hover. */
 .grid tbody tr[data-status] > td[data-field]:where(:not([class~="bg-red-100"])) {
@@ -283,17 +303,21 @@
 .grid tbody td[data-field=appraisalNeeded] { text-align:center; }
 .grid tbody td[data-field=daysInStatus] > span { font-size:13px; font-weight:660; padding:4px 7px; border-radius:8px; }
 .grid tbody td[data-field=daysInStatus] > [class~="bg-amber-100"] { color:#8c5006; background:#fff0ce; }
-.grid tbody td[data-field=pipelineStatus] > span,
-.grid tbody td[data-field=pipelineStatus] > select {
-  display:inline-flex; align-items:center; gap:7px; color:var(--stageText); background:var(--stageFill);
-  border:0; border-radius:8px; padding:5px 9px; font-size:12px; line-height:1.28; font-weight:645;
-  white-space:normal; overflow-wrap:anywhere; letter-spacing:-.005em;
+.grid tbody tr[data-status] > td[data-field=pipelineStatus] { padding-inline:6px; }
+.statusBadge {
+  position:relative; display:inline-flex; align-items:center; gap:6px; max-width:100%;
+  color:var(--stageText); background:var(--stageFill); border-radius:8px; padding:5px 9px;
+  font-size:12px; line-height:1.28; font-weight:645; white-space:normal; overflow-wrap:anywhere; letter-spacing:-.005em;
 }
-.grid tbody td[data-field=pipelineStatus]:has(> span[class~="rounded-full"]) > span::before {
-  content:''; width:7px; height:7px; flex:none; background:var(--accent); border-radius:50%;
-}
-.grid tbody td[data-field=pipelineStatus] > span:not([class~="rounded-full"]) { background:none; color:#6b829c; }
-.grid tbody td[data-field=actions] [aria-label^="Open actions for"] { background:#f7fbff; color:#285d89; border-color:#d6e4f2; border-radius:8px; padding:6px 8px; box-shadow:0 1px 1px #20456808; }
+.statusBadge::before { content:''; width:7px; height:7px; flex:none; background:var(--accent); border-radius:50%; }
+.statusBadge > svg { flex:none; }
+.statusBadge:has(select):hover { box-shadow:inset 0 0 0 1px var(--accent); }
+.statusBadge:focus-within { outline:2px solid #236da5; outline-offset:2px; }
+/* Keep the native editor and its keyboard behavior over a wrapping status label. */
+.statusBadge select { position:absolute; inset:0; width:100%; height:100%; opacity:0; cursor:pointer; }
+.statusBadge select option { color:#142a45; background:white; }
+.grid td[data-field=appraisalNeeded] > select { width:auto; max-width:100%; padding:4px 7px; font-size:12px; font-weight:620; box-shadow:none; }
+.grid tbody td[data-field=actions] [aria-label^="Open actions for"] { background:#f7fbff; color:#285d89; border-color:#d6e4f2; border-radius:8px; font-size:12px; font-weight:580; padding:6px 8px; box-shadow:0 1px 1px #20456808; }
 .grid tbody td[data-field=actions] [aria-label^="Open actions for"]:hover { background:#e4f1ff; color:#144c80; }
 .readNote { display:flex; align-items:center; text-align:left; width:100%; gap:7px; color:#314b67; line-height:18px; min-height:38px; border-radius:6px; font-size:12.75px; font-weight:485; cursor:pointer; }
 .readNote span { flex:1; min-width:0; overflow:hidden; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow-wrap:anywhere; white-space:normal; }
@@ -312,9 +336,6 @@
 .noteDialog header button { margin-left:auto; background:white; border-radius:9px; border:1px solid #d1e1ef; color:#365775; width:34px; height:34px; cursor:pointer; }
 .noteDialog header button:hover { background:#dceefe; }
 .noteDialog .fullNote { padding:22px 25px 26px; color:#223d58; font-size:15px; line-height:1.65; white-space:pre-wrap; overflow-wrap:anywhere; user-select:text; }
-.grid tbody td[data-field=pipelineStatus] > select { display:block; width:100%; padding-inline:6px; cursor:pointer; }
-.grid tbody td[data-field=pipelineStatus] > select:focus-visible { outline:2px solid var(--brand); }
-.grid tbody td[data-field=pipelineStatus] > select option { background:white; color:var(--ink); }
 .grid tbody tr[data-status] > td[data-field]:has(> select, > input, > .editNote):not([class~="bg-red-100"]) { padding-inline:6px; }
 .grid td[data-field=lender] > span { overflow-wrap:anywhere; }
 .editNote { display:flex; align-items:center; gap:3px; }
@@ -339,7 +360,8 @@
   .scope > [data-pipeline-part="navigation"], .scope > [data-pipeline-part="tools"] { padding: 9px; }
   .scope [data-pipeline-part="navigation"] [role="tab"] { font-size: 12px; padding-inline: 10px; }
   .scope [data-pipeline-part="tools"] > div:first-child > label { flex: 1; }
-  .scope [data-pipeline-part="tools"] > div:first-child > label select { flex: 1; }
+  .quickFilters { padding:9px 10px; gap:6px; }
+  .quickFilters button { min-height:36px; padding:6px 9px; }
   .scope [data-pipeline-part="layouts"] { display: contents; }
   .scope [data-pipeline-part="navigation"] button:not([role="tab"]),
   .scope [data-pipeline-part="tools"] > div:first-child > button,

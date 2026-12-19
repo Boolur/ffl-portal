@@ -231,6 +231,40 @@ describe('Pipeline loan details', () => {
     }
   });
 
+  it('separates contact, property, loan and employment details and ignores old raw fields', () => {
+    const html = details({
+      ...taskRow, fileDetails: {
+        ...taskRow.fileDetails,
+        loan: {
+          ...taskRow.fileDetails.loan, borrowerPhone: '9495550142', borrowerEmail: 'test@example.com',
+          propertyAddress: '10 Property Lane', borrowerAddress: '99 Residence Drive',
+        },
+        task: {
+          ...taskRow.fileDetails.task!,
+          submittedFields: [
+            { label: 'Auto Created From Task Id', value: 'private-reference' },
+            { label: 'Loan Officer Id', value: 'internal-id' },
+            { label: 'Employer Address', value: '120 Work Avenue' },
+            { label: 'Home Value', value: '235000.00' },
+            { label: 'Title Held As', value: 'FeeSimple' },
+            { label: 'Co-Borrower First Name', value: 'Sam' },
+            { label: 'Co-Borrower Last Name', value: 'Example' },
+            { label: 'Appraisal Needed', value: 'false' },
+          ],
+        },
+      },
+    });
+    for (const text of ['Borrower Contact', '99 Residence Drive', 'tel:+19495550142', 'mailto:test@example.com',
+      'Subject Property', '10 Property Lane', 'Sam Example', '$235,000', 'Fee Simple', '120 Work Avenue', '>No<']) {
+      expect(html).toContain(text);
+    }
+    expect(html).not.toMatch(/Auto Created|Loan Officer Id|private-reference|internal-id/);
+    expect(html.indexOf('10 Property Lane')).toBeLessThan(html.indexOf('Employment'));
+    expect(html.indexOf('Employment')).toBeLessThan(html.indexOf('120 Work Avenue'));
+    expect(details(taskRow)).toContain('Property address not provided');
+    expect(details(taskRow)).not.toContain('Employer Address');
+  });
+
   it('keeps the separate Pending STP action and only the permitted shortcut', () => {
     const html = details({
       ...taskRow, milestone: 'pendingStp', availableSubmissions: { disclosures: false, processing: true },

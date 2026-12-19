@@ -1,10 +1,10 @@
-/* Shared by staff dashboards and the existing Pilot pages. */
-[data-ui-pilot="on"] {
+/* The sidebar and its content offset are shared across all portal routes. */
+.portal-shell {
   --portal-rail-width: 224px;
   --portal-nav-line: #dfe6f0;
 }
 
-[data-ui-pilot="on"] .portal-sidebar {
+.portal-shell .portal-sidebar {
   height: 100dvh;
   padding: 0 15px 16px;
   border-color: var(--portal-nav-line);
@@ -104,8 +104,8 @@
 
 /* The collapsed rail keeps the shell's existing md:w-20 / md:ml-20 pairing. */
 @media (min-width: 48rem) {
-  [data-ui-pilot="on"] > .portal-sidebar[data-collapsed="false"] { width: var(--portal-rail-width); }
-  [data-ui-pilot="on"] > .portal-sidebar[data-collapsed="false"] + div { margin-left: var(--portal-rail-width); }
+  .portal-shell > .portal-sidebar[data-collapsed="false"] { width: var(--portal-rail-width); }
+  .portal-shell > .portal-sidebar[data-collapsed="false"] + div { margin-left: var(--portal-rail-width); }
 }
 
 [data-ui-pilot="on"] .portal-topnav {
@@ -230,7 +230,8 @@
   }
 }
 
-[data-ui-pilot="on"] :is(.portal-sidebar, .portal-topnav) :is(button, a):focus-visible {
+.portal-shell .portal-sidebar :is(button, a):focus-visible,
+[data-ui-pilot="on"] .portal-topnav :is(button, a):focus-visible {
   outline: 2px solid #3976e8;
   outline-offset: 2px;
 }
@@ -240,7 +241,7 @@
 }
 
 @media (max-width: 47.999rem) {
-  [data-ui-pilot="on"] .portal-sidebar[data-mobile-open="false"] { visibility: hidden; }
+  .portal-shell .portal-sidebar[data-mobile-open="false"] { visibility: hidden; }
 
   [data-ui-pilot="on"] .portal-topnav {
     height: 60px;
@@ -257,9 +258,10 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  [data-ui-pilot="on"] .portal-sidebar,
-  [data-ui-pilot="on"] .portal-sidebar + div,
-  [data-ui-pilot="on"] :is(.portal-sidebar, .portal-topnav) :is(button, a) {
+  .portal-shell .portal-sidebar,
+  .portal-shell .portal-sidebar + div,
+  .portal-shell .portal-sidebar :is(button, a),
+  [data-ui-pilot="on"] .portal-topnav :is(button, a) {
     transition: none;
   }
 }

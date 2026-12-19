@@ -50,23 +50,22 @@ import { isOnboardingEnabled } from '@/lib/onboardingFeature';
 import './pilot-navigation.css';
 
 type SidebarProps = {
-  pilot?: boolean;
   collapsed: boolean;
   mobileOpen: boolean;
   onCloseMobile: () => void;
 };
 
-export function Sidebar({ collapsed: desktopCollapsed, mobileOpen, onCloseMobile, pilot = false }: SidebarProps) {
-  const collapsed = desktopCollapsed && !(pilot && mobileOpen);
+export function Sidebar({ collapsed: desktopCollapsed, mobileOpen, onCloseMobile }: SidebarProps) {
+  const collapsed = desktopCollapsed && !mobileOpen;
   const closeButton = React.useRef<HTMLButtonElement>(null);
   React.useEffect(() => {
-    if (!pilot || !mobileOpen) return;
+    if (!mobileOpen) return;
     const previousFocus = document.activeElement;
     closeButton.current?.focus();
     return () => {
       if (previousFocus instanceof HTMLElement) previousFocus.focus({ preventScroll: true });
     };
-  }, [pilot, mobileOpen]);
+  }, [mobileOpen]);
 
   const { activeRole } = useImpersonation();
   const { data: session } = useSession();
@@ -354,16 +353,15 @@ export function Sidebar({ collapsed: desktopCollapsed, mobileOpen, onCloseMobile
   );
 
   // Group only the links already authorized for the current role.
-  const pilotSection = ({ href }: NavItem) => {
+  const navigationSection = ({ href }: NavItem) => {
     if (['/payroll', '/leaderboard', '/reports', '/admin/payroll'].includes(href)) return 'Performance';
     if (['/lenders', '/team', '/resources'].includes(href)) return 'Directory';
     return href.startsWith('/admin/') ? 'Management' : 'Workspace';
   };
-  const groups = pilot
-    ? ['Workspace', 'Performance', 'Directory', 'Management'].map(title => ({
-        title, items: [...mainNavItems, ...adminNavItems].filter(item => pilotSection(item) === title),
-      }))
-    : [{ title: '', items: mainNavItems }, { title: 'Management', items: adminNavItems }];
+  const authorized = [...mainNavItems, ...adminNavItems];
+  const groups = ['Workspace', 'Performance', 'Directory', 'Management'].map(title => ({
+    title, items: authorized.filter(item => navigationSection(item) === title),
+  }));
 
   const linkClasses = (isActive: boolean) =>
     `group relative flex items-center ${collapsed ? 'justify-center px-2.5' : 'px-3.5'} py-2.5 rounded-xl transition-all ${
@@ -428,7 +426,7 @@ export function Sidebar({ collapsed: desktopCollapsed, mobileOpen, onCloseMobile
         data-collapsed={collapsed}
         data-mobile-open={mobileOpen}
         onKeyDown={event => {
-          if (pilot && mobileOpen && event.key === 'Escape') onCloseMobile();
+          if (mobileOpen && event.key === 'Escape') onCloseMobile();
         }}
         className={`portal-sidebar fixed left-0 top-0 z-50 flex h-screen flex-col overflow-y-auto border-r border-slate-200/80 bg-gradient-to-b from-white to-slate-50 shadow-sm transition-all duration-300 w-64 ${
           mobileOpen ? 'translate-x-0' : '-translate-x-full'
@@ -446,7 +444,7 @@ export function Sidebar({ collapsed: desktopCollapsed, mobileOpen, onCloseMobile
               />
             </div>
           </div>
-          {pilot && mobileOpen && (
+          {mobileOpen && (
             <button ref={closeButton} className="p-2 md:hidden" type="button" aria-label="Close navigation" onClick={onCloseMobile}>
               <X size={18} />
             </button>
@@ -456,25 +454,11 @@ export function Sidebar({ collapsed: desktopCollapsed, mobileOpen, onCloseMobile
         <nav aria-label="Portal" className={`flex-1 ${collapsed ? 'p-3' : 'p-4'} space-y-1.5`}>
           {groups.map(({ title, items }) => {
             if (!items.length) return null;
-            if (pilot) {
-              return (
-                <div className="portal-nav-group" key={title}>
-                  {!collapsed && <h2>{title}</h2>}
-                  {items.map(renderLink)}
-                </div>
-              );
-            }
             return (
-              <React.Fragment key={title}>
-                {title && !collapsed && (
-                  <div className="px-3.5 pt-5 pb-2">
-                    <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-slate-400">
-                      {title}
-                    </p>
-                  </div>
-                )}
+              <div className="portal-nav-group" key={title}>
+                {!collapsed && <h2>{title}</h2>}
                 {items.map(renderLink)}
-              </React.Fragment>
+              </div>
             );
           })}
         </nav>

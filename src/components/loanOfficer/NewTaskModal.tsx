@@ -9,6 +9,7 @@ import { PAYROLL_LENDER_OPTIONS } from '@/lib/payrollLenderOptions';
 import { parseLoanAmount } from '@/lib/loanAmount';
 import { normalizeProcessingZip } from '@/lib/processingBorrowerDetails';
 import { selectMismoAriveLoanNumber } from '@/lib/mismoAriveLoanNumber';
+import { importedSubjectProperty, subjectPropertyFields, type ImportedSubjectProperty } from '@/lib/mismoSubjectProperty';
 import { leadershipApplicantContact, leadershipApplicants, leadershipDocumentIdentity, leadershipOriginatorEmail, readLeadershipMismoExport, sameLeadershipDocumentLoan } from '@/lib/leadershipMismoExport';
 import {
   PROCESSING_ASSIGNMENT_THIRD_PARTY,
@@ -326,6 +327,7 @@ export function NewTaskModal({
 }
 
 type MismoPrefill = {
+  subjectProperty?: ImportedSubjectProperty | null;
   leadershipExportGuid?: string;
   leadershipOfficerEmail?: string;
   loanOfficer?: string;
@@ -397,7 +399,7 @@ function isMismoValidationErrorMessage(message: string) {
   );
 }
 
-function parseMismoXml(xmlText: string, sourceFilename?: string, leadershipTest = false): MismoPrefill {
+function parseMismoXml(xmlText: string, sourceFilename?: string, leadershipTest = false, retainSubject = false): MismoPrefill {
   const parser = new DOMParser();
   const doc = parser.parseFromString(xmlText, 'application/xml');
   if (doc.getElementsByTagName('parsererror').length > 0) {
@@ -673,8 +675,9 @@ function parseMismoXml(xmlText: string, sourceFilename?: string, leadershipTest 
     : '';
 
   const investor = getText(doc, 'ProductProviderName');
+  const subjects = doc.getElementsByTagNameNS('*', 'SUBJECT_PROPERTY');
   const subjectProperty =
-    doc.getElementsByTagNameNS('*', 'SUBJECT_PROPERTY')[0] ??
+    subjects[0] ??
     doc.getElementsByTagNameNS('*', 'PROPERTY')[0] ??
     null;
   const propertyStreet = getFirstText(subjectProperty, [
@@ -693,8 +696,9 @@ function parseMismoXml(xmlText: string, sourceFilename?: string, leadershipTest 
     'AddressCityName',
     'PropertyCityName',
   ]);
+  const subjectState = getFirstText(subjectProperty, ['StateCode', 'AddressStateCode', 'PropertyStateCode']);
   const propertyState = (
-    getFirstText(subjectProperty, ['StateCode', 'AddressStateCode', 'PropertyStateCode']) ||
+    subjectState ||
     getFirstText(doc, ['SubjectPropertyStateCode', 'PropertyStateCode'])
   )
     .trim()
@@ -777,6 +781,16 @@ function parseMismoXml(xmlText: string, sourceFilename?: string, leadershipTest 
 
   return {
     loanOfficer,
+    ...(retainSubject && { subjectProperty: importedSubjectProperty({
+      loanNumber: arriveLoanNumber,
+      subjectCount: subjects.length,
+      addressCount: subjectProperty?.getElementsByTagNameNS('*', 'ADDRESS').length ?? 0,
+      street: propertyStreet,
+      unit: propertyUnit,
+      city: propertyCity,
+      state: subjectState,
+      zip: propertyZip,
+    }) }),
     ...(leadershipTest && { leadershipOfficerEmail: leadershipOriginatorEmail(findPartiesByRole('LoanOriginator')) }),
     borrowerFirstName,
     borrowerLastName,
@@ -904,6 +918,38 @@ function SubmissionProgress({
   );
 }
 
+// Tie the optional address to the last upload and check the editable loan
+// number again on submit. A skipped, failed or superseded import has no address.
+function usePreProcessingMismo() {
+  const [isParsingMismo, setIsParsingMismo] = useState(false);
+  const sequence = useRef(0);
+  const property = useRef<ImportedSubjectProperty | null>(null);
+  const skipMismo = () => {
+    sequence.current++;
+    property.current = null;
+    setIsParsingMismo(false);
+  };
+  const readMismo = async (file: File) => {
+    const upload = ++sequence.current;
+    property.current = null;
+    setIsParsingMismo(true);
+    try {
+      const text = await file.text();
+      if (upload !== sequence.current) return null;
+      const prefill = parseMismoXml(text, file.name, false, true);
+      property.current = prefill.subjectProperty ?? null;
+      return prefill;
+    } catch (error) {
+      if (upload !== sequence.current) return null;
+      throw error;
+    } finally {
+      if (upload === sequence.current) setIsParsingMismo(false);
+    }
+  };
+  const addressFields = (loanNumber: string) => subjectPropertyFields(property.current, loanNumber);
+  return { readMismo, skipMismo, isParsingMismo, addressFields };
+}
+
 function PlusOneForm({
   isLoanOfficerAssistant,
   loanOfficerOptions,
@@ -920,7 +966,7 @@ function PlusOneForm({
   onSubmissionOverlay: (phase: null | 'submitting' | 'success') => void;
 }) {
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [isParsingMismo, setIsParsingMismo] = useState(false);
+  const { readMismo, skipMismo, isParsingMismo, addressFields } = usePreProcessingMismo();
   const [showValidationErrors, setShowValidationErrors] = useState(false);
   const [importError, setImportError] = useState('');
   const [submitMessage, setSubmitMessage] = useState('');
@@ -974,10 +1020,9 @@ function PlusOneForm({
 
   const handleFileUpload = async (file: File | null) => {
     if (!file) return;
-    setIsParsingMismo(true);
     try {
-      const text = await file.text();
-      const prefill = parseMismoXml(text, file.name);
+      const prefill = await readMismo(file);
+      if (!prefill) return;
       setImportError('');
       setSubmitMessage('');
       setSubmitErrorCode(null);
@@ -996,12 +1041,11 @@ function PlusOneForm({
     } catch {
       setImportError('Could not read this MISMO file. Please verify the XML export.');
       onStepChange(1);
-    } finally {
-      setIsParsingMismo(false);
     }
   };
 
   const handleSkipMismo = () => {
+    skipMismo();
     setImportError('');
     setSubmitMessage('');
     setSubmitErrorCode(null);
@@ -1039,7 +1083,7 @@ function PlusOneForm({
       arriveLoanNumber: form.arriveLoanNumber,
       loanAmount: form.loanAmount,
       notes: form.notes,
-      submissionData: form,
+      submissionData: { ...form, ...addressFields(form.arriveLoanNumber) },
     });
     if (!result.success) {
       setSubmitMessage(result.error || 'Failed to submit +1.');
@@ -1238,7 +1282,7 @@ function DisclosuresForm({
 }) {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [showValidationErrors, setShowValidationErrors] = useState(true);
-  const [isParsingMismo, setIsParsingMismo] = useState(false);
+  const { readMismo, isParsingMismo, addressFields } = usePreProcessingMismo();
   const [form, setForm] = useState(() =>
     initializePrefilledForm(
       {
@@ -1528,7 +1572,7 @@ function DisclosuresForm({
         arriveLoanNumber: form.arriveLoanNumber,
         loanAmount: form.loanAmount,
         notes: form.notes,
-        submissionData: { ...form, incomeProfile: mismoIncomeProfile },
+        submissionData: { ...form, ...addressFields(form.arriveLoanNumber), incomeProfile: mismoIncomeProfile },
         buttonRequiredAttachments: isButtonInvestor
           ? {
               avm: Boolean(buttonFiles.avm),
@@ -1589,10 +1633,9 @@ function DisclosuresForm({
 
   const handleFileUpload = async (file: File | null) => {
     if (!file) return;
-    setIsParsingMismo(true);
     try {
-      const text = await file.text();
-      const prefill = parseMismoXml(text, file.name);
+      const prefill = await readMismo(file);
+      if (!prefill) return;
       const parsedIncomeProfile = prefill.incomeProfile || DEFAULT_MISMO_INCOME_PROFILE;
       const mergedLoanProgram = String(
         prefill.loanProgram || form.loanProgram || ''
@@ -1668,8 +1711,6 @@ function DisclosuresForm({
       setImportError('Could not read this MISMO file. Please verify the XML export.');
       setMismoIncomeProfile(DEFAULT_MISMO_INCOME_PROFILE);
       onStepChange(1);
-    } finally {
-      setIsParsingMismo(false);
     }
   };
 
