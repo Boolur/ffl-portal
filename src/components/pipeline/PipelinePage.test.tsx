@@ -166,6 +166,19 @@ describe('Pre-Processing Pilot board', () => {
     for (const stage of stages) expect(html).toContain('>' + stage + '<');
   });
 
+  it('omits the activity table only on Pilot and keeps the shared-loan notice', () => {
+    const withActivity = { ...fullReport, recentRows: client('processing', 'Recent Example', '60006') };
+    const pilot = renderToStaticMarkup(<PipelinePage initialReport={withActivity} submissionConfig={null} pilotDesign />);
+    expect(pilot).not.toContain('Recent Pipeline Activity');
+    expect(pilot).not.toContain('Recent Example');
+    expect(pilot).toContain('Shared loans appear for both assigned loan officers.');
+    expect(renderPilot()).not.toContain('No pipeline activity in this range yet.');
+
+    const standard = renderToStaticMarkup(<PipelinePage initialReport={withActivity} submissionConfig={null} />);
+    expect(standard).toContain('Recent Pipeline Activity');
+    expect(standard).toContain('Open details for Recent Example');
+  });
+
   it('leaves the standard board unchanged when the Pilot prop is absent or false', () => {
     const normal = render();
     expect(normal).not.toContain('data-pipeline-board="pilot"');

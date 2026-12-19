@@ -797,7 +797,8 @@ export function PipelinePage({ initialReport, submissionConfig, active = true, p
         )}
       </section>
 
-      <section className="overflow-hidden rounded-2xl border border-border bg-card shadow-sm">
+      {!pilotDesign && (
+        <section className="overflow-hidden rounded-2xl border border-border bg-card shadow-sm">
           <div className="border-b border-border px-5 py-4">
             <div className="flex items-center justify-between gap-3">
               <div>
@@ -862,7 +863,8 @@ export function PipelinePage({ initialReport, submissionConfig, active = true, p
               </tbody>
             </table>
           </div>
-      </section>
+        </section>
+      )}
 
       {pilotDesign ? (
         <p className={board.note}>Shared loans appear for both assigned loan officers. Changes affect the same loan or task.</p>
