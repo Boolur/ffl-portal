@@ -89,6 +89,29 @@ describe('Pre-Processing Pilot board', () => {
     expect(html).toContain('aria-label="Search pipeline clients"');
   });
 
+  it('labels each full stage count once and keeps search matches separate', () => {
+    loading.deferredSearch = 'jules';
+    const html = renderToStaticMarkup(
+      <PipelinePage pilotDesign submissionConfig={null} initialReport={{
+        ...fullReport,
+        totals: { plusOne: 1, disclosures: 1234, pendingStp: 10, processing: 7, fundings: 0 },
+        bucketRows: { ...fullReport.bucketRows, fundings: [] },
+      }} />,
+    );
+    const headers = [...html.matchAll(/<header\b[^>]*>([\s\S]*?)<\/header>/g)]
+      .map(match => match[1]).filter(header => header.includes('<dt>Volume</dt>'));
+    expect(headers).toHaveLength(5);
+    const counts = ['1 Unit', '1,234 Units', '10 Units', '7 Units', '0 Units'];
+    headers.forEach((header, index) => {
+      const [title, count] = header.split('<dl>')[0].split('</h3>');
+      expect(title).toContain(stages[index]);
+      expect(count.replace(/<[^>]*>/g, '').trim()).toBe(counts[index]);
+    });
+    expect(headers[2]).toContain('1 match in 1 shown');
+    expect(headers.join('')).not.toContain('<dt>Units</dt>');
+    expect(headers.map(header => header.includes('<dt>Revenue</dt>'))).toEqual([true, false, false, true, true]);
+  });
+
   it.each(['jules', '30003'])('filters borrower cards locally by %s without dropping a stage', term => {
     loading.deferredSearch = term;
     const html = renderPilot();

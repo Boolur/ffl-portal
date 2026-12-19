@@ -9,7 +9,7 @@
   min-width: 0;
 }
 .heading, .heading > div:first-child, .dates, .toolbar, .identity, .values, .tags,
-.bucketHeading > div, .bucketHeading dl div {
+.bucketHeading > div {
   display: flex;
   align-items: center;
   gap: 10px;
@@ -120,30 +120,30 @@
     to { transform: translateX(25%); }
   }
 }
-.bucketHeading > div { gap: 8px; min-height: 39px; }
+.bucketHeading > div { gap: 8px; min-height: 42px; }
 .bucketHeading h3 { font-size: clamp(14px, 1.04cqw, 17px); font-weight: 630; line-height: 1.22; letter-spacing: -.018em; }
 .bucketHeading > div > span { flex: none; color: var(--accent); }
 .bucketHeading > div > span svg { width: 19px; height: 19px; }
-.bucketHeading > div > strong {
+.unitCount {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
   margin-left: auto;
+  padding: 5px 10px;
+  border-radius: 9px;
+  background: #ffffffbf;
+  box-shadow: inset 0 0 0 1px #ffffff80;
+  white-space: nowrap;
   font-size: 13px;
-  line-height: 23px;
-  min-width: 25px;
-  text-align: center;
-  padding-inline: 7px;
-  border-radius: 30px;
-  background: #ffffffc9;
-  color: var(--accent);
-  font-weight: 620;
+  line-height: 1.2;
+  font-weight: 580;
 }
-.bucketHeading dl { display: grid; gap: 6px; margin-top: 10px; }
-.bucketHeading dl div { gap: 3px 9px; flex-wrap: wrap; line-height: 1.25; align-items: baseline; }
-.bucketHeading dt { color: #304f6c; font-size: clamp(14px, 1.05cqw, 16px); font-weight: 580; }
-.bucketHeading dd { margin: 0; font-size: clamp(16px, 1.2cqw, 19px); font-weight: 680; overflow-wrap: anywhere; }
-.bucketHeading dl div:first-child { flex-direction: column; align-items: flex-start; }
-.bucketHeading dl div:first-child dt { font-size: 12px; letter-spacing: .065em; font-weight: 650; text-transform: uppercase; }
-.bucketHeading dl div:first-child dd { font-size: clamp(19px, 1.67cqw, 29px); line-height: 1.15; letter-spacing: -.04em; font-weight: 660; }
-.bucketHeading dl div:last-child dt { min-width: 4.35em; }
+.unitCount strong { font-size: 16px; font-weight: 710; letter-spacing: -.02em; }
+.bucketHeading dl { display: flex; flex-wrap: wrap; gap: 7px 18px; margin-top: 12px; }
+.bucketHeading dl div { display: grid; gap: 3px; min-width: 0; }
+.bucketHeading dt { color: #304f6c; font-size: 12px; letter-spacing: .06em; font-weight: 650; text-transform: uppercase; }
+.bucketHeading dd { margin: 0; font-size: clamp(19px, 1.5cqw, 28px); line-height: 1.2; letter-spacing: -.035em; font-weight: 680; overflow-wrap: anywhere; }
+.bucketHeading dl div + div dd { font-weight: 600; color: #2c506e; }
 .bucketHeading p { margin-top: 8px; font-size: 13px; color: #375878; }
 .clients {
   flex: 1;
@@ -341,16 +341,26 @@
 @container milestones (max-width: 1220px) {
   .column { --gutter: 12px; }
   .bucketHeading { padding-block: 10px 13px; }
-  .bucketHeading > div { gap: 6px; }
+  .bucketHeading > div { gap: 6px; min-height: 39px; }
   .bucketHeading h3 { font-size: 13.5px; }
   .bucketHeading > div > span svg { width: 16px; height: 16px; }
-  .bucketHeading > div > strong { font-size: 12px; padding-inline: 6px; min-width: 22px; }
-  .bucketHeading dl { margin-top: 5px; }
+  .unitCount { font-size: 12px; padding: 4px 7px; gap: 4px; }
+  .unitCount strong { font-size: 14px; }
+  .bucketHeading dl { margin-top: 6px; }
   .identity { gap: 7px; }
   .avatar { width: 29px; height: 29px; font-size: 11px; }
   .identity strong { font-size: 13.5px; }
   .values span { font-size: 11px; }
   .client { padding-block: 12px; }
+}
+@container milestones (max-width: 1450px) {
+  .bucketHeading dl { flex-direction: column; }
+  .bucketHeading dl div + div { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 7px; }
+  .bucketHeading dl div + div dt { font-size: 14px; font-weight: 580; letter-spacing: normal; text-transform: none; }
+  .bucketHeading dl div + div dd { font-size: 16px; font-weight: 680; letter-spacing: -.015em; }
+}
+@container milestones (max-width: 320px) or (960px < width <= 1370px) {
+  .unitCount { flex-direction: column; align-items: center; gap: 0; padding: 3px 6px; }
 }
 @container milestones (max-width: 960px) {
   .columns { grid-template-columns: repeat(5,clamp(224px,78cqw,295px)); overflow-x: auto; scroll-snap-type: x proximity; scrollbar-width: thin; }

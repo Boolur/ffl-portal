@@ -941,13 +941,15 @@ function PilotBucketHeading({ stage, report, matches }: {
       <div>
         <span><Icon size={17} aria-hidden /></span>
         <h3>{label}</h3>
-        <strong title="Total in date range">{formatNumber(count)}</strong>
+        <span className={board.unitCount} title={stage === 'pendingStp' ? 'All outstanding Pending STP loans' : 'Total in date range'}>
+          <strong>{formatNumber(count)}</strong> {count === 1 ? 'Unit' : 'Units'}
+        </span>
       </div>
       <dl>
         <div><dt>Volume</dt><dd>{formatCurrency(metrics.volumeTotal)}</dd></div>
-        {'revenueTotal' in metrics
-          ? <div><dt>Revenue</dt><dd>{formatCurrency(metrics.revenueTotal)}</dd></div>
-          : <div><dt>Units</dt><dd>{formatNumber(metrics.units)}</dd></div>}
+        {'revenueTotal' in metrics && (
+          <div><dt>Revenue</dt><dd>{formatCurrency(metrics.revenueTotal)}</dd></div>
+        )}
       </dl>
       {matches !== null
         ? <p>{formatNumber(matches)} {matches === 1 ? 'match' : 'matches'} in {formatNumber(shown)} shown</p>
