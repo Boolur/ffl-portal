@@ -4,7 +4,8 @@ import { Activity, useEffect, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
 import { useSession } from 'next-auth/react';
 import Link from 'next/link';
-import { BarChart3, CheckCircle2, FlaskConical, Settings2, Sheet, UserRound } from 'lucide-react';
+import { BarChart3, CheckCircle2, Sheet } from 'lucide-react';
+import { PipelineReportProvider } from './PipelineReportVisibility';
 import pilotStyles from './PipelinePilot.module.css';
 import { UserRole } from '@prisma/client';
 import { isAdminIII } from '@/lib/adminTiers';
@@ -39,7 +40,11 @@ export function PipelineWorkspace(props: Props) {
   if (status !== 'authenticated' || !pipelineScopeMatches(props.cacheScope, session?.user, props.pilotMode)) {
     return <PortalLoadingState label="Loading your pipeline" preview="table" />;
   }
-  return <PipelineWorkspaceContent key={props.cacheScope} {...props} />;
+  return (
+    <PipelineReportProvider key={props.cacheScope}>
+      <PipelineWorkspaceContent {...props} />
+    </PipelineReportProvider>
+  );
 }
 
 function PipelineWorkspaceContent({
@@ -92,7 +97,6 @@ function PipelineWorkspaceContent({
   return (
     <div className={pilotDesign ? pilotStyles.workspace : 'w-full space-y-6'}>
       {!isProcessingRole && initialReport && (
-        <>
         <div className="inline-flex rounded-2xl border border-slate-200 bg-slate-50 p-1.5 shadow-sm" role="tablist" aria-label="Pipeline phase">
           <button
             type="button"
@@ -123,20 +127,13 @@ function PipelineWorkspaceContent({
             Processing
           </button>
         </div>
-        {pilotDesign && view === 'pre-processing' && (
-          <div className={pilotStyles.actions}>
-            <span className={pilotStyles.pilot}><FlaskConical size={14} />Pilot · Live records</span>
-            {isAdminIII(role) && <Link href="/admin/arive"><Settings2 size={15} />Arive integration settings</Link>}
-            {role !== UserRole.LOAN_OFFICER && <Link href="/pilot/submission"><UserRound size={15} />Act as Loan Officer</Link>}
-          </div>
-        )}
-        </>
       )}
 
       {initialReport && (
         <Activity mode={view === 'pre-processing' ? 'visible' : 'hidden'}>
         <PipelinePage
           pilotDesign={pilotDesign}
+          pilotRole={role}
           active={view === 'pre-processing'}
           initialReport={initialReport}
           submissionConfig={submissionConfig}

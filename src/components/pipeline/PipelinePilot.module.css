@@ -9,12 +9,11 @@
   color: var(--ink);
 }
 .workspace { display: flex; align-items: center; flex-wrap: wrap; gap: 14px; }
-.workspace > :not([role="tablist"], .actions) { flex: 0 0 100%; min-width: 0; }
+.workspace > :not([role="tablist"]) { flex: 0 0 100%; min-width: 0; }
 .workspace > [role="tablist"] { background: #eff4fb; padding: 4px; border-radius: 12px; border-color: #e3eaf3; box-shadow: none; }
 .workspace > [role="tablist"] button { border-radius: 9px; font-size: 13px; padding: 7px 13px; font-weight: 590; }
 .workspace > [role="tablist"] button[aria-selected="true"] { background: white; color: #235fc1; box-shadow: 0 1px 4px #1b3e7315; }
-.workspace > .actions { margin-left: auto; }
-.workspace > .actions .pilot { font-size: 12px; border: 0; height: 32px; background: #fff6e4; color: #925208; }
+.pilot[data-live] { background: #fff6e4; color: #925208; }
 .scope > :is([role="status"], [role="alert"]) { margin-block: 12px; }
 .header { container: ppreport / inline-size; margin-bottom: 19px; }
 .heading, .actions, .actions > *, .pilot, .cardTitle, .dialogTitle {
@@ -46,7 +45,8 @@
   display: flex;
   flex-direction: column;
   min-width: 0;
-  min-height: 158px;
+  /* Reserve room for the full stage legend or a fifth age band in either phase. */
+  min-height: 167px;
   padding: 15px clamp(13px, 1.12cqw, 21px);
   text-align: left;
   background: white;
@@ -89,6 +89,16 @@
 .legend i { flex: none; width: 7px; height: 7px; border-radius: 50%; }
 .legend span span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .legend strong, .alerts strong { margin-left: auto; }
+.stages[data-dense] .legend { gap: 3px; }
+.stages[data-dense] .legend strong { font-size: 13px; }
+.nextSteps { display: flex; flex-direction: column; justify-content: space-between; gap: 6px; }
+.nextSteps > span { display: flex; align-items: center; gap: 7px; }
+.nextSteps > span:first-child { align-items: baseline; }
+.nextSteps > span:first-child strong { font-size: clamp(21px, 1.65cqw, 26px); line-height: 1; }
+.nextSteps > span:not(:first-child) strong { margin-left: auto; }
+.nextSteps svg { color: #245fdf; }
+.nextSteps > span:last-child svg { color: #7241da; }
+.partial { font-size: 13px; color: var(--muted); margin-top: 8px; }
 .volume, .types, .alerts { display: flex; flex-direction: column; }
 .volume { gap: 5px; justify-content: center; }
 .volume > strong {
@@ -102,7 +112,7 @@
 .types { gap: 13px; }
 .segments { height: 11px; display: flex; gap: 2px; border-radius: 8px; overflow: hidden; background: #f1f5f9; margin-top: 3px; }
 .types .legend { grid-template-columns: repeat(2, minmax(0,1fr)); gap: 5px 12px; align-content: center; }
-.ages { display: grid; gap: 4px; }
+.ages { display: grid; gap: 2px; }
 .ages > span, .breakdown > div { display: grid; grid-template-columns: 67px 1fr minmax(23px,auto); align-items: center; gap: 8px; }
 .ages > span > span:nth-child(2), .breakdown > div > span:nth-child(2) { height: 7px; border-radius: 12px; overflow: hidden; background: #ecf1f8; }
 .ages i, .breakdown i { display: block; height: 100%; border-radius: inherit; }
@@ -140,7 +150,7 @@
 .totals > div { display: flex; justify-content: space-between; gap: 10px; }
 .totals dd { font-weight: 670; }
 @container ppreport (max-width: 1240px) {
-  .card { padding: 13px 11px; min-height: 150px; font-size: 11.5px; }
+  .card { padding: 13px 11px; min-height: 160px; font-size: 11.5px; }
   .cardTitle { font-size: 14px; gap: 6px; }
   .legend > span { gap: 4px; }
   .card .legend strong, .ages strong, .volume > span strong { font-size: 12px; }
@@ -152,7 +162,12 @@
 @container ppreport (max-width: 1030px) {
   .cards { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: clamp(232px, 36cqw, 310px); overflow-x: auto; scroll-snap-type: x proximity; padding: 3px 3px 8px; scrollbar-width: thin; }
   .card { scroll-snap-align: start; font-size: 12px; padding: 14px; }
-  .actions { margin-left: 0; }
+}
+@container ppreport (max-width: 980px) {
+  .actions { flex-basis: 100%; }
+}
+@container ppreport (max-width: 410px) {
+  .heading h1 { flex-basis: 100%; }
 }
 @container ppreport (max-width: 570px) {
   .cards { grid-auto-columns: min(91cqw,330px); }

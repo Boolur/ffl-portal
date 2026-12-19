@@ -13,6 +13,9 @@ vi.mock('react', async () => {
   };
 });
 vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
+vi.mock('next/link', () => ({ default: 'a' }));
+vi.mock('@/lib/adminTiers', async () => import('../../lib/adminTiers'));
+vi.mock('@/lib/pipelinePilotSummary', async () => import('../../lib/pipelinePilotSummary'));
 vi.mock('@/app/actions/leaderboardActions', () => ({ actionPendingStpLoan: vi.fn() }));
 vi.mock('@/app/actions/pipelineReportingActions', () => ({ getPipelineReport: vi.fn() }));
 vi.mock('@/app/actions/taskActions', () => ({ getSubmissionPrefillContext: vi.fn() }));
@@ -89,6 +92,21 @@ describe('Pre-Processing Pilot board', () => {
     expect(html).toContain('aria-label="Search pipeline clients"');
   });
 
+  it('places five live report cards above the date controls and board with separate IDs', () => {
+    const html = renderPilot();
+    expect(html.match(/View pipeline report for /g)).toHaveLength(5);
+    expect(html).toContain('Pilot · Live records');
+    expect(html).toContain('aria-controls="pre-pipeline-overview"');
+    expect(html).not.toContain('id="pipeline-overview"');
+    expect(html.indexOf('id="pre-pipeline-overview"')).toBeLessThan(html.indexOf('>Monthly<'));
+    for (const title of ['Loans by Stage', 'Loan Volume', 'Loan Type', 'Pending STP Age', 'Next Steps']) {
+      expect(html).toContain('View pipeline report for ' + title);
+    }
+    expect(html).not.toContain('File Alerts');
+    expect(html).not.toContain('Pilot · Read only');
+    expect(html).not.toContain('/admin/arive');
+  });
+
   it('labels each full stage count once and keeps search matches separate', () => {
     loading.deferredSearch = 'jules';
     const html = renderToStaticMarkup(
@@ -151,6 +169,8 @@ describe('Pre-Processing Pilot board', () => {
   it('leaves the standard board unchanged when the Pilot prop is absent or false', () => {
     const normal = render();
     expect(normal).not.toContain('data-pipeline-board="pilot"');
+    expect(normal).not.toContain('pre-pipeline-overview');
+    expect(normal).not.toContain('Pilot · Live records');
     expect(normal).not.toContain('All loan officers');
     expect(normal).toBe(renderToStaticMarkup(
       <PipelinePage initialReport={report} submissionConfig={null} pilotDesign={false} />,

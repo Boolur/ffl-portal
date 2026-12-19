@@ -11,6 +11,8 @@ import {
 import { authOptions } from '@/lib/auth';
 import { isAdmin } from '@/lib/adminTiers';
 import { canAccessPipelinePortal } from '@/lib/pipelinePilot';
+import { canReadPilotPipeline } from '@/lib/ariveSyncState';
+import { summarizePreProcessing, type PreProcessingSummary } from '../../lib/preProcessingSummary';
 import { prisma } from '@/lib/prisma';
 import { buildLoanOfficerLoanOrClauses } from '@/lib/loanOfficerVisibility';
 import { derivePipelineSubmissionShortcuts } from '@/lib/pipelineSubmissionShortcuts';
@@ -110,6 +112,8 @@ export type PipelineMilestoneRow = {
   loanNumber: string;
   loanOfficerName: string;
   amount: number | null;
+  // A funding card's amount represents revenue, so principal is tracked separately.
+  principalAmount?: number | null;
   revenue: number | null;
   leadSource: string | null;
   lender: string | null;
@@ -168,6 +172,7 @@ export type PipelineMilestoneRow = {
 };
 
 export type PipelineReport = {
+  preProcessing?: { summary: PreProcessingSummary; asOf: string; partial: boolean };
   filters: {
     preset: PipelineRangePreset;
     startDate: string;
@@ -1441,19 +1446,19 @@ export async function getPipelineReport(filters: PipelineReportFilters = {}): Pr
         },
       })
     : [];
-  const shortcutSettings =
-    actor.role === UserRole.LOAN_OFFICER
-      ? await prisma.user.findUnique({
-          where: { id: actor.userId },
-          select: {
-            loDisclosureSubmissionEnabled: true,
-            loQcSubmissionEnabled: true,
-          },
-        })
-      : {
-          loDisclosureSubmissionEnabled: true,
-          loQcSubmissionEnabled: true,
-        };
+  const account = actor.role === UserRole.LOAN_OFFICER || process.env.PILOT_VIEW_ENABLED === 'true'
+    ? await prisma.user.findUnique({
+        where: { id: actor.userId },
+        select: {
+          id: true, active: true, role: true, roles: true, pilotViewEnabled: true, loanOfficerPilotEnabled: true,
+          loDisclosureSubmissionEnabled: true, loQcSubmissionEnabled: true,
+        },
+      })
+    : null;
+  const pilot = account && canReadPilotPipeline(account, actor.role);
+  const shortcutSettings = actor.role === UserRole.LOAN_OFFICER
+    ? account
+    : { loDisclosureSubmissionEnabled: true, loQcSubmissionEnabled: true };
   const progressionTasksByLoan = new Map<
     string,
     typeof progressionTasks
@@ -1674,8 +1679,9 @@ export async function getPipelineReport(filters: PipelineReportFilters = {}): Pr
       ? sharedLoanOfficerNames(funding.loan)
       : [funding.loanOfficer.name],
     amount: money(funding.expectedRevenue),
-  revenue: money(funding.expectedRevenue),
-  leadSource: null,
+    revenue: money(funding.expectedRevenue),
+    ...(pilot && { principalAmount: money(funding.loan?.amount) }),
+    leadSource: null,
     lender: funding.lender,
     status: funding.status,
     occurredAt: (funding.paidAt || funding.submittedAt).toISOString(),
@@ -1715,8 +1721,16 @@ export async function getPipelineReport(filters: PipelineReportFilters = {}): Pr
     fundings: allFundingRows.slice(0, 100),
   };
   const allPipelineRows = [...allTaskRows, ...implicitPlusOneRows, ...pendingStpRows, ...allFundingRows];
+  // Summarize the scoped milestones before the per-column display limits.
+  const asOf = new Date();
+  const preProcessing = pilot ? {
+    summary: summarizePreProcessing(allPipelineRows, asOf),
+    asOf: asOf.toISOString(),
+    partial: plusOne + disclosures + processing > taskRows.length || fundings > fundingRows.length,
+  } : undefined;
 
   return {
+    ...(preProcessing && { preProcessing }),
     filters: {
       preset,
       startDate: start.toISOString(),

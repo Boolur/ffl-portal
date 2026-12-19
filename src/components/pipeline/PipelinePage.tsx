@@ -41,10 +41,13 @@ import { NewTaskModal } from '@/components/loanOfficer/NewTaskModal';
 import { PortalLoadingState } from '@/components/layout/PortalLoadingState';
 import { publishPortalUpdates, subscribePortalUpdates } from '@/lib/portalLiveUpdates';
 import { pipelineWorkspaceCacheRevision } from '@/lib/pipelineWorkspaceCache';
+import type { UserRole } from '@prisma/client';
+import { PreProcessingPilotHeader } from './PipelinePilotHeader';
 import board from './PipelineBoardPilot.module.css';
 
 type Props = {
   pilotDesign?: boolean;
+  pilotRole?: UserRole;
   active?: boolean;
   initialReport: PipelineReport;
   submissionConfig: {
@@ -333,7 +336,7 @@ function loadReviewedUpdates() {
   }
 }
 
-export function PipelinePage({ initialReport, submissionConfig, active = true, pilotDesign = false }: Props) {
+export function PipelinePage({ initialReport, submissionConfig, active = true, pilotDesign = false, pilotRole = 'LOAN_OFFICER' }: Props) {
   const router = useRouter();
   const [report, setReport] = useState(initialReport);
   const [boardView, setBoardView] = useState<PipelineBoardView>('pipeline');
@@ -545,9 +548,9 @@ export function PipelinePage({ initialReport, submissionConfig, active = true, p
           {isPipelineSearchPending ? (
             <PortalLoadingState variant="navigation" label="Filtering clients" />
           ) : pipelineSearch.trim() ? (
-            <span>{formatNumber(filteredPipelineClientCount)} matching client{filteredPipelineClientCount === 1 ? '' : 's'}</span>
+            <span>{formatNumber(filteredPipelineClientCount)} matching {pilotDesign ? 'card' : 'client'}{filteredPipelineClientCount === 1 ? '' : 's'}</span>
           ) : (
-            <span>{formatNumber(filteredPipelineClientCount)} visible client{filteredPipelineClientCount === 1 ? '' : 's'}</span>
+            <span>{formatNumber(filteredPipelineClientCount)} visible {pilotDesign ? 'card' : 'client'}{filteredPipelineClientCount === 1 ? '' : 's'}</span>
           )}
           {pipelineSearch.trim() && (
             <button
@@ -564,9 +567,18 @@ export function PipelinePage({ initialReport, submissionConfig, active = true, p
   );
   return (
     <div data-pipeline-board={pilotDesign ? 'pilot' : undefined} className={pilotDesign ? board.page : 'w-full space-y-6'}>
+      {pilotDesign && (
+        <PreProcessingPilotHeader
+          role={pilotRole}
+          report={report}
+          matches={boardView === 'pipeline' && deferredPipelineSearch ? filteredBucketRows : null}
+          updating={isPending || (boardView === 'pipeline' && isPipelineSearchPending)}
+          failed={Boolean(error)}
+        />
+      )}
       <div className={pilotDesign ? board.heading : 'app-page-header flex flex-col gap-4 xl:flex-row xl:items-end xl:justify-between'}>
         <div>
-          <h1 className="app-page-title">Pipeline</h1>
+          {!pilotDesign && <h1 className="app-page-title">Pipeline</h1>}
           {pilotDesign ? (
             <span className={board.dates}><CalendarDays size={14} />{formatDate(report.filters.startDate)} – {formatDate(report.filters.endDate)}</span>
           ) : <p className="app-page-subtitle max-w-3xl">

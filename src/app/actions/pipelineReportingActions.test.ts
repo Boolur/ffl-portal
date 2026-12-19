@@ -3,6 +3,7 @@ import { TaskKind, UserRole } from '@prisma/client';
 
 const mocks = vi.hoisted(() => ({
   session: vi.fn(),
+  pilot: vi.fn(() => false),
   task: { findMany: vi.fn(), count: vi.fn() },
   payrollCompRequest: { findMany: vi.fn(), count: vi.fn() },
   user: { findMany: vi.fn(), findUnique: vi.fn() },
@@ -12,6 +13,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock('next/cache', () => ({ unstable_noStore: vi.fn() }));
 vi.mock('next-auth', () => ({ getServerSession: mocks.session }));
 vi.mock('@/lib/auth', () => ({ authOptions: {} }));
+vi.mock('@/lib/ariveSyncState', () => ({ canReadPilotPipeline: mocks.pilot }));
 vi.mock('@/lib/prisma', () => ({ prisma: { ...mocks, $queryRaw: mocks.raw } }));
 vi.mock('@/lib/adminTiers', () => ({ isAdmin: (role: string) => role.startsWith('ADMIN') }));
 vi.mock('@/lib/pipelinePilot', () => ({ canAccessPipelinePortal: () => true }));
@@ -50,6 +52,7 @@ const loanNumberKeys = ['arriveLoanNumber', 'ariveLoanNumber', 'arriveNumber', '
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mocks.pilot.mockReturnValue(false);
   candidates = [];
   period = [];
   processed = [];
@@ -87,6 +90,48 @@ beforeEach(() => {
 });
 
 const filters = { preset: 'custom' as const, startDate: '2026-11-01', endDate: '2026-11-06' };
+
+describe('Pre-Processing report scope', () => {
+  it('does not return the extra report outside Pilot', async () => {
+    expect(await getPipelineReport(filters)).not.toHaveProperty('preProcessing');
+  });
+
+  it('counts scoped loans before the 100-card limit, including outstanding historical +1s once', async () => {
+    mocks.pilot.mockReturnValue(true);
+    period = Array.from({ length: 103 }, (_, i) => task('current-' + i));
+    candidates = [...period.slice(0, 2), task('older')];
+    mocks.task.count.mockResolvedValueOnce(period.length);
+    const report = await getPipelineReport(filters);
+    expect(report.bucketRows.plusOne).toHaveLength(100);
+    expect(report.preProcessing).toMatchObject({
+      partial: false, summary: { count: 104, pendingCount: 3, totalVolume: 10_400_000 },
+    });
+  });
+
+  it('uses principal for Pilot volume while keeping funding revenue on the board', async () => {
+    const { loan } = task('loan-1');
+    mocks.payrollCompRequest.count.mockResolvedValue(1);
+    mocks.payrollCompRequest.findMany.mockResolvedValue([{
+      id: 'funding-1', loan, loanId: loan.id, loanNumber: loan.loanNumber, borrowerName: loan.borrowerName,
+      loanOfficer: loan.loanOfficer, loanType: 'VA', status: 'PAID', expectedRevenue: 2300,
+      submittedAt: new Date('2026-11-03T12:00:00Z'),
+    }]);
+    const regular = await getPipelineReport(filters);
+    expect(regular.bucketRows.fundings[0]).not.toHaveProperty('principalAmount');
+    mocks.pilot.mockReturnValue(true);
+    const pilot = await getPipelineReport(filters);
+    expect(pilot.bucketRows.fundings[0]).toMatchObject({ amount: 2300, principalAmount: 100_000 });
+    expect(pilot.preProcessing?.summary).toMatchObject({
+      count: 1, totalVolume: 100_000, types: [{ label: 'VA', count: 1 }],
+    });
+  });
+
+  it('marks a report with missing detail rows as partial', async () => {
+    mocks.pilot.mockReturnValue(true);
+    mocks.task.count.mockResolvedValueOnce(5001);
+    expect((await getPipelineReport(filters)).preProcessing?.partial).toBe(true);
+  });
+});
 
 describe('pipeline report historical query slimming', () => {
   it('preserves all-time pending rows and their full notes while hydrating only unresolved history', async () => {
