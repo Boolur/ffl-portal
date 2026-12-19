@@ -20,6 +20,7 @@ import {
   Phone,
   RefreshCw,
   Search,
+  ShieldCheck,
   Users,
   X,
 } from 'lucide-react';
@@ -925,7 +926,7 @@ const pilotMilestones = {
   plusOne: { label: '+1s', Icon: Home },
   disclosures: { label: 'Disclosures', Icon: ClipboardCheck },
   pendingStp: { label: 'Pending STP', Icon: FileText },
-  processing: { label: 'Submitted to Processing', Icon: CheckCircle2 },
+  processing: { label: 'Submitted to Processing', Icon: ShieldCheck },
   fundings: { label: 'Fundings', Icon: CircleDollarSign },
 };
 
@@ -936,21 +937,30 @@ function PilotBucketHeading({ stage, report, matches }: {
   const metrics = report.boardMetrics[stage];
   const count = report.totals[stage];
   const shown = report.bucketRows[stage].length;
+  const volume = formatCurrency(metrics.volumeTotal);
+  const revenue = 'revenueTotal' in metrics ? formatCurrency(metrics.revenueTotal) : null;
+  const longAmounts = revenue !== null && volume.length + revenue.length > 20;
+  // The same loan can appear in multiple stages. Compare counts without adding them.
+  const largest = Math.max(...Object.values(report.totals));
+  const comparison = largest
+    ? `${formatNumber(count)} ${count === 1 ? 'unit' : 'units'} in ${label}. The longest bar represents ${formatNumber(largest)} ${largest === 1 ? 'unit' : 'units'}.`
+    : 'All five stages have zero units.';
   return (
-    <header className={board.bucketHeading}>
+    <header className={board.bucketHeading} data-long-amounts={longAmounts || undefined}>
       <div>
-        <span><Icon size={17} aria-hidden /></span>
+        <span className={board.stageIcon} aria-hidden="true"><Icon size={20} strokeWidth={1.85} /></span>
         <h3>{label}</h3>
         <span className={board.unitCount} title={stage === 'pendingStp' ? 'All outstanding Pending STP loans' : 'Total in date range'}>
           <strong>{formatNumber(count)}</strong> {count === 1 ? 'Unit' : 'Units'}
         </span>
       </div>
       <dl>
-        <div><dt>Volume</dt><dd>{formatCurrency(metrics.volumeTotal)}</dd></div>
-        {'revenueTotal' in metrics && (
-          <div><dt>Revenue</dt><dd>{formatCurrency(metrics.revenueTotal)}</dd></div>
-        )}
+        <div><dt>Volume</dt><dd>{volume}</dd></div>
+        {revenue !== null && <div><dt>Revenue</dt><dd>{revenue}</dd></div>}
       </dl>
+      <span className={board.unitScale} role="img" aria-label={comparison} title={comparison}>
+        <span style={{ width: `${largest ? (count / largest) * 100 : 0}%` }} />
+      </span>
       {matches !== null
         ? <p>{formatNumber(matches)} {matches === 1 ? 'match' : 'matches'} in {formatNumber(shown)} shown</p>
         : shown < count && <p>Showing the latest {formatNumber(shown)}</p>}

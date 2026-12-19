@@ -61,14 +61,13 @@
 .content { position: relative; container: milestones / inline-size; }
 /* One continuous stage band above five independently scrolling loan lists. */
 .columns {
-  --sky: color-mix(in srgb, var(--bisu-blue) 5%, white);
   display: grid;
   grid-template-columns: repeat(5, minmax(0,1fr));
   border: 1px solid var(--line);
   border-radius: 15px;
   overflow: hidden;
-  background: white;
-  box-shadow: 0 3px 10px #142e5009;
+  background: #d8e3ed;
+  box-shadow: 0 2px 4px #142e5006, 0 8px 22px #142e5009;
 }
 .column {
   --gutter: clamp(14px, 1.25cqw, 23px);
@@ -78,8 +77,9 @@
   font-variant-numeric: tabular-nums;
 }
 @supports (grid-template-rows: subgrid) {
-  /* Keep the start of each list aligned when a title wraps or only one list is capped. */
-  .column { display: grid; grid-row: span 2; grid-template-rows: subgrid; }
+  /* Share title, totals, comparison, search note and client rows across stages. */
+  .column { display: grid; grid-row: span 5; grid-template-rows: subgrid; }
+  .bucketHeading { display: grid; grid-row: span 4; grid-template-rows: subgrid; grid-template-columns: minmax(0, 1fr); }
 }
 .column[data-stage="plusOne"], .loanDialog[data-milestone="plusOne"]     { --stage: #16b478;          --phase: -6s; --accent: #0a7565; --wash: #e5f6f0; }
 .column[data-stage="disclosures"], .loanDialog[data-milestone="disclosures"] { --stage: var(--bisu-blue); --phase: -4s; --accent: #285fb4; --wash: #e9f2ff; }
@@ -89,63 +89,115 @@
 .bucketHeading {
   --tip: 12px;
   --notch: 12px;
+  --edge: color-mix(in srgb, var(--stage) 75%, var(--accent));
   position: relative;
   overflow: clip;
   isolation: isolate;
   margin-right: calc(-1 * var(--tip));
-  padding: 13px calc(var(--gutter) + var(--tip)) 16px var(--gutter);
-  color: #164b71;
-  background: color-mix(in srgb, var(--stage) 13%, var(--sky));
+  padding: 11px calc(var(--gutter) + var(--tip)) 0 var(--gutter);
+  background:
+    linear-gradient(90deg, var(--edge), var(--stage)) top / 100% 3px no-repeat,
+    radial-gradient(ellipse at 90% 0, color-mix(in srgb, var(--stage) 10%, transparent), transparent 75%),
+    linear-gradient(160deg, white, color-mix(in srgb, var(--stage) 4%, white));
+  box-shadow: inset 0 -1px 0 var(--line);
   clip-path: polygon(0 0, calc(100% - var(--tip)) 0, 100% 50%,
     calc(100% - var(--tip)) 100%, 0 100%, var(--notch) 50%);
 }
 .column:first-child .bucketHeading { --notch: 0px; }
 .column:last-child .bucketHeading { --tip: 0px; }
-.column + .column .bucketHeading { margin-left: 2px; padding-left: calc(var(--gutter) + 8px); }
-/* The wave travels one stage every two seconds. Only the tint moves. */
+.column + .column .bucketHeading { margin-left: 1.5px; padding-left: calc(var(--gutter) + 6px); }
+/* A single glint travels along the colored edge. The data stays still. */
 @media (prefers-reduced-motion: no-preference) {
   .bucketHeading::before {
     content: '';
     position: absolute;
-    inset: 0 auto 0 0;
-    width: 400%;
-    z-index: -1;
-    pointer-events: none;
-    background: linear-gradient(90deg, transparent, var(--stage), transparent);
-    opacity: .16;
+    inset: 0;
+    height: 3px;
+    background: linear-gradient(100deg, transparent 5%, #ffffffa8 50%, transparent 95%);
     animation: stageFlow 10s linear var(--phase) infinite;
   }
   @keyframes stageFlow {
-    from { transform: translateX(-100%); }
-    to { transform: translateX(25%); }
+    from { transform: translateX(-400%); }
+    to { transform: translateX(100%); }
   }
 }
-.bucketHeading > div { gap: 8px; min-height: 42px; }
-.bucketHeading h3 { font-size: clamp(14px, 1.04cqw, 17px); font-weight: 630; line-height: 1.22; letter-spacing: -.018em; }
-.bucketHeading > div > span { flex: none; color: var(--accent); }
-.bucketHeading > div > span svg { width: 19px; height: 19px; }
+.bucketHeading > div { min-height: 42px; gap: 10px; }
+.stageIcon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 36px;
+  height: 36px;
+  border-radius: 11px;
+  background: var(--wash);
+  color: var(--accent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 12%, transparent), 0 2px 3px #122f5010;
+}
+.column[data-stage="plusOne"] .stageIcon { background: #e0f8f0; color: #008969; }
+.column[data-stage="disclosures"] .stageIcon { background: #eaf1ff; color: #245fdf; }
+.column[data-stage="processing"] .stageIcon { background: #f0ebff; color: #7241da; }
+.column[data-stage="fundings"] .stageIcon { background: #fef3c7; color: #b45309; }
+.bucketHeading h3 {
+  font-size: clamp(15px, 1.04cqw, 18px);
+  font-weight: 660;
+  line-height: 1.15;
+  letter-spacing: -.03em;
+  text-wrap: balance;
+}
 .unitCount {
+  flex: none;
   display: inline-flex;
   align-items: baseline;
   gap: 5px;
   margin-left: auto;
-  padding: 5px 10px;
-  border-radius: 9px;
-  background: #ffffffbf;
-  box-shadow: inset 0 0 0 1px #ffffff80;
   white-space: nowrap;
   font-size: 13px;
-  line-height: 1.2;
+  line-height: 1;
+  color: var(--accent);
   font-weight: 580;
 }
-.unitCount strong { font-size: 16px; font-weight: 710; letter-spacing: -.02em; }
-.bucketHeading dl { display: flex; flex-wrap: wrap; gap: 7px 18px; margin-top: 12px; }
-.bucketHeading dl div { display: grid; gap: 3px; min-width: 0; }
-.bucketHeading dt { color: #304f6c; font-size: 12px; letter-spacing: .06em; font-weight: 650; text-transform: uppercase; }
-.bucketHeading dd { margin: 0; font-size: clamp(19px, 1.5cqw, 28px); line-height: 1.2; letter-spacing: -.035em; font-weight: 680; overflow-wrap: anywhere; }
-.bucketHeading dl div + div dd { font-weight: 600; color: #2c506e; }
-.bucketHeading p { margin-top: 8px; font-size: 13px; color: #375878; }
+.unitCount strong { font-size: 23px; font-weight: 720; letter-spacing: -.045em; }
+.bucketHeading dl {
+  --figure: clamp(22px, 1.62cqw, 30px);
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-content: start;
+  gap: 4px 10px;
+  margin-top: 6px;
+}
+.bucketHeading dl div { min-width: 0; }
+.bucketHeading dt { font-size: 12px; line-height: 16px; font-weight: 610; letter-spacing: .035em; color: #4c627a; }
+.bucketHeading dd {
+  margin: 2px 0 0;
+  font-size: var(--figure);
+  line-height: calc(var(--figure) + 4px);
+  letter-spacing: -.05em;
+  font-weight: 690;
+  overflow-wrap: anywhere;
+}
+.bucketHeading dl div + div { text-align: right; }
+.bucketHeading dl div + div dd {
+  font-size: calc(var(--figure) * .76);
+  position: relative;
+  top: calc(var(--figure) * .08);
+  font-weight: 610;
+  letter-spacing: -.035em;
+  color: #344c68;
+}
+.unitScale {
+  display: block;
+  height: 4px;
+  padding-block: 9px 10px;
+  box-sizing: content-box;
+  background: #dde6ef;
+  background-clip: content-box;
+  mask: repeating-linear-gradient(90deg, black 0 calc(4% - 2px), transparent calc(4% - 2px) 4%);
+}
+.unitScale span { display: block; height: 100%; background: var(--edge); }
+.bucketHeading p { font-size: 13px; line-height: 18px; margin: -3px 0 10px; color: #375878; }
 .clients {
+  background: white;
   flex: 1;
   min-height: 265px;
   max-height: clamp(410px,55vh,680px);
@@ -338,35 +390,43 @@
   .loanBody { overflow: visible; }
 }
 
+@container milestones (max-width: 1520px) {
+  .bucketHeading > div { gap: 7px; min-height: 38px; }
+  .stageIcon { width: 29px; height: 29px; border-radius: 9px; }
+  .stageIcon svg { width: 17px; height: 17px; }
+  .unitCount { flex-direction: column; align-items: center; font-size: 12px; gap: 2px; }
+  .unitCount strong { font-size: 19px; }
+}
+@container milestones (width > 1330px) or (340px < width <= 960px) {
+  /* Keep high-volume reports aligned without rounding either dollar amount. */
+  .columns:has([data-long-amounts]) .bucketHeading dl { --figure: clamp(18px, 1.34cqw, 30px); }
+}
+@container milestones (max-width: 340px) or (960px < width <= 1330px) {
+  .bucketHeading dl { flex-direction: column; margin-top: 5px; }
+  .bucketHeading dl div + div { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 7px; }
+  .bucketHeading dl div + div dt { font-size: 13px; letter-spacing: normal; }
+  .bucketHeading dl div + div dd { position: static; margin: 0; font-size: 16px; line-height: 19px; letter-spacing: -.02em; }
+  .unitScale { padding-block: 8px 9px; }
+}
+@container milestones (960px < width <= 1110px) {
+  .bucketHeading > div { gap: 5px; }
+  .bucketHeading h3 { font-size: 14px; }
+  .stageIcon { width: 25px; height: 25px; border-radius: 7px; }
+  .stageIcon svg { width: 15px; height: 15px; }
+  .unitCount strong { font-size: 16px; }
+}
 @container milestones (max-width: 1220px) {
   .column { --gutter: 12px; }
-  .bucketHeading { padding-block: 10px 13px; }
-  .bucketHeading > div { gap: 6px; min-height: 39px; }
-  .bucketHeading h3 { font-size: 13.5px; }
-  .bucketHeading > div > span svg { width: 16px; height: 16px; }
-  .unitCount { font-size: 12px; padding: 4px 7px; gap: 4px; }
-  .unitCount strong { font-size: 14px; }
-  .bucketHeading dl { margin-top: 6px; }
+  .bucketHeading { padding-top: 9px; }
   .identity { gap: 7px; }
   .avatar { width: 29px; height: 29px; font-size: 11px; }
   .identity strong { font-size: 13.5px; }
   .values span { font-size: 11px; }
   .client { padding-block: 12px; }
 }
-@container milestones (max-width: 1450px) {
-  .bucketHeading dl { flex-direction: column; }
-  .bucketHeading dl div + div { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 7px; }
-  .bucketHeading dl div + div dt { font-size: 14px; font-weight: 580; letter-spacing: normal; text-transform: none; }
-  .bucketHeading dl div + div dd { font-size: 16px; font-weight: 680; letter-spacing: -.015em; }
-}
-@container milestones (max-width: 320px) or (960px < width <= 1370px) {
-  .unitCount { flex-direction: column; align-items: center; gap: 0; padding: 3px 6px; }
-}
 @container milestones (max-width: 960px) {
   .columns { grid-template-columns: repeat(5,clamp(224px,78cqw,295px)); overflow-x: auto; scroll-snap-type: x proximity; scrollbar-width: thin; }
   .column { scroll-snap-align: start; --gutter: 15px; }
-  .bucketHeading h3 { font-size: 15px; }
-  .bucketHeading dl div:first-child dd { font-size: 23px; }
   .identity strong { font-size: 14px; }
 }
 @media (max-width: 730px) {
