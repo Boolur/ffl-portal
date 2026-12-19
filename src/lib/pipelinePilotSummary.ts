@@ -24,7 +24,7 @@ function ranked(counts: Map<string, number>) {
 }
 
 /** The caller supplies the filtered grid rows, including those outside the viewport. */
-export function summarizePilotPipeline(rows: readonly ProcessingPipelineRow[], now: Date) {
+export function summarizePilotPipeline(rows: readonly ProcessingPipelineRow[], now: Date, includeVolume = true) {
   const stages = new Map<string, number>();
   const types = new Map<string, number>();
   const ages = ageBands.map(label => ({ label, count: 0 }));
@@ -44,7 +44,7 @@ export function summarizePilotPipeline(rows: readonly ProcessingPipelineRow[], n
     stages.set(stage, (stages.get(stage) ?? 0) + 1);
     types.set(type, (types.get(type) ?? 0) + 1);
 
-    const amount = row.loan.amount;
+    const amount = includeVolume ? row.loan.amount : 0;
     if (!ariveFieldMissing(sync, 'loanAmount') && Number.isFinite(amount) && amount > 0) {
       totalCents += Math.round(amount * 100);
       loansWithAmount++;

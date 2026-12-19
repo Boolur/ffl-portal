@@ -55,7 +55,7 @@ const render = () => renderToStaticMarkup(<PipelinePage initialReport={report} s
 
 beforeEach(() => { loading.report = false; loading.deferredSearch = null; });
 
-describe('Pre-Processing Pilot board', () => {
+describe('Pre-Processing board', () => {
   const stages = ['+1s', 'Disclosures', 'Pending STP', 'Submitted to Processing', 'Fundings'];
   function client(milestone: PipelineMilestoneRow['milestone'], borrowerName: string, loanNumber: string) {
     return [{ ...borrower, id: milestone, loanId: milestone, milestone, milestoneLabel: milestone, borrowerName, loanNumber }];
@@ -74,12 +74,12 @@ describe('Pre-Processing Pilot board', () => {
     },
   };
   const renderPilot = () => renderToStaticMarkup(
-    <PipelinePage initialReport={fullReport} submissionConfig={null} pilotDesign={true} />,
+    <PipelinePage initialReport={fullReport} submissionConfig={null} pilotMode />,
   );
 
   it('keeps all five stages, borrower cards, date and officer controls, and alternate boards', () => {
     const html = renderPilot();
-    expect(html).toContain('data-pipeline-board="pilot"');
+    expect(html).toContain('data-pipeline-board="pre-processing"');
     for (const stage of stages) expect(html).toContain('>' + stage + '<');
     for (const [row] of Object.values(fullReport.bucketRows)) {
       expect(html).toContain(row.borrowerName);
@@ -110,7 +110,7 @@ describe('Pre-Processing Pilot board', () => {
   it('labels each full stage count once and keeps search matches separate', () => {
     loading.deferredSearch = 'jules';
     const html = renderToStaticMarkup(
-      <PipelinePage pilotDesign submissionConfig={null} initialReport={{
+      <PipelinePage submissionConfig={null} initialReport={{
         ...fullReport,
         totals: { plusOne: 1, disclosures: 1234, pendingStp: 10, processing: 7, fundings: 0 },
         bucketRows: { ...fullReport.bucketRows, fundings: [] },
@@ -131,9 +131,9 @@ describe('Pre-Processing Pilot board', () => {
     expect(headers.map(header => header.includes('<dt>Revenue</dt>'))).toEqual([true, false, false, true, true]);
   });
 
-  it('preserves full dollar figures in the Pilot headers', () => {
+  it('preserves full dollar figures in the stage headers', () => {
     const html = renderToStaticMarkup(
-      <PipelinePage pilotDesign submissionConfig={null} initialReport={{
+      <PipelinePage submissionConfig={null} initialReport={{
         ...fullReport,
         boardMetrics: {
           ...fullReport.boardMetrics,
@@ -152,7 +152,7 @@ describe('Pre-Processing Pilot board', () => {
       bucketRows: { ...report.bucketRows, plusOne: [] },
       boardMetrics: { ...report.boardMetrics, plusOne: { volumeTotal: 0, revenueTotal: 0 } },
     };
-    const html = renderToStaticMarkup(<PipelinePage pilotDesign submissionConfig={null} initialReport={empty} />);
+    const html = renderToStaticMarkup(<PipelinePage submissionConfig={null} initialReport={empty} />);
     expect(html.match(/<strong>0<\/strong> Units/g)).toHaveLength(5);
     expect(html.match(/<\/dl><\/header>/g)).toHaveLength(5);
   });
@@ -166,27 +166,27 @@ describe('Pre-Processing Pilot board', () => {
     for (const stage of stages) expect(html).toContain('>' + stage + '<');
   });
 
-  it('omits the activity table only on Pilot and keeps the shared-loan notice', () => {
+  it.each([false, true])('keeps activity off the board with pilotMode=%s and keeps the shared-loan notice', (pilotMode) => {
     const withActivity = { ...fullReport, recentRows: client('processing', 'Recent Example', '60006') };
-    const pilot = renderToStaticMarkup(<PipelinePage initialReport={withActivity} submissionConfig={null} pilotDesign />);
-    expect(pilot).not.toContain('Recent Pipeline Activity');
-    expect(pilot).not.toContain('Recent Example');
-    expect(pilot).toContain('Shared loans appear for both assigned loan officers.');
-    expect(renderPilot()).not.toContain('No pipeline activity in this range yet.');
-
-    const standard = renderToStaticMarkup(<PipelinePage initialReport={withActivity} submissionConfig={null} />);
-    expect(standard).toContain('Recent Pipeline Activity');
-    expect(standard).toContain('Open details for Recent Example');
+    const html = renderToStaticMarkup(<PipelinePage initialReport={withActivity} submissionConfig={null} pilotMode={pilotMode} />);
+    expect(html).not.toContain('Recent Pipeline Activity');
+    expect(html).not.toContain('Recent Example');
+    expect(html).toContain('Shared loans appear for both assigned loan officers.');
+    expect(html).toContain('data-pipeline-board="pre-processing"');
+    expect(html.match(/View pipeline report for /g)).toHaveLength(5);
+    for (const stage of stages) expect(html).toContain('>' + stage + '<');
   });
 
-  it('leaves the standard board unchanged when the Pilot prop is absent or false', () => {
+  it('renders the full board without Pilot when the mode is absent or false', () => {
     const normal = render();
-    expect(normal).not.toContain('data-pipeline-board="pilot"');
-    expect(normal).not.toContain('pre-pipeline-overview');
-    expect(normal).not.toContain('Pilot · Live records');
+    expect(normal).toContain('pre-pipeline-overview');
+    expect(normal).toContain('Live records');
+    expect(normal).not.toContain('Pilot ·');
+    expect(normal).not.toContain('/pilot/submission');
     expect(normal).not.toContain('All loan officers');
+    expect(normal).not.toContain('No pipeline activity in this range yet.');
     expect(normal).toBe(renderToStaticMarkup(
-      <PipelinePage initialReport={report} submissionConfig={null} pilotDesign={false} />,
+      <PipelinePage initialReport={report} submissionConfig={null} pilotMode={false} />,
     ));
   });
 });
@@ -211,7 +211,7 @@ describe('Pipeline loan details', () => {
   function details(row: PipelineMilestoneRow, overrides: Partial<React.ComponentProps<typeof ClientDetailsModal>> = {}) {
     return renderToStaticMarkup(
       <ClientDetailsModal
-        livePilot row={row} signal={row.updateSignal} shortcutLoading={null}
+        row={row} signal={row.updateSignal} shortcutLoading={null}
         onClose={vi.fn()} onActionPendingStp={vi.fn()} onReviewUpdate={vi.fn()} onSubmissionShortcut={vi.fn()}
         {...overrides}
       />,
@@ -267,14 +267,12 @@ describe('Pipeline loan details', () => {
     expect(html).not.toContain('Submit for Processing');
   });
 
-  it('leaves the regular popup in its original order outside Pilot', () => {
-    const html = details(taskRow, { livePilot: false });
-    expect(html).not.toContain('Loan actions');
-    expect(html).not.toContain('Live record');
-    expect(html).toContain('Core details currently captured in the portal.');
-    expect(html.indexOf('Review Task')).toBeGreaterThan(html.indexOf('Sample task note'));
-    expect(html).toContain('Submit for Disclosures');
-    expect(html).toContain('Submit for Processing');
+  it('does not grant a submission action when both shortcuts are disabled for the loan', () => {
+    const html = details({ ...taskRow, availableSubmissions: { disclosures: false, processing: false } });
+    expect(html).toContain('Review Task');
+    expect(html).not.toContain('Submit for Disclosures');
+    expect(html).not.toContain('Submit for Processing');
+    expect(html).not.toContain('Submissions create real tasks');
   });
 });
 
@@ -282,7 +280,7 @@ describe('Pre-Processing loading feedback', () => {
   it('renders ready cards immediately without an artificial search loading state', () => {
     const html = render();
     expect(html).toContain('Mindy Example');
-    expect(html).toContain('1 visible client');
+    expect(html).toContain('1 visible card');
     expect(html).not.toContain('Filtering clients');
     expect(html).not.toContain('Loading...');
   });

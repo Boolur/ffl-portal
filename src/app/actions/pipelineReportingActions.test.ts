@@ -3,7 +3,6 @@ import { TaskKind, UserRole } from '@prisma/client';
 
 const mocks = vi.hoisted(() => ({
   session: vi.fn(),
-  pilot: vi.fn(() => false),
   task: { findMany: vi.fn(), count: vi.fn() },
   payrollCompRequest: { findMany: vi.fn(), count: vi.fn() },
   user: { findMany: vi.fn(), findUnique: vi.fn() },
@@ -13,7 +12,6 @@ const mocks = vi.hoisted(() => ({
 vi.mock('next/cache', () => ({ unstable_noStore: vi.fn() }));
 vi.mock('next-auth', () => ({ getServerSession: mocks.session }));
 vi.mock('@/lib/auth', () => ({ authOptions: {} }));
-vi.mock('@/lib/ariveSyncState', () => ({ canReadPilotPipeline: mocks.pilot }));
 vi.mock('@/lib/prisma', () => ({ prisma: { ...mocks, $queryRaw: mocks.raw } }));
 vi.mock('@/lib/adminTiers', () => ({ isAdmin: (role: string) => role.startsWith('ADMIN') }));
 vi.mock('@/lib/pipelinePilot', () => ({ canAccessPipelinePortal: () => true }));
@@ -52,7 +50,6 @@ const loanNumberKeys = ['arriveLoanNumber', 'ariveLoanNumber', 'arriveNumber', '
 
 beforeEach(() => {
   vi.clearAllMocks();
-  mocks.pilot.mockReturnValue(false);
   candidates = [];
   period = [];
   processed = [];
@@ -92,12 +89,41 @@ beforeEach(() => {
 const filters = { preset: 'custom' as const, startDate: '2026-11-01', endDate: '2026-11-06' };
 
 describe('Pre-Processing report scope', () => {
-  it('does not return the extra report outside Pilot', async () => {
-    expect(await getPipelineReport(filters)).not.toHaveProperty('preProcessing');
+  it.each([UserRole.LOA, UserRole.MANAGER, UserRole.ADMIN_III])('returns the report for %s without reading Pilot preferences', async role => {
+    mocks.session.mockResolvedValue({ user: { id: 'leader', role } });
+    const report = await getPipelineReport(filters);
+    expect(report.preProcessing?.summary.count).toBe(0);
+    expect(mocks.user.findUnique).not.toHaveBeenCalled();
+    expect(mocks.payrollCompRequest.count.mock.calls[0][0].where).toMatchObject({ status: 'PAID', OR: expect.any(Array) });
+  });
+
+  it.each([UserRole.LOAN_OFFICER, UserRole.MANAGER])('retains the officer scope and date conditions for %s funding counts, cards and trends', async role => {
+    const isOfficer = role === UserRole.LOAN_OFFICER;
+    mocks.session.mockResolvedValue({ user: { id: isOfficer ? 'officer' : 'leader', role } });
+    const report = await getPipelineReport({ ...filters, loanOfficerId: isOfficer ? 'other' : 'officer' });
+    expect(report.filters.loanOfficerId).toBe('officer');
+    const scope = { OR: [
+      { loanOfficerId: 'officer' },
+      { loan: { OR: [
+        { loanOfficerId: 'officer' }, { secondaryLoanOfficerId: 'officer' }, { visibilitySubmitterUserId: 'officer' },
+      ] } },
+    ] };
+    const [count] = mocks.payrollCompRequest.count.mock.calls;
+    const [cards, trend] = mocks.payrollCompRequest.findMany.mock.calls;
+    for (const [query] of [count, cards, trend]) {
+      expect(query.where.AND).toEqual([scope, { status: 'PAID', OR: [
+        { paidAt: { gte: expect.any(Date), lte: expect.any(Date) } },
+        { paidAt: null, submittedAt: { gte: expect.any(Date), lte: expect.any(Date) } },
+      ] }]);
+    }
+    if (isOfficer) {
+      expect(mocks.user.findUnique).toHaveBeenCalledWith({
+        where: { id: 'officer' }, select: { loDisclosureSubmissionEnabled: true, loQcSubmissionEnabled: true },
+      });
+    }
   });
 
   it('counts scoped loans before the 100-card limit, including outstanding historical +1s once', async () => {
-    mocks.pilot.mockReturnValue(true);
     period = Array.from({ length: 103 }, (_, i) => task('current-' + i));
     candidates = [...period.slice(0, 2), task('older')];
     mocks.task.count.mockResolvedValueOnce(period.length);
@@ -108,7 +134,7 @@ describe('Pre-Processing report scope', () => {
     });
   });
 
-  it('uses principal for Pilot volume while keeping funding revenue on the board', async () => {
+  it('uses principal for Pre-Processing volume while keeping funding revenue on the board', async () => {
     const { loan } = task('loan-1');
     mocks.payrollCompRequest.count.mockResolvedValue(1);
     mocks.payrollCompRequest.findMany.mockResolvedValue([{
@@ -116,18 +142,21 @@ describe('Pre-Processing report scope', () => {
       loanOfficer: loan.loanOfficer, loanType: 'VA', status: 'PAID', expectedRevenue: 2300,
       submittedAt: new Date('2026-11-03T12:00:00Z'),
     }]);
-    const regular = await getPipelineReport(filters);
-    expect(regular.bucketRows.fundings[0]).not.toHaveProperty('principalAmount');
-    mocks.pilot.mockReturnValue(true);
-    const pilot = await getPipelineReport(filters);
-    expect(pilot.bucketRows.fundings[0]).toMatchObject({ amount: 2300, principalAmount: 100_000 });
-    expect(pilot.preProcessing?.summary).toMatchObject({
+    const report = await getPipelineReport(filters);
+    expect(report.bucketRows.fundings[0]).toMatchObject({ amount: 2300, principalAmount: 100_000 });
+    expect(report.preProcessing?.summary).toMatchObject({
       count: 1, totalVolume: 100_000, types: [{ label: 'VA', count: 1 }],
     });
+
+    for (const activeRole of [UserRole.PROCESSOR_JR, UserRole.PROCESSOR_SR, UserRole.PROCESSING_MANAGER]) {
+      mocks.session.mockResolvedValue({ user: { id: 'officer', role: UserRole.LOAN_OFFICER, activeRole } });
+      const processingOnly = await getPipelineReport(filters);
+      expect(processingOnly).not.toHaveProperty('preProcessing');
+      expect(processingOnly.bucketRows.fundings[0]).not.toHaveProperty('principalAmount');
+    }
   });
 
   it('marks a report with missing detail rows as partial', async () => {
-    mocks.pilot.mockReturnValue(true);
     mocks.task.count.mockResolvedValueOnce(5001);
     expect((await getPipelineReport(filters)).preProcessing?.partial).toBe(true);
   });

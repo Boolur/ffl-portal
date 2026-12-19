@@ -9,6 +9,7 @@ import {
 import type { ProcessingPipelineRow } from '@/app/actions/processingPipelineActions';
 import type { UserRole } from '@prisma/client';
 import { isAdminIII } from '@/lib/adminTiers';
+import { isPilotLeadershipRole } from '../../lib/pilotLeadership';
 import { summarizePilotPipeline, type PipelinePilotSummary as Summary } from '@/lib/pipelinePilotSummary';
 import type { PipelineReport } from '@/app/actions/pipelineReportingActions';
 import { summarizePreProcessing, type PreProcessingSummary } from '../../lib/preProcessingSummary';
@@ -17,6 +18,8 @@ import styles from './PipelinePilot.module.css';
 
 type Props = {
   role: UserRole;
+  pilotMode: boolean;
+  canEdit: boolean;
   rows: ProcessingPipelineRow[];
   now: Date;
   viewName: string;
@@ -208,17 +211,22 @@ function ReportDialog({ card, data, viewName, onClose }: {
   );
 }
 
-export function PipelinePilotHeader({ role, rows, now, viewName, ready, failed, updating }: Props) {
+export function PipelinePilotHeader({ role, rows, now, viewName, ready, failed, updating, pilotMode, canEdit }: Props) {
   const visibility = usePipelineReportVisibility();
   const [expanded] = visibility;
   // Partial batches and the previous sheet must never look like a complete report.
-  const data = useMemo(() => ready && expanded ? summarizePilotPipeline(rows, now) : null, [ready, expanded, rows, now]);
+  // Jr and Sr Processor layouts exclude loan amounts, including aggregate views.
+  const showVolume = role !== 'PROCESSOR_JR' && role !== 'PROCESSOR_SR';
+  const data = useMemo(() => ready && expanded ? summarizePilotPipeline(rows, now, showVolume) : null,
+    [ready, expanded, rows, now, showVolume]);
   const count = ready ? loans(rows.length) : failed ? 'Report unavailable' : 'Loading loans…';
   return <ReportHeader role={role} data={data} viewName={viewName} visibility={visibility}
+    pilotMode={pilotMode} canEdit={canEdit} showVolume={showVolume}
     count={count} failed={failed} ready={ready} updating={updating} />;
 }
 
-export function PreProcessingPilotHeader({ role, report, matches, failed, updating }: {
+export function PreProcessingPilotHeader({ role, report, matches, failed, updating, pilotMode }: {
+  pilotMode: boolean;
   role: UserRole; report: PipelineReport; matches: PipelineReport['bucketRows'] | null;
   failed: boolean; updating: boolean;
 }) {
@@ -233,28 +241,33 @@ export function PreProcessingPilotHeader({ role, report, matches, failed, updati
     .some(([stage, rows]) => rows.length < report.totals[stage as keyof PipelineReport['totals']]);
   const partial = Boolean(saved?.partial || limited);
   const view = matches ? 'Pre-Processing search' : 'Pre-Processing';
-  return <ReportHeader pre role={role} data={data} visibility={visibility} viewName={view + (partial ? ' · Loaded records only' : '')}
+  return <ReportHeader pre pilotMode={pilotMode} role={role} data={data} visibility={visibility} viewName={view + (partial ? ' · Loaded records only' : '')}
     count={loans(data.count)} failed={failed} ready updating={updating} partial={partial} />;
 }
 
-function ReportHeader({ role, data, viewName, visibility, count, ready, failed, updating, pre = false, partial }: {
+function ReportHeader({ role, data, viewName, visibility, count, ready, failed, updating, pre = false,
+  partial, pilotMode, canEdit = false, showVolume = true }: {
   data: Data | null; visibility: ReturnType<typeof usePipelineReportVisibility>; count: string;
-  pre?: boolean; partial?: boolean;
+  pre?: boolean; partial?: boolean; pilotMode: boolean; canEdit?: boolean; showVolume?: boolean;
 } & Pick<Props, 'role' | 'viewName' | 'ready' | 'failed' | 'updating'>) {
   const [expanded, setExpanded] = visibility;
   const [open, setOpen] = useState<Card | null>(null);
   // Both phases remain mounted in the workspace, including the hidden report.
   const prefix = pre ? 'pre-pipeline-' : 'pipeline-';
-  const cards = pre ? preCards : processingCards;
+  const cards = pre ? preCards : showVolume ? processingCards : processingCards.filter(card => card.id !== 'volume');
+  const accessLabel = pre ? 'Live records' : !canEdit ? 'Read only'
+    : role === 'LOAN_OFFICER' ? 'Eligible loans editable' : 'Autosave on';
   return (
     <header className={styles.header}>
       <div className={styles.heading}>
         <h1>Pipeline</h1>
         <span className={styles.count} aria-live="polite">{count}{ready && (failed ? ' · Last loaded' : updating ? ' · Updating' : '')}</span>
-        <span className={styles.pilot} data-live={pre || undefined}><FlaskConical size={14} />{pre ? 'Pilot · Live records' : 'Pilot · Read only'}</span>
+        <span className={styles.pilot} data-live={pre || undefined}>
+          {pilotMode && <><FlaskConical size={14} />Pilot · </>}{accessLabel}
+        </span>
         <div className={styles.actions}>
-          {isAdminIII(role) && <Link href="/admin/arive"><Settings2 size={15} />Arive integration settings</Link>}
-          {role !== 'LOAN_OFFICER' && <Link href="/pilot/submission"><UserRound size={15} />Act as Loan Officer</Link>}
+          {pilotMode && isAdminIII(role) && <Link href="/admin/arive"><Settings2 size={15} />Arive integration settings</Link>}
+          {pilotMode && isPilotLeadershipRole(role) && <Link href="/pilot/submission"><UserRound size={15} />Act as Loan Officer</Link>}
           <button type="button" aria-expanded={expanded} aria-controls={prefix + 'overview'} onClick={() => setExpanded(!expanded)}>
             <ChartNoAxesColumn size={16} /> Pipeline Report <ChevronDown size={15} />
           </button>
@@ -262,7 +275,7 @@ function ReportHeader({ role, data, viewName, visibility, count, ready, failed, 
       </div>
       <div id={prefix + 'overview'} hidden={!expanded}>
         {expanded && data ? (
-          <div className={styles.cards} role="group" aria-label={'Loan report for ' + viewName}>
+          <div className={styles.cards} data-count={cards.length} role="group" aria-label={'Loan report for ' + viewName}>
             {cards.map(card => (
               <button type="button" key={card.id} className={styles.card} disabled={!data.count}
                 aria-label={'View pipeline report for ' + card.title} aria-describedby={prefix + 'data-' + card.id}
@@ -278,7 +291,7 @@ function ReportHeader({ role, data, viewName, visibility, count, ready, failed, 
             ))}
           </div>
         ) : !failed && expanded && (
-          <div className={styles.cards} aria-busy="true" aria-label="Loading pipeline report">
+          <div className={styles.cards} data-count={cards.length} aria-busy="true" aria-label="Loading pipeline report">
             {cards.map(card => <div className={styles.card} key={card.id}>
               <span className={styles.cardTitle}><card.icon size={17} />{card.title}</span><span className={styles.placeholder} />
             </div>)}

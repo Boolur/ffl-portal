@@ -49,6 +49,11 @@ describe('Pilot Pipeline summary', () => {
     expect(JSON.stringify(result)).not.toContain('Hidden example');
   });
 
+  it('omits amounts for roles without volume access', () => {
+    const stats = summarizePilotPipeline([row({}, 987654)], now, false);
+    expect(stats).toMatchObject({ count: 1, loansWithAmount: 0, totalVolume: null, averageAmount: null });
+  });
+
   it('excludes missing, nonpositive and invalid values from both volume and average', () => {
     const result = summarizePilotPipeline([
       row({}, 100000.01), row({}, 80000.02), row({}, 0), row({}, -1), row({}, NaN),

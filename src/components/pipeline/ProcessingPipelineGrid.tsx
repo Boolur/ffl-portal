@@ -8,7 +8,7 @@ import {
   useRef,
   useState,
 } from 'react';
-import type { ReactNode } from 'react';
+import type { CSSProperties, ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import {
@@ -29,7 +29,6 @@ import {
   Pencil,
   RefreshCw,
   Search,
-  SlidersHorizontal,
   Users2,
   X,
 } from 'lucide-react';
@@ -91,6 +90,7 @@ import { ProcessingPipelineLayoutManager } from './ProcessingPipelineLayoutManag
 import { ProcessingPipelineReportsModal } from './ProcessingPipelineReportsModal';
 import { ProcessingFundingDialog } from './ProcessingFundingDialog';
 import { PipelinePilotHeader } from './PipelinePilotHeader';
+import { ProcessingNoteDialog, ProcessingNotePreview, type ProcessingNote } from './ProcessingNotePreview';
 import pilotStyles from './PipelinePilot.module.css';
 import {
   buildDefaultProcessingLayoutConfig,
@@ -110,7 +110,7 @@ type PipelineFilterOptions = Extract<
 
 type Props = {
   cacheScope: string;
-  pilotDesign?: boolean;
+  pilotMode: boolean;
   active: boolean;
   restoredView?: ProcessingPipelineViewSnapshot;
   restoredObservedAt?: number;
@@ -440,6 +440,7 @@ function ResizableHeader({
   return (
     <th
       scope="col"
+      data-field={id}
       style={{ width, minWidth: width, maxWidth: width, left: stickyLeft }}
       className={`group/header border-b border-r border-slate-200 bg-slate-50 px-3 py-3 text-left text-[11px] font-bold uppercase tracking-[0.08em] text-slate-500 ${
         stickyLeft === undefined ? 'relative' : 'relative lg:sticky lg:z-30'
@@ -677,7 +678,7 @@ function parseAuditDetails(details: string | null) {
 
 export function ProcessingPipelineGrid({
   cacheScope, active, restoredView, restoredObservedAt, restoredStale,
-  pilotDesign = false,
+  pilotMode,
   initialData,
   initialLayouts,
   role,
@@ -772,6 +773,7 @@ export function ProcessingPipelineGrid({
   const [borrowerWorkspaceRowId, setBorrowerWorkspaceRowId] =
     useState<string | null>(null);
   const [actionsMenuRow, setActionsMenuRow] = useState<ProcessingPipelineRow | null>(null);
+  const [openNote, setOpenNote] = useState<ProcessingNote | null>(null);
   const [juniorProcessorEditorRowId, setJuniorProcessorEditorRowId] =
     useState<string | null>(null);
   const [seniorProcessorEditorRowId, setSeniorProcessorEditorRowId] =
@@ -1026,7 +1028,7 @@ export function ProcessingPipelineGrid({
     rowRefreshRef.current?.request(nextView);
   };
   savingRowsRef.current = savingRows;
-  const editorOpen = Boolean(borrowerWorkspaceRowId || restructureDialog || rateLockDialogRow || fundingDialogRow || payoffExpirationDialogRow || juniorProcessorEditorRowId || seniorProcessorEditorRowId || layoutManagerOpen || reportsOpen || columnMenu || actionsMenuRow);
+  const editorOpen = Boolean(openNote || borrowerWorkspaceRowId || restructureDialog || rateLockDialogRow || fundingDialogRow || payoffExpirationDialogRow || juniorProcessorEditorRowId || seniorProcessorEditorRowId || layoutManagerOpen || reportsOpen || columnMenu || actionsMenuRow);
   interactionBlockedRef.current = () => !active || document.visibilityState !== 'visible' || savingRowsRef.current.size > 0 || editorOpen || Boolean(document.activeElement?.matches('input, textarea, select, [contenteditable="true"]'));
   flushBackgroundRef.current = () => {
     if (!pendingBackgroundRefreshRef.current || interactionBlockedRef.current() || rowRefreshRef.current?.isBusy()) return;
@@ -1385,14 +1387,10 @@ export function ProcessingPipelineGrid({
   const searchBucketColumn = search.trim() ? currentColumns.find(({ id }) =>
     id === 'borrowerFirstName' || id === 'borrowerLastName' || id === 'borrowerName'
   )?.id : undefined;
-  const tableWidth = currentColumns.reduce(
-    (sum, column) =>
-      sum +
-      (detailsExpanded
-        ? columnWidths[column.id] || column.width
-        : column.width),
-    0,
-  );
+  const columnWidth = (column: (typeof currentColumns)[number]) =>
+    detailsExpanded ? columnWidths[column.id] || column.width : column.width;
+  const tableWidth = currentColumns.reduce((sum, column) => sum + columnWidth(column), 0);
+  const stickyRight = actionsPinnedRight ? columnWidth(currentColumns[currentColumns.length - 1]) : 0;
   const stickyLeftByColumn = new Map<ColumnId, number>();
   let stickyLeft = 0;
   for (const column of currentColumns) {
@@ -1400,9 +1398,7 @@ export function ProcessingPipelineGrid({
       column.id as (typeof STICKY_IDENTITY_COLUMNS)[number],
     )) continue;
     stickyLeftByColumn.set(column.id, stickyLeft);
-    stickyLeft += detailsExpanded
-      ? columnWidths[column.id] || column.width
-      : column.width;
+    stickyLeft += columnWidth(column);
   }
   const rowVirtualizer = useVirtualizer({
     count: visibleRows.length,
@@ -2219,9 +2215,7 @@ export function ProcessingPipelineGrid({
             : id === 'daysInStatus'
               ? 'statusChangedAt'
               : null;
-    const width = detailsExpanded
-      ? columnWidths[id] || column.width
-      : column.width;
+    const width = columnWidth(column);
     return (
       <ResizableHeader
         key={id}
@@ -2267,7 +2261,7 @@ export function ProcessingPipelineGrid({
     if (ariveFieldMissing(row.ariveSync, id) || (row.ariveSync?.enabled && (
       (id === 'daysInStatus' && !row.ariveSync.stageDate) || (id === 'pipelineStatus' && !row.ariveSync.stageLabel)
     ))) {
-      return <td key={id} className={`border-b border-r border-slate-200 text-slate-400 ${cellPadding}`}>—</td>;
+      return <td data-field={id} key={id} className={`border-b border-r border-slate-200 text-slate-400 ${cellPadding}`}>—</td>;
     }
     const searchBucket = id === searchBucketColumn && (
       <span className="mt-1 block w-fit max-w-full truncate rounded-full border border-blue-200 bg-blue-50 px-1.5 py-0.5 font-sans text-[9px] font-bold uppercase tracking-wide text-blue-700">
@@ -2279,7 +2273,7 @@ export function ProcessingPipelineGrid({
     switch (id) {
       case 'dateAssigned':
         return (
-          <td
+          <td data-field={id}
             key={id}
             style={{ left: stickyLeftByColumn.get(id) }}
             className={`truncate border-b border-r border-slate-200 font-medium text-slate-600 lg:sticky lg:z-10 ${cellPadding} ${stickyRowSurfaceTone[row.pipelineStatus]}`}
@@ -2289,7 +2283,7 @@ export function ProcessingPipelineGrid({
         );
       case 'loanNumber':
         return (
-          <td
+          <td data-field={id}
             key={id}
             style={{ left: stickyLeftByColumn.get(id) }}
             className={`border-b border-r border-slate-200 font-mono text-[12px] font-semibold text-slate-700 lg:sticky lg:z-10 ${cellPadding} ${stickyRowSurfaceTone[row.pipelineStatus]}`}
@@ -2300,7 +2294,7 @@ export function ProcessingPipelineGrid({
         );
       case 'loanOfficer':
         return (
-          <td
+          <td data-field={id}
             key={id}
             style={{ left: stickyLeftByColumn.get(id) }}
             className={`truncate border-b border-r border-slate-200 font-semibold text-slate-900 lg:sticky lg:z-10 ${cellPadding} ${stickyRowSurfaceTone[row.pipelineStatus]}`}
@@ -2311,7 +2305,7 @@ export function ProcessingPipelineGrid({
         );
       case 'borrowerFirstName':
         return (
-          <td
+          <td data-field={id}
             key={id}
             style={{ left: stickyLeftByColumn.get(id) }}
             className={`truncate border-b border-r border-slate-200 font-bold text-slate-950 lg:sticky lg:z-10 ${cellPadding} ${stickyRowSurfaceTone[row.pipelineStatus]}`}
@@ -2330,7 +2324,7 @@ export function ProcessingPipelineGrid({
         );
       case 'borrowerLastName':
         return (
-          <td
+          <td data-field={id}
             key={id}
             style={{ left: stickyLeftByColumn.get(id) }}
             className={`truncate border-b border-r border-slate-200 font-bold text-slate-950 lg:sticky lg:z-10 lg:shadow-[1px_0_0_#cbd5e1] ${cellPadding} ${stickyRowSurfaceTone[row.pipelineStatus]}`}
@@ -2349,7 +2343,7 @@ export function ProcessingPipelineGrid({
         );
       case 'borrowerName':
         return (
-          <td
+          <td data-field={id}
             key={id}
             style={{ left: stickyLeftByColumn.get(id) }}
             className={`truncate border-b border-r border-slate-200 font-bold text-slate-950 lg:sticky lg:z-10 lg:shadow-[1px_0_0_#cbd5e1] ${cellPadding} ${stickyRowSurfaceTone[row.pipelineStatus]}`}
@@ -2368,7 +2362,7 @@ export function ProcessingPipelineGrid({
         );
       case 'leadSource':
         return (
-          <td
+          <td data-field={id}
             key={id}
             className={`truncate border-b border-r border-slate-200 ${cellPadding}`}
             title={row.leadSource || undefined}
@@ -2378,7 +2372,7 @@ export function ProcessingPipelineGrid({
         );
       case 'propertyState':
         return (
-          <td key={id} className="border-b border-r border-slate-200 px-1.5 py-1">
+          <td data-field={id} key={id} className="border-b border-r border-slate-200 px-1.5 py-1">
             {sheet === ProcessingPipelineSheet.FUNDING ? (
               <span className="block px-2 py-1.5">{row.propertyState || '—'}</span>
             ) : (
@@ -2388,7 +2382,7 @@ export function ProcessingPipelineGrid({
         );
       case 'lender':
         return sheet === ProcessingPipelineSheet.FUNDING ? (
-          <td
+          <td data-field={id}
             key={id}
             className={`truncate border-b border-r border-slate-200 ${cellPadding}`}
             title={row.lender || undefined}
@@ -2396,13 +2390,13 @@ export function ProcessingPipelineGrid({
             {row.lender || '—'}
           </td>
         ) : (
-          <td key={id} className="border-b border-r border-slate-200 px-1.5 py-1">
+          <td data-field={id} key={id} className="border-b border-r border-slate-200 px-1.5 py-1">
             {textCell(row, 'lender', row.lender)}
           </td>
         );
       case 'loanAmount':
         return (
-          <td
+          <td data-field={id}
             key={id}
             className={`truncate border-b border-r border-slate-200 font-semibold tabular-nums text-slate-700 ${cellPadding}`}
           >
@@ -2411,7 +2405,7 @@ export function ProcessingPipelineGrid({
         );
       case 'loanType':
         return (
-          <td
+          <td data-field={id}
             key={id}
             className={`truncate border-b border-r border-slate-200 ${cellPadding}`}
             title={row.loanType || undefined}
@@ -2421,7 +2415,7 @@ export function ProcessingPipelineGrid({
         );
       case 'loanProgram':
         return (
-          <td
+          <td data-field={id}
             key={id}
             className={`truncate border-b border-r border-slate-200 ${cellPadding}`}
             title={row.loan.program || undefined}
@@ -2431,7 +2425,7 @@ export function ProcessingPipelineGrid({
         );
       case 'juniorProcessor':
         return (
-          <td
+          <td data-field={id}
             key={id}
             className={`border-b border-r border-slate-200 ${cellPadding}`}
           >
@@ -2489,7 +2483,7 @@ export function ProcessingPipelineGrid({
         );
       case 'seniorProcessor':
         return (
-          <td
+          <td data-field={id}
             key={id}
             className={`border-b border-r border-slate-200 font-semibold text-slate-800 ${cellPadding}`}
           >
@@ -2547,7 +2541,7 @@ export function ProcessingPipelineGrid({
         );
       case 'pipelineStatus':
         return (
-          <td key={id} className="border-b border-r border-slate-200 px-1.5 py-1">
+          <td data-field={id} key={id} className="border-b border-r border-slate-200 px-1.5 py-1">
             {row.ariveSync?.enabled ? <span className={`inline-flex max-w-full rounded-full border px-2.5 py-1 text-xs font-bold ${statusTone[row.pipelineStatus]}`} title="Current stage from Arive">{row.ariveSync.stageLabel}</span> : canEditRow(row) && row.sheet !== ProcessingPipelineSheet.RESTRUCTURE ? (
               editableSelect(
                 row,
@@ -2572,29 +2566,21 @@ export function ProcessingPipelineGrid({
           </td>
         );
       case 'missingItemsCurrentStatus':
-        return (
-          <td key={id} className="border-b border-r border-slate-200 px-1.5 py-1">
-            {textCell(
-              row,
-              'missingItemsCurrentStatus',
-              row.missingItemsCurrentStatus,
-            )}
-          </td>
-        );
       case 'restructureNotes':
+      case 'appraisalNotes':
+      case 'extraNotes':
         return (
-          <td key={id} className="border-b border-r border-slate-200 px-3 py-2 align-top">
-            <div
-              className="max-h-24 overflow-y-auto whitespace-pre-wrap text-xs font-medium leading-5 text-slate-700"
-              title={row.restructureNotes || 'No restructure notes'}
-            >
-              {row.restructureNotes || '—'}
-            </div>
+          <td data-field={id} key={id} className="border-b border-r border-slate-200 px-1.5 py-1">
+            <ProcessingNotePreview note={{
+              field: id, text: row[id] || '', borrower: row.loan.borrowerName, loanNumber: row.loan.loanNumber || '',
+            }} onRead={setOpenNote}>
+              {id !== 'restructureNotes' && canEditRow(row) ? textCell(row, id, row[id]) : null}
+            </ProcessingNotePreview>
           </td>
         );
       case 'titleStatus':
         return (
-          <td
+          <td data-field={id}
             key={id}
             className={`border-b border-r border-slate-200 px-1.5 py-1 ${overdue.title ? 'bg-red-100' : ''}`}
           >
@@ -2609,7 +2595,7 @@ export function ProcessingPipelineGrid({
         );
       case 'payoffStatus':
         return (
-          <td
+          <td data-field={id}
             key={id}
             className={`border-b border-r border-slate-200 px-1.5 py-1 ${overdue.payoff ? 'bg-red-100' : ''}`}
           >
@@ -2633,7 +2619,7 @@ export function ProcessingPipelineGrid({
               ? 'border-amber-300 bg-amber-100 text-amber-900 motion-safe:animate-pulse'
               : '';
         return (
-          <td
+          <td data-field={id}
             key={id}
             className={`border-b border-r border-slate-200 ${cellPadding}`}
           >
@@ -2662,7 +2648,7 @@ export function ProcessingPipelineGrid({
       }
       case 'hoiStatus':
         return (
-          <td
+          <td data-field={id}
             key={id}
             className={`border-b border-r border-slate-200 px-1.5 py-1 ${overdue.hoi ? 'bg-red-100' : ''}`}
           >
@@ -2679,31 +2665,25 @@ export function ProcessingPipelineGrid({
         );
       case 'appraisalNeeded':
         return (
-          <td key={id} className="border-b border-r border-slate-200 px-1.5 py-1">
+          <td data-field={id} key={id} className="border-b border-r border-slate-200 px-1.5 py-1">
             {yesNoCell(row, 'appraisalNeeded', row.appraisalNeeded)}
-          </td>
-        );
-      case 'appraisalNotes':
-        return (
-          <td key={id} className="border-b border-r border-slate-200 px-1.5 py-1">
-            {textCell(row, 'appraisalNotes', row.appraisalNotes)}
           </td>
         );
       case 'appraisalOrderedAt':
         return (
-          <td key={id} className="border-b border-r border-slate-200 px-1.5 py-1">
+          <td data-field={id} key={id} className="border-b border-r border-slate-200 px-1.5 py-1">
             {dateCell(row, 'appraisalOrderedAt', row.appraisalOrderedAt)}
           </td>
         );
       case 'appraisalScheduledAt':
         return (
-          <td key={id} className="border-b border-r border-slate-200 px-1.5 py-1">
+          <td data-field={id} key={id} className="border-b border-r border-slate-200 px-1.5 py-1">
             {dateCell(row, 'appraisalScheduledAt', row.appraisalScheduledAt)}
           </td>
         );
       case 'appraisalBackAt':
         return (
-          <td
+          <td data-field={id}
             key={id}
             className={`border-b border-r border-slate-200 px-1.5 py-1 ${overdue.appraisalBack ? 'bg-red-100' : ''}`}
           >
@@ -2717,7 +2697,7 @@ export function ProcessingPipelineGrid({
         );
       case 'cdSent':
         return (
-          <td
+          <td data-field={id}
             key={id}
             className={`border-b border-r border-slate-200 px-1.5 py-1 ${
               arivePipelineWarnings(row, clockNow).cdSent
@@ -2730,19 +2710,13 @@ export function ProcessingPipelineGrid({
         );
       case 'estimatedSigningAt':
         return (
-          <td key={id} className="border-b border-r border-slate-200 px-1.5 py-1">
+          <td data-field={id} key={id} className="border-b border-r border-slate-200 px-1.5 py-1">
             {dateCell(row, 'estimatedSigningAt', row.estimatedSigningAt)}
-          </td>
-        );
-      case 'extraNotes':
-        return (
-          <td key={id} className="border-b border-r border-slate-200 px-1.5 py-1">
-            {textCell(row, 'extraNotes', row.extraNotes)}
           </td>
         );
       case 'rateLock':
         return (
-          <td
+          <td data-field={id}
             key={id}
             className={`border-b border-r border-slate-200 px-1.5 py-1 ${
               arivePipelineWarnings(row, clockNow).rateLockExpiring ||
@@ -2756,7 +2730,7 @@ export function ProcessingPipelineGrid({
         );
       case 'daysInStatus':
         return (
-          <td
+          <td data-field={id}
             key={id}
             className={`border-b border-r border-slate-200 text-center ${cellPadding}`}
           >
@@ -2773,7 +2747,7 @@ export function ProcessingPipelineGrid({
         );
       case 'projectedRevenue':
         return (
-          <td
+          <td data-field={id}
             key={id}
             className={`border-b border-r border-slate-200 font-semibold tabular-nums text-slate-700 ${cellPadding}`}
           >
@@ -2782,13 +2756,13 @@ export function ProcessingPipelineGrid({
         );
       case 'fundedAt':
         return (
-          <td key={id} className={`border-b border-r border-slate-200 ${cellPadding}`}>
+          <td data-field={id} key={id} className={`border-b border-r border-slate-200 ${cellPadding}`}>
             {row.ariveSync?.enabled ? formatAriveCalendarDate(row.fundedAt) : formatDateOnly(row.fundedAt)}
           </td>
         );
       case 'finalRevenue':
         return (
-          <td
+          <td data-field={id}
             key={id}
             className={`border-b border-r border-slate-200 font-semibold ${cellPadding}`}
           >
@@ -2856,19 +2830,19 @@ export function ProcessingPipelineGrid({
         );
       case 'firstPaymentAt':
         return (
-          <td key={id} className={`border-b border-r border-slate-200 ${cellPadding}`}>
+          <td data-field={id} key={id} className={`border-b border-r border-slate-200 ${cellPadding}`}>
             {row.ariveSync?.enabled ? formatAriveCalendarDate(row.firstPaymentAt) : formatDateOnly(row.firstPaymentAt)}
           </td>
         );
       case 'sixthPaymentAt':
         return (
-          <td key={id} className={`border-b border-r border-slate-200 ${cellPadding}`}>
+          <td data-field={id} key={id} className={`border-b border-r border-slate-200 ${cellPadding}`}>
             {row.ariveSync?.enabled ? formatAriveCalendarDate(row.sixthPaymentAt) : formatDateOnly(row.sixthPaymentAt)}
           </td>
         );
       case 'actions':
         return (
-          <td
+          <td data-field={id}
             key={id}
             className={`border-b border-slate-200 px-2 py-2 ${
               actionsPinnedRight
@@ -2917,23 +2891,24 @@ export function ProcessingPipelineGrid({
   );
 
   return (
-    <section className={pilotDesign ? pilotStyles.scope : 'space-y-5'}>
-      {pilotDesign && (
-        <PipelinePilotHeader
-          role={role}
-          rows={visibleRows}
-          ready={hasCurrentViewResults && remainingCount === 0}
-          failed={Boolean(refreshError)}
-          updating={isPending}
-          now={clockNow}
-          viewName={search.trim() ? 'Search results' : activeViewLabel}
-        />
-      )}
+    <section className={pilotStyles.scope}>
+      <PipelinePilotHeader
+        role={role}
+        pilotMode={pilotMode}
+        canEdit={canEdit}
+        rows={visibleRows}
+        ready={hasCurrentViewResults && remainingCount === 0}
+        failed={Boolean(refreshError)}
+        updating={isPending}
+        now={clockNow}
+        viewName={search.trim() ? 'Search results' : activeViewLabel}
+      />
+      {active && openNote && <ProcessingNoteDialog note={openNote} onClose={() => setOpenNote(null)} />}
       {initialData.pilotMode && pilotCollectionEnabled === false &&
         <p role="status" className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
           Pilot collection is paused. Files show their last verified snapshot.
         </p>}
-      <div data-pipeline-part={pilotDesign ? 'navigation' : undefined} className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm shadow-slate-200/60">
+      <div data-pipeline-part="navigation" className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm shadow-slate-200/60">
         <div className="flex flex-col gap-4 xl:flex-row xl:items-center xl:justify-between">
           <div
             className="inline-flex w-fit rounded-xl border border-slate-200 bg-slate-50 p-1"
@@ -3033,7 +3008,7 @@ export function ProcessingPipelineGrid({
         </p>
       </div>
 
-      <div data-pipeline-part={pilotDesign ? 'tools' : undefined} className="relative z-20 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+      <div data-pipeline-part="tools" className="relative z-20 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
         <div className="flex flex-col gap-3 lg:flex-row lg:items-end">
           {sheet === ProcessingPipelineSheet.FUNDING && (
             <div
@@ -3097,9 +3072,9 @@ export function ProcessingPipelineGrid({
               </span>
             )}
           </button>
-          {pilotDesign && stageSelector}
+          {stageSelector}
           {canFilterByTeam && initialData.teams.length > 0 && (
-            <div data-pipeline-part={pilotDesign ? 'teams' : undefined} className="flex min-w-0 flex-1 items-center gap-2 overflow-x-auto whitespace-nowrap [scrollbar-width:thin]">
+            <div data-pipeline-part="teams" className="flex min-w-0 flex-1 items-center gap-2 overflow-x-auto whitespace-nowrap [scrollbar-width:thin]">
               <div className="mr-1 flex shrink-0 items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-slate-500">
                 <Users2 className="h-3.5 w-3.5" />
                 Teams
@@ -3153,7 +3128,7 @@ export function ProcessingPipelineGrid({
               Clear
             </button>
           )}
-          <div data-pipeline-part={pilotDesign ? 'layouts' : undefined} className="flex max-w-full items-center gap-2 overflow-x-auto lg:ml-auto">
+          <div data-pipeline-part="layouts" className="flex max-w-full items-center gap-2 overflow-x-auto lg:ml-auto">
             {layouts.map((layout) => (
               <button
                 key={layout.id}
@@ -3202,7 +3177,7 @@ export function ProcessingPipelineGrid({
           <button
             type="button"
             aria-pressed={detailsExpanded}
-            title={pilotDesign ? 'Drag headers to resize columns. Expand to show every available detail.' : undefined}
+            title="Drag headers to resize columns. Expand to show every available detail."
             onClick={() => setDetailsExpanded((expanded) => !expanded)}
             className={`flex h-10 shrink-0 items-center gap-2 rounded-xl border px-3 text-sm font-bold shadow-sm transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-300 ${
               detailsExpanded
@@ -3215,10 +3190,6 @@ export function ProcessingPipelineGrid({
               : <Maximize2 className="h-4 w-4 text-blue-600" />}
             {detailsExpanded ? 'Condense' : 'Expand'}
           </button>
-          {!pilotDesign && <div className="flex h-10 items-center gap-2 rounded-xl bg-slate-50 px-3 text-xs font-semibold text-slate-500">
-            <SlidersHorizontal className="h-4 w-4" />
-            {canEdit ? (isLoanOfficer ? 'Eligible loans editable' : 'Autosave on') : 'Read-only'}
-          </div>}
         </div>
         {filtersExpanded && (
           <div className="mt-4 border-t border-slate-100 pt-4">
@@ -3393,53 +3364,42 @@ export function ProcessingPipelineGrid({
       )}
       {ariveConflictWarning && <div role="alert" className="flex items-start justify-between gap-3 rounded-2xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm font-semibold text-amber-950"><p>{ariveConflictWarning}</p><button type="button" onClick={() => setAriveConflictWarning('')} aria-label="Dismiss Arive conflict warning" className="rounded-lg p-1 hover:bg-amber-100"><X size={16} /></button></div>}
 
-      <div data-pipeline-part={pilotDesign ? 'results' : undefined} className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm shadow-slate-200/60">
-        {!pilotDesign && <div className="flex flex-col gap-3 border-b border-slate-100 bg-slate-50/70 px-4 py-3 xl:flex-row xl:items-center xl:justify-between">
-          <div className="shrink-0">
-            <p className="text-sm font-bold text-slate-900">
-              {activeViewLabel}
-            </p>
-            <p className="mt-0.5 text-xs text-slate-500">
-              Resize headers or click Expand to show every available detail.
-            </p>
+      <div data-pipeline-part="results" className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm shadow-slate-200/60">
+        {!initialData.pilotMode && sheet !== ProcessingPipelineSheet.FUNDING && (
+          <div className={pilotStyles.quickFilters} aria-label="Quick pipeline status filters">
+            <button
+              type="button"
+              aria-pressed={!appliedFilters.pipelineStatuses?.length}
+              onClick={() => toggleQuickStatus()}
+              className={`rounded-full border px-3 py-1.5 text-[11px] font-bold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-300 ${
+                !appliedFilters.pipelineStatuses?.length
+                  ? 'border-blue-500 bg-blue-600 text-white'
+                  : 'border-slate-200 bg-white text-slate-600 hover:border-blue-200 hover:text-blue-700'
+              }`}
+            >
+              All
+            </button>
+            {statusOptions.map((option) => {
+              const selected = appliedFilters.pipelineStatuses?.includes(option.value) || false;
+              return (
+                <button
+                  key={option.value}
+                  type="button"
+                  aria-pressed={selected}
+                  onClick={() => toggleQuickStatus(option.value)}
+                  className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1.5 text-[11px] font-bold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-300 ${statusTone[option.value]} ${
+                    selected
+                      ? 'ring-2 ring-blue-400 ring-offset-1 shadow-sm'
+                      : 'opacity-75 hover:opacity-100'
+                  }`}
+                >
+                  {selected && <Check className="h-3 w-3" />}
+                  {option.label}
+                </button>
+              );
+            })}
           </div>
-          {stageSelector}
-          {!initialData.pilotMode && sheet !== ProcessingPipelineSheet.FUNDING && (
-            <div className="flex flex-wrap items-center gap-1.5 xl:justify-end" aria-label="Quick pipeline status filters">
-              <button
-                type="button"
-                aria-pressed={!appliedFilters.pipelineStatuses?.length}
-                onClick={() => toggleQuickStatus()}
-                className={`rounded-full border px-3 py-1.5 text-[11px] font-bold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-300 ${
-                  !appliedFilters.pipelineStatuses?.length
-                    ? 'border-blue-500 bg-blue-600 text-white'
-                    : 'border-slate-200 bg-white text-slate-600 hover:border-blue-200 hover:text-blue-700'
-                }`}
-              >
-                All
-              </button>
-              {statusOptions.map((option) => {
-                const selected = appliedFilters.pipelineStatuses?.includes(option.value) || false;
-                return (
-                  <button
-                    key={option.value}
-                    type="button"
-                    aria-pressed={selected}
-                    onClick={() => toggleQuickStatus(option.value)}
-                    className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1.5 text-[11px] font-bold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-300 ${statusTone[option.value]} ${
-                      selected
-                        ? 'ring-2 ring-blue-400 ring-offset-1 shadow-sm'
-                        : 'opacity-75 hover:opacity-100'
-                    }`}
-                  >
-                    {selected && <Check className="h-3 w-3" />}
-                    {option.label}
-                  </button>
-                );
-              })}
-            </div>
-          )}
-        </div>}
+        )}
         <div className="relative min-h-72">
           {hasCurrentViewResults && (isPending || remainingCount > 0) && (
             <div className="flex items-center gap-2 border-b border-border bg-card px-4 py-2 text-xs text-muted-foreground" role="status" aria-live="polite">
@@ -3467,6 +3427,7 @@ export function ProcessingPipelineGrid({
           )}
           <div
             ref={scrollContainerRef}
+            style={{ '--pinned-left': `${stickyLeft}px`, '--pinned-right': `${stickyRight}px` } as CSSProperties}
             onScroll={(event) => {
               if (!active) return;
               scrollPositionRef.current = { top: event.currentTarget.scrollTop, left: event.currentTarget.scrollLeft };
@@ -3477,7 +3438,7 @@ export function ProcessingPipelineGrid({
           >
             <ColumnMenuContext.Provider value={columnMenuContextValue}>
             <table
-              className={pilotDesign ? pilotStyles.grid : 'border-separate border-spacing-0 text-left text-[13px] leading-5 text-slate-700'}
+              className={pilotStyles.grid}
               style={{ width: Math.max(tableWidth, 720), tableLayout: 'fixed' }}
               aria-rowcount={remainingCount > 0 || isPending ? -1 : visibleRows.length + 1}
             >
@@ -3506,7 +3467,7 @@ export function ProcessingPipelineGrid({
                   data-pilot-render-version={row.ariveSync?.projectionVersion}
                   ref={rowVirtualizer.measureElement}
                   data-index={virtualRow.index}
-                  data-status={pilotDesign ? row.pipelineStatus : undefined}
+                  data-status={row.pipelineStatus}
                   aria-rowindex={virtualRow.index + 2}
                   className={`group transition-colors ${rowSurfaceTone[row.pipelineStatus]}`}
                 >

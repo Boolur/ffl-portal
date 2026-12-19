@@ -11,7 +11,6 @@ import {
 import { authOptions } from '@/lib/auth';
 import { isAdmin } from '@/lib/adminTiers';
 import { canAccessPipelinePortal } from '@/lib/pipelinePilot';
-import { canReadPilotPipeline } from '@/lib/ariveSyncState';
 import { summarizePreProcessing, type PreProcessingSummary } from '../../lib/preProcessingSummary';
 import { prisma } from '@/lib/prisma';
 import { buildLoanOfficerLoanOrClauses } from '@/lib/loanOfficerVisibility';
@@ -1083,6 +1082,8 @@ export async function getPipelineReport(filters: PipelineReportFilters = {}): Pr
     actor.role === UserRole.LOA ||
     actor.role === UserRole.MANAGER ||
     isAdmin(actor.role);
+  // Processing-only roles do not have the Pre-Processing board.
+  const canViewPreProcessing = actor.role === UserRole.LOAN_OFFICER || canViewAll;
   const { preset, start, end } = resolveDateRange(filters);
   const {
     preset: trendPreset,
@@ -1121,7 +1122,11 @@ export async function getPipelineReport(filters: PipelineReportFilters = {}): Pr
   const dateWhere = { createdAt: { gte: start, lte: end } };
   const trendDateWhere = { createdAt: { gte: trendStart, lte: trendEnd } };
   const scopedTaskWhere = taskScopeWhere(selectedLoanOfficerId);
-  const scopedPayrollWhere = payrollScopeWhere(selectedLoanOfficerId);
+  // Both predicates use OR. Spreading them would discard the officer restriction.
+  const scopedFundingWhere = (from: Date, to: Date): Prisma.PayrollCompRequestWhereInput =>
+    selectedLoanOfficerId === 'all'
+      ? fundingDateWhere(from, to)
+      : { AND: [payrollScopeWhere(selectedLoanOfficerId), fundingDateWhere(from, to)] };
 
   const [
     plusOne,
@@ -1147,7 +1152,7 @@ export async function getPipelineReport(filters: PipelineReportFilters = {}): Pr
         where: { ...scopedTaskWhere, kind: { in: PROCESSING_KINDS }, ...dateWhere },
       }),
       prisma.payrollCompRequest.count({
-        where: { ...scopedPayrollWhere, ...fundingDateWhere(start, end) },
+        where: scopedFundingWhere(start, end),
       }),
       prisma.task.findMany({
         where: {
@@ -1171,7 +1176,7 @@ export async function getPipelineReport(filters: PipelineReportFilters = {}): Pr
         orderBy: { createdAt: 'desc' },
       }),
       prisma.payrollCompRequest.findMany({
-        where: { ...scopedPayrollWhere, ...fundingDateWhere(start, end) },
+        where: scopedFundingWhere(start, end),
         select: {
           id: true,
           borrowerName: true,
@@ -1221,7 +1226,7 @@ export async function getPipelineReport(filters: PipelineReportFilters = {}): Pr
         take: 10000,
       }),
       prisma.payrollCompRequest.findMany({
-        where: { ...scopedPayrollWhere, ...fundingDateWhere(trendStart, trendEnd) },
+        where: scopedFundingWhere(trendStart, trendEnd),
         select: {
           paidAt: true,
           submittedAt: true,
@@ -1446,18 +1451,14 @@ export async function getPipelineReport(filters: PipelineReportFilters = {}): Pr
         },
       })
     : [];
-  const account = actor.role === UserRole.LOAN_OFFICER || process.env.PILOT_VIEW_ENABLED === 'true'
+  const shortcutSettings = actor.role === UserRole.LOAN_OFFICER
     ? await prisma.user.findUnique({
         where: { id: actor.userId },
         select: {
-          id: true, active: true, role: true, roles: true, pilotViewEnabled: true, loanOfficerPilotEnabled: true,
-          loDisclosureSubmissionEnabled: true, loQcSubmissionEnabled: true,
+          loDisclosureSubmissionEnabled: true,
+          loQcSubmissionEnabled: true,
         },
       })
-    : null;
-  const pilot = account && canReadPilotPipeline(account, actor.role);
-  const shortcutSettings = actor.role === UserRole.LOAN_OFFICER
-    ? account
     : { loDisclosureSubmissionEnabled: true, loQcSubmissionEnabled: true };
   const progressionTasksByLoan = new Map<
     string,
@@ -1680,7 +1681,7 @@ export async function getPipelineReport(filters: PipelineReportFilters = {}): Pr
       : [funding.loanOfficer.name],
     amount: money(funding.expectedRevenue),
     revenue: money(funding.expectedRevenue),
-    ...(pilot && { principalAmount: money(funding.loan?.amount) }),
+    ...(canViewPreProcessing && { principalAmount: money(funding.loan?.amount) }),
     leadSource: null,
     lender: funding.lender,
     status: funding.status,
@@ -1723,7 +1724,7 @@ export async function getPipelineReport(filters: PipelineReportFilters = {}): Pr
   const allPipelineRows = [...allTaskRows, ...implicitPlusOneRows, ...pendingStpRows, ...allFundingRows];
   // Summarize the scoped milestones before the per-column display limits.
   const asOf = new Date();
-  const preProcessing = pilot ? {
+  const preProcessing = canViewPreProcessing ? {
     summary: summarizePreProcessing(allPipelineRows, asOf),
     asOf: asOf.toISOString(),
     partial: plusOne + disclosures + processing > taskRows.length || fundings > fundingRows.length,

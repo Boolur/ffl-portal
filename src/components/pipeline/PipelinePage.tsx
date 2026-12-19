@@ -7,7 +7,6 @@ import {
   ArrowRight,
   ArrowUpRight,
   CalendarDays,
-  CheckCircle2,
   ChevronDown,
   CircleDollarSign,
   ClipboardCheck,
@@ -15,9 +14,7 @@ import {
   FileText,
   Home,
   Loader2,
-  Mail,
   MessageSquare,
-  Phone,
   RefreshCw,
   Search,
   ShieldCheck,
@@ -46,7 +43,7 @@ import { PreProcessingPilotHeader } from './PipelinePilotHeader';
 import board from './PipelineBoardPilot.module.css';
 
 type Props = {
-  pilotDesign?: boolean;
+  pilotMode?: boolean;
   pilotRole?: UserRole;
   active?: boolean;
   initialReport: PipelineReport;
@@ -78,13 +75,7 @@ const PRESETS: Array<{ value: PipelineRangePreset; label: string }> = [
   { value: 'custom', label: 'Date Range' },
 ];
 
-const BUCKETS: Array<{ key: PipelineMilestoneKey; title: string; helper: string }> = [
-  { key: 'plusOne', title: '+1s', helper: 'Submitted +1 loans' },
-  { key: 'disclosures', title: 'Disclosures', helper: 'Submitted disclosures' },
-  { key: 'pendingStp', title: 'Pending STP', helper: 'Awaiting Processing/QC' },
-  { key: 'processing', title: 'Processing/QC', helper: 'Processing and legacy QC' },
-  { key: 'fundings', title: 'Funded', helper: 'Paid payroll requests' },
-];
+const BUCKETS: PipelineMilestoneKey[] = ['plusOne', 'disclosures', 'pendingStp', 'processing', 'fundings'];
 
 const MILESTONE_TONES: Record<PipelineMilestoneKey, string> = {
   plusOne: 'border-emerald-300 bg-emerald-100 text-emerald-800',
@@ -92,94 +83,6 @@ const MILESTONE_TONES: Record<PipelineMilestoneKey, string> = {
   pendingStp: 'border-[#2DE2E6]/60 bg-[#2DE2E6]/15 text-slate-900',
   processing: 'border-purple-300 bg-purple-100 text-purple-800',
   fundings: 'border-amber-300 bg-amber-100 text-amber-800',
-};
-
-const MILESTONE_SURFACES: Record<PipelineMilestoneKey, {
-  column: string;
-  headerIcon: string;
-  card: string;
-  accent: string;
-  glow: string;
-}> = {
-  plusOne: {
-    column: 'border-emerald-100 bg-white',
-    headerIcon: 'bg-emerald-100 text-emerald-700 ring-emerald-200',
-    card: 'border-emerald-100 bg-white hover:border-emerald-300 hover:bg-emerald-50/40',
-    accent: 'bg-emerald-400',
-    glow: 'bg-emerald-100',
-  },
-  disclosures: {
-    column: 'border-blue-100 bg-white',
-    headerIcon: 'bg-blue-100 text-blue-700 ring-blue-200',
-    card: 'border-blue-100 bg-white hover:border-blue-300 hover:bg-blue-50/40',
-    accent: 'bg-blue-400',
-    glow: 'bg-blue-100',
-  },
-  pendingStp: {
-    column: 'border-[#2DE2E6]/30 bg-white',
-    headerIcon: 'bg-[#2DE2E6]/20 text-cyan-700 ring-[#2DE2E6]/40',
-    card: 'border-[#2DE2E6]/30 bg-white hover:border-[#2DE2E6] hover:bg-[#2DE2E6]/10',
-    accent: 'bg-[#2DE2E6]',
-    glow: 'bg-[#2DE2E6]/20',
-  },
-  processing: {
-    column: 'border-purple-100 bg-white',
-    headerIcon: 'bg-purple-100 text-purple-700 ring-purple-200',
-    card: 'border-purple-100 bg-white hover:border-purple-300 hover:bg-purple-50/40',
-    accent: 'bg-purple-400',
-    glow: 'bg-purple-100',
-  },
-  fundings: {
-    column: 'border-amber-100 bg-white',
-    headerIcon: 'bg-amber-100 text-amber-700 ring-amber-200',
-    card: 'border-amber-100 bg-white hover:border-amber-300 hover:bg-amber-50/40',
-    accent: 'bg-amber-400',
-    glow: 'bg-amber-100',
-  },
-};
-
-const BOARD_METRIC_SURFACES: Record<PipelineMilestoneKey, {
-  border: string;
-  panel: string;
-  icon: string;
-  label: string;
-  value: string;
-}> = {
-  plusOne: {
-    border: 'border-emerald-100',
-    panel: 'from-emerald-50/90 via-white to-white',
-    icon: 'bg-emerald-100 text-emerald-700 ring-emerald-200',
-    label: 'text-emerald-700',
-    value: 'text-emerald-950',
-  },
-  disclosures: {
-    border: 'border-blue-100',
-    panel: 'from-blue-50/90 via-white to-white',
-    icon: 'bg-blue-100 text-blue-700 ring-blue-200',
-    label: 'text-blue-700',
-    value: 'text-blue-950',
-  },
-  pendingStp: {
-    border: 'border-[#2DE2E6]/30',
-    panel: 'from-[#2DE2E6]/15 via-white to-white',
-    icon: 'bg-[#2DE2E6]/20 text-cyan-700 ring-[#2DE2E6]/40',
-    label: 'text-cyan-700',
-    value: 'text-slate-950',
-  },
-  processing: {
-    border: 'border-purple-100',
-    panel: 'from-purple-50/90 via-white to-white',
-    icon: 'bg-purple-100 text-purple-700 ring-purple-200',
-    label: 'text-purple-700',
-    value: 'text-purple-950',
-  },
-  fundings: {
-    border: 'border-amber-100',
-    panel: 'from-amber-50/90 via-white to-white',
-    icon: 'bg-amber-100 text-amber-700 ring-amber-200',
-    label: 'text-amber-700',
-    value: 'text-amber-950',
-  },
 };
 
 const REVIEWED_UPDATES_STORAGE_KEY = 'ffl:pipeline-reviewed-updates';
@@ -336,7 +239,7 @@ function loadReviewedUpdates() {
   }
 }
 
-export function PipelinePage({ initialReport, submissionConfig, active = true, pilotDesign = false, pilotRole = 'LOAN_OFFICER' }: Props) {
+export function PipelinePage({ initialReport, submissionConfig, active = true, pilotMode = false, pilotRole = 'LOAN_OFFICER' }: Props) {
   const router = useRouter();
   const [report, setReport] = useState(initialReport);
   const [boardView, setBoardView] = useState<PipelineBoardView>('pipeline');
@@ -394,14 +297,14 @@ export function PipelinePage({ initialReport, submissionConfig, active = true, p
   const filteredBucketRows = useMemo(() => {
     if (!deferredPipelineSearch) return report.bucketRows;
     return BUCKETS.reduce((acc, bucket) => {
-      acc[bucket.key] = (report.bucketRows[bucket.key] || []).filter((row) =>
+      acc[bucket] = (report.bucketRows[bucket] || []).filter((row) =>
         pipelineSearchText(row).includes(deferredPipelineSearch)
       );
       return acc;
     }, {} as PipelineReport['bucketRows']);
   }, [deferredPipelineSearch, report.bucketRows]);
   const filteredPipelineClientCount = useMemo(
-    () => BUCKETS.reduce((total, bucket) => total + (filteredBucketRows[bucket.key] || []).length, 0),
+    () => BUCKETS.reduce((total, bucket) => total + (filteredBucketRows[bucket] || []).length, 0),
     [filteredBucketRows]
   );
 
@@ -460,20 +363,17 @@ export function PipelinePage({ initialReport, submissionConfig, active = true, p
     row: PipelineMilestoneRow,
     target: 'DISCLOSURES' | 'QC',
   ) => {
-    const showFailure = pilotDesign ? setShortcutError : setError;
     if (!row.loanId) {
-      showFailure('This pipeline record is not linked to a loan.');
+      setShortcutError('This pipeline record is not linked to a loan.');
       return;
     }
     setShortcutLoading(`${row.id}:${target}`);
-    showFailure(null);
-    const request = getSubmissionPrefillContext({ loanId: row.loanId, target });
-    const result = pilotDesign
-      ? await request.catch(() => ({ success: false as const, error: 'Could not open the submission. Please try again.' }))
-      : await request;
+    setShortcutError(null);
+    const result = await getSubmissionPrefillContext({ loanId: row.loanId, target })
+      .catch(() => ({ success: false as const, error: 'Could not open the submission. Please try again.' }));
     setShortcutLoading(null);
     if (!result.success) {
-      showFailure(result.error);
+      setShortcutError(result.error);
       return;
     }
     setSelectedCard(null);
@@ -548,9 +448,9 @@ export function PipelinePage({ initialReport, submissionConfig, active = true, p
           {isPipelineSearchPending ? (
             <PortalLoadingState variant="navigation" label="Filtering clients" />
           ) : pipelineSearch.trim() ? (
-            <span>{formatNumber(filteredPipelineClientCount)} matching {pilotDesign ? 'card' : 'client'}{filteredPipelineClientCount === 1 ? '' : 's'}</span>
+            <span>{formatNumber(filteredPipelineClientCount)} matching card{filteredPipelineClientCount === 1 ? '' : 's'}</span>
           ) : (
-            <span>{formatNumber(filteredPipelineClientCount)} visible {pilotDesign ? 'card' : 'client'}{filteredPipelineClientCount === 1 ? '' : 's'}</span>
+            <span>{formatNumber(filteredPipelineClientCount)} visible card{filteredPipelineClientCount === 1 ? '' : 's'}</span>
           )}
           {pipelineSearch.trim() && (
             <button
@@ -566,24 +466,18 @@ export function PipelinePage({ initialReport, submissionConfig, active = true, p
     </div>
   );
   return (
-    <div data-pipeline-board={pilotDesign ? 'pilot' : undefined} className={pilotDesign ? board.page : 'w-full space-y-6'}>
-      {pilotDesign && (
-        <PreProcessingPilotHeader
-          role={pilotRole}
-          report={report}
-          matches={boardView === 'pipeline' && deferredPipelineSearch ? filteredBucketRows : null}
-          updating={isPending || (boardView === 'pipeline' && isPipelineSearchPending)}
-          failed={Boolean(error)}
-        />
-      )}
-      <div className={pilotDesign ? board.heading : 'app-page-header flex flex-col gap-4 xl:flex-row xl:items-end xl:justify-between'}>
+    <div data-pipeline-board="pre-processing" className={board.page}>
+      <PreProcessingPilotHeader
+        pilotMode={pilotMode}
+        role={pilotRole}
+        report={report}
+        matches={boardView === 'pipeline' && deferredPipelineSearch ? filteredBucketRows : null}
+        updating={isPending || (boardView === 'pipeline' && isPipelineSearchPending)}
+        failed={Boolean(error)}
+      />
+      <div className={board.heading}>
         <div>
-          {!pilotDesign && <h1 className="app-page-title">Pipeline</h1>}
-          {pilotDesign ? (
-            <span className={board.dates}><CalendarDays size={14} />{formatDate(report.filters.startDate)} – {formatDate(report.filters.endDate)}</span>
-          ) : <p className="app-page-subtitle max-w-3xl">
-            Track clients by active pipeline milestone. Shared loans appear for both assigned LOs, while edits continue to live on the same underlying loan/task record.
-          </p>}
+          <span className={board.dates}><CalendarDays size={14} />{formatDate(report.filters.startDate)} – {formatDate(report.filters.endDate)}</span>
         </div>
         <div className="rounded-2xl border border-border bg-card p-3 shadow-sm">
           <div className="flex flex-col gap-3 lg:flex-row lg:items-center">
@@ -593,7 +487,7 @@ export function PipelinePage({ initialReport, submissionConfig, active = true, p
                   key={option.value}
                   type="button"
                   onClick={() => handlePresetChange(option.value)}
-                  aria-pressed={pilotDesign ? preset === option.value : undefined}
+                  aria-pressed={preset === option.value}
                   className={cx(
                     'rounded-full px-3 py-1.5 text-xs font-bold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/30',
                     preset === option.value
@@ -610,7 +504,7 @@ export function PipelinePage({ initialReport, submissionConfig, active = true, p
                 <input
                   type="date"
                   value={startDate}
-                  aria-label={pilotDesign ? 'Start date' : undefined}
+                  aria-label="Start date"
                   onChange={(event) => setStartDate(event.target.value)}
                   className="h-9 rounded-lg border border-input bg-background px-3 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-primary/20"
                 />
@@ -618,7 +512,7 @@ export function PipelinePage({ initialReport, submissionConfig, active = true, p
                 <input
                   type="date"
                   value={endDate}
-                  aria-label={pilotDesign ? 'End date' : undefined}
+                  aria-label="End date"
                   onChange={(event) => setEndDate(event.target.value)}
                   className="h-9 rounded-lg border border-input bg-background px-3 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-primary/20"
                 />
@@ -627,7 +521,7 @@ export function PipelinePage({ initialReport, submissionConfig, active = true, p
             {report.canViewAll && (
               <select
                 value={loanOfficerId}
-                aria-label={pilotDesign ? 'Filter by loan officer' : undefined}
+                aria-label="Filter by loan officer"
                 onChange={(event) => {
                   const nextLoanOfficerId = event.target.value;
                   setLoanOfficerId(nextLoanOfficerId);
@@ -662,17 +556,15 @@ export function PipelinePage({ initialReport, submissionConfig, active = true, p
         </div>
       )}
 
-      {pilotDesign ? (
-        <div className={board.toolbar}>
-          <PipelineBoardViewSwitch view={boardView} onChange={setBoardView} pilotDesign />
-          {boardView === 'pipeline' && clientSearch}
-        </div>
-      ) : <PipelineBoardViewSwitch view={boardView} onChange={setBoardView} />}
+      <div className={board.toolbar}>
+        <PipelineBoardViewSwitch view={boardView} onChange={setBoardView} />
+        {boardView === 'pipeline' && clientSearch}
+      </div>
 
       <section
-        className={pilotDesign && boardView === 'pipeline' ? board.content : 'relative rounded-[28px] border border-slate-200 bg-white p-5 shadow-sm shadow-slate-200/70'}
+        className={boardView === 'pipeline' ? board.content : 'relative rounded-[28px] border border-slate-200 bg-white p-5 shadow-sm shadow-slate-200/70'}
       >
-        <div className={pilotDesign && boardView === 'pipeline' ? 'sr-only' : 'flex flex-col gap-3 px-1 pb-5 sm:flex-row sm:items-end sm:justify-between'}>
+        <div className={boardView === 'pipeline' ? 'sr-only' : 'flex flex-col gap-3 px-1 pb-5 sm:flex-row sm:items-end sm:justify-between'}>
           <div>
             <h2 className="text-2xl font-bold tracking-tight text-slate-950">
               {boardView === 'pipeline'
@@ -694,95 +586,34 @@ export function PipelinePage({ initialReport, submissionConfig, active = true, p
         </div>
 
         {boardView === 'pipeline' ? (
-          <>
-            {!pilotDesign && <div className="mb-5 grid gap-4 md:grid-cols-2 xl:grid-cols-5">
-              <BoardMetricCard
-                stage="plusOne"
-                title="+1s"
-                Icon={Home}
-                count={report.totals.plusOne}
-                primaryLabel="Volume"
-                primaryValue={formatCurrency(report.boardMetrics.plusOne.volumeTotal)}
-                secondaryLabel="Revenue"
-                secondaryValue={formatCurrency(report.boardMetrics.plusOne.revenueTotal)}
-              />
-              <BoardMetricCard
-                stage="disclosures"
-                title="Disclosures"
-                Icon={ClipboardCheck}
-                count={report.totals.disclosures}
-                primaryLabel="Volume"
-                primaryValue={formatCurrency(report.boardMetrics.disclosures.volumeTotal)}
-                secondaryLabel="Units"
-                secondaryValue={formatNumber(report.boardMetrics.disclosures.units)}
-              />
-              <BoardMetricCard
-                stage="pendingStp"
-                title="Pending STP"
-                Icon={FileText}
-                count={report.totals.pendingStp}
-                primaryLabel="Volume"
-                primaryValue={formatCurrency(report.boardMetrics.pendingStp.volumeTotal)}
-                secondaryLabel="Units"
-                secondaryValue={formatNumber(report.boardMetrics.pendingStp.units)}
-              />
-              <BoardMetricCard
-                stage="processing"
-                title="Submitted to Processing"
-                Icon={CheckCircle2}
-                count={report.totals.processing}
-                primaryLabel="Volume"
-                primaryValue={formatCurrency(report.boardMetrics.processing.volumeTotal)}
-                secondaryLabel="Revenue"
-                secondaryValue={formatCurrency(report.boardMetrics.processing.revenueTotal)}
-              />
-              <BoardMetricCard
-                stage="fundings"
-                title="Fundings"
-                Icon={CircleDollarSign}
-                count={report.totals.fundings}
-                primaryLabel="Volume"
-                primaryValue={formatCurrency(report.boardMetrics.fundings.volumeTotal)}
-                secondaryLabel="Revenue"
-                secondaryValue={formatCurrency(report.boardMetrics.fundings.revenueTotal)}
-              />
-            </div>}
-
-            {!pilotDesign && clientSearch}
-
-            <div className={pilotDesign ? board.columns : 'grid gap-5 xl:grid-cols-5'}>
-              {BUCKETS.map((bucket) => {
-                const rows = filteredBucketRows[bucket.key] || [];
-                const surface = MILESTONE_SURFACES[bucket.key];
-                return (
-                  <div key={bucket.key} data-stage={pilotDesign ? bucket.key : undefined}
-                    className={pilotDesign ? board.column : cx('flex min-h-[360px] flex-col overflow-hidden rounded-[24px] border shadow-sm', surface.column)}>
-                    {pilotDesign && <PilotBucketHeading stage={bucket.key} report={report} matches={deferredPipelineSearch ? rows.length : null} />}
-                    <div className={pilotDesign ? board.clients : 'max-h-[560px] flex-1 space-y-3 overflow-y-auto p-4'}>
-                      {rows.length === 0 ? (
-                        <div className="flex min-h-[92px] items-center justify-center rounded-2xl border border-dashed border-white/80 bg-white/70 p-4 text-center text-sm font-medium text-slate-500 shadow-sm">
-                          {deferredPipelineSearch
-                            ? 'No clients match your current search.'
-                            : 'No clients in this bucket for the selected range.'}
-                        </div>
-                      ) : (
-                        rows.map((row) => (
-                          <PipelineCard
-                            key={`${row.milestone}-${row.id}`}
-                            row={row}
-                            pilotDesign={pilotDesign}
-                            surface={surface}
-                            signal={visibleUpdateSignal(row, reviewedUpdates)}
-                            onSelect={openBorrowerDetails}
-                          />
-                        ))
-                      )}
-                    </div>
+          <div className={board.columns}>
+            {BUCKETS.map((stage) => {
+              const rows = filteredBucketRows[stage] || [];
+              return (
+                <div key={stage} data-stage={stage} className={board.column}>
+                  <BucketHeading stage={stage} report={report} matches={deferredPipelineSearch ? rows.length : null} />
+                  <div className={board.clients}>
+                    {rows.length === 0 ? (
+                      <div className="flex min-h-[92px] items-center justify-center rounded-2xl border border-dashed border-white/80 bg-white/70 p-4 text-center text-sm font-medium text-slate-500 shadow-sm">
+                        {deferredPipelineSearch
+                          ? 'No clients match your current search.'
+                          : 'No clients in this bucket for the selected range.'}
+                      </div>
+                    ) : (
+                      rows.map((row) => (
+                        <PipelineCard
+                          key={`${row.milestone}-${row.id}`}
+                          row={row}
+                          signal={visibleUpdateSignal(row, reviewedUpdates)}
+                          onSelect={openBorrowerDetails}
+                        />
+                      ))
+                    )}
                   </div>
-                );
-              })}
-            </div>
-          </>
+                </div>
+              );
+            })}
+          </div>
         ) : (
           <PipelineGroupBoard
             rows={boardView === 'lenders' ? report.lenderRows : report.leadSourceRows}
@@ -797,103 +628,12 @@ export function PipelinePage({ initialReport, submissionConfig, active = true, p
         )}
       </section>
 
-      {!pilotDesign && (
-        <section className="overflow-hidden rounded-2xl border border-border bg-card shadow-sm">
-          <div className="border-b border-border px-5 py-4">
-            <div className="flex items-center justify-between gap-3">
-              <div>
-                <h2 className="text-base font-bold text-foreground">Recent Pipeline Activity</h2>
-                <p className="text-sm text-muted-foreground">Newest submitted milestones and fundings.</p>
-              </div>
-              <span className="app-count-badge">{report.recentRows.length}</span>
-            </div>
-          </div>
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-[760px] text-left text-sm">
-              <thead className="bg-secondary/70 text-[11px] uppercase tracking-[0.14em] text-muted-foreground">
-                <tr>
-                  <th className="px-5 py-3 font-bold">Milestone</th>
-                  <th className="px-5 py-3 font-bold">Borrower</th>
-                  <th className="px-5 py-3 font-bold">Loan</th>
-                  <th className="px-5 py-3 font-bold">Assigned LOs</th>
-                  <th className="px-5 py-3 font-bold">Amount</th>
-                  <th className="px-5 py-3 font-bold">Date</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-border">
-                {report.recentRows.length === 0 ? (
-                  <tr>
-                    <td colSpan={6} className="px-5 py-10 text-center text-muted-foreground">
-                      No pipeline activity in this range yet.
-                    </td>
-                  </tr>
-                ) : (
-                  report.recentRows.map((row) => (
-                    <tr
-                      key={`${row.milestone}-${row.id}`}
-                      role="button"
-                      tabIndex={0}
-                      onClick={() => openBorrowerDetails(row)}
-                      onKeyDown={(event) => {
-                        if (event.key === 'Enter' || event.key === ' ') {
-                          event.preventDefault();
-                          openBorrowerDetails(row);
-                        }
-                      }}
-                      className="cursor-pointer transition hover:bg-secondary/40 focus-visible:bg-secondary/50 focus-visible:outline-none"
-                      aria-label={`Open details for ${row.borrowerName}`}
-                    >
-                      <td className="px-5 py-3">
-                        <span className={cx('inline-flex rounded-full border px-2.5 py-1 text-xs font-bold', MILESTONE_TONES[row.milestone])}>
-                          {row.milestoneLabel}
-                        </span>
-                      </td>
-                      <td className="px-5 py-3 font-semibold text-foreground">{row.borrowerName}</td>
-                      <td className="px-5 py-3 text-muted-foreground">{row.loanNumber}</td>
-                      <td className="px-5 py-3 text-muted-foreground">
-                        {row.sharedLoanOfficerNames.length > 0
-                          ? row.sharedLoanOfficerNames.join(' / ')
-                          : row.loanOfficerName}
-                      </td>
-                      <td className="px-5 py-3 text-muted-foreground">{formatCurrency(row.amount)}</td>
-                      <td className="px-5 py-3 text-muted-foreground">{formatDate(row.occurredAt)}</td>
-                    </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
-          </div>
-        </section>
-      )}
+      <p className={board.note}>Shared loans appear for both assigned loan officers. Changes affect the same loan or task.</p>
 
-      {pilotDesign ? (
-        <p className={board.note}>Shared loans appear for both assigned loan officers. Changes affect the same loan or task.</p>
-      ) : <div className="rounded-2xl border border-dashed border-border bg-card p-5 text-sm text-muted-foreground">
-        <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
-          <div className="flex items-start gap-3">
-            <CalendarDays className="mt-0.5 h-5 w-5 text-muted-foreground" />
-            <div className="space-y-1">
-              <p>
-                Disclosure, Processing, and legacy QC history is pulled from shared task records tied to each loan.
-              </p>
-              <p>
-                Lead records are not part of this v1 dashboard. The future Leads-to-Pipeline workflow will let LOs deliberately assign selected leads into pipeline stages.
-              </p>
-            </div>
-          </div>
-          <div className="hidden items-center gap-2 text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground md:flex">
-            Leads
-            <ArrowRight className="h-3.5 w-3.5" />
-            Pipeline
-          </div>
-        </div>
-      </div>}
-
-      {/* Release the Pilot dialog's top layer while the Pending STP confirmation is open. */}
-      {selectedCard && (!pilotDesign || !actioningRow) && (
+      {/* Release the dialog's top layer while the Pending STP confirmation is open. */}
+      {selectedCard && !actioningRow && (
         <ClientDetailsModal
           shortcutError={shortcutError}
-          livePilot={pilotDesign}
           row={selectedCard}
           signal={visibleUpdateSignal(selectedCard, reviewedUpdates)}
           onReviewUpdate={() => reviewUpdate(selectedCard)}
@@ -907,14 +647,13 @@ export function PipelinePage({ initialReport, submissionConfig, active = true, p
       )}
       {actioningRow && (
         <PipelinePendingStpActionModal
-          livePilot={pilotDesign}
           row={actioningRow}
           onSubmit={handlePendingStpAction}
           onClose={() => setActioningRow(null)}
         />
       )}
       <NewTaskModal
-        livePipelineSubmission={pilotDesign}
+        livePipelineSubmission
         open={Boolean(shortcutPrefill)}
         onClose={() => setShortcutPrefill(null)}
         initialType={shortcutPrefill?.target || 'DISCLOSURES'}
@@ -936,7 +675,7 @@ export function PipelinePage({ initialReport, submissionConfig, active = true, p
   );
 }
 
-const pilotMilestones = {
+const MILESTONES = {
   plusOne: { label: '+1s', Icon: Home },
   disclosures: { label: 'Disclosures', Icon: ClipboardCheck },
   pendingStp: { label: 'Pending STP', Icon: FileText },
@@ -944,10 +683,10 @@ const pilotMilestones = {
   fundings: { label: 'Fundings', Icon: CircleDollarSign },
 };
 
-function PilotBucketHeading({ stage, report, matches }: {
+function BucketHeading({ stage, report, matches }: {
   stage: PipelineMilestoneKey; report: PipelineReport; matches: number | null;
 }) {
-  const { label, Icon } = pilotMilestones[stage];
+  const { label, Icon } = MILESTONES[stage];
   const metrics = report.boardMetrics[stage];
   const count = report.totals[stage];
   const shown = report.bucketRows[stage].length;
@@ -974,70 +713,10 @@ function PilotBucketHeading({ stage, report, matches }: {
   );
 }
 
-function BoardMetricCard({
-  stage,
-  title,
-  Icon,
-  count,
-  primaryLabel,
-  primaryValue,
-  secondaryLabel,
-  secondaryValue,
-}: {
-  stage: PipelineMilestoneKey;
-  title: string;
-  Icon: React.ComponentType<{ className?: string; 'aria-hidden'?: boolean }>;
-  count: number;
-  primaryLabel: string;
-  primaryValue: string;
-  secondaryLabel: string;
-  secondaryValue: string;
-}) {
-  const surface = BOARD_METRIC_SURFACES[stage];
-  return (
-    <div className={cx('relative overflow-hidden rounded-[20px] border bg-gradient-to-br px-4 py-3 shadow-sm', surface.border, surface.panel)}>
-      <div className="absolute -right-8 -top-10 h-28 w-28 rounded-full bg-white/70 blur-2xl" />
-      <span className={cx('absolute right-3 top-3 rounded-full border px-2.5 py-1 text-xs font-bold shadow-sm', MILESTONE_TONES[stage])}>
-        {formatNumber(count)}
-      </span>
-      <div className="relative flex flex-col items-center text-center">
-        <div className={cx('flex h-9 w-9 items-center justify-center rounded-xl ring-1 shadow-sm', surface.icon)}>
-          <Icon className="h-4 w-4" aria-hidden />
-        </div>
-        <div className="mt-2 min-w-0">
-          <p className={cx('text-lg font-bold leading-snug tracking-tight', surface.value)}>
-            {title}
-          </p>
-        </div>
-      </div>
-      <div className="relative mx-auto mt-3 grid w-full max-w-[260px] grid-cols-2 items-start gap-4 text-center">
-        <div className="flex min-w-0 flex-col items-center">
-          <p className={cx('text-2xl font-bold tracking-tight', surface.value)}>
-            {primaryValue}
-          </p>
-          <p className={cx('mt-1 text-[10px] font-bold uppercase tracking-[0.12em]', surface.label)}>
-            {primaryLabel}
-          </p>
-        </div>
-        <div className="flex min-w-0 flex-col items-center">
-          <p className={cx('text-2xl font-bold tracking-tight', surface.value)}>
-            {secondaryValue}
-          </p>
-          <p className={cx('mt-1 text-[10px] font-bold uppercase tracking-[0.12em]', surface.label)}>
-            {secondaryLabel}
-          </p>
-        </div>
-      </div>
-    </div>
-  );
-}
-
 function PipelineBoardViewSwitch({
   view,
   onChange,
-  pilotDesign,
 }: {
-  pilotDesign?: boolean;
   view: PipelineBoardView;
   onChange: (view: PipelineBoardView) => void;
 }) {
@@ -1049,7 +728,7 @@ function PipelineBoardViewSwitch({
             key={option.value}
             type="button"
             onClick={() => onChange(option.value)}
-            aria-pressed={pilotDesign ? view === option.value : undefined}
+            aria-pressed={view === option.value}
             className={cx(
               'rounded-full px-3 py-1.5 text-xs font-bold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-200',
               view === option.value
@@ -1310,15 +989,11 @@ function PipelineGroupBoard({
 }
 
 function PipelineCard({
-  pilotDesign,
   row,
-  surface,
   signal,
   onSelect,
 }: {
-  pilotDesign?: boolean;
   row: PipelineMilestoneRow;
-  surface: (typeof MILESTONE_SURFACES)[PipelineMilestoneKey];
   signal: PipelineMilestoneRow['updateSignal'];
   onSelect: (row: PipelineMilestoneRow) => void;
 }) {
@@ -1326,93 +1001,22 @@ function PipelineCard({
   const teamLabel = row.sharedLoanOfficerNames.length > 0
     ? row.sharedLoanOfficerNames.join(' / ')
     : row.loanOfficerName;
-  if (pilotDesign) {
-    return (
-      <button type="button" className={board.client} onClick={() => onSelect(row)}>
-        <span className={board.identity}>
-          <span className={board.avatar} aria-hidden>{initials(row.borrowerName)}</span>
-          <span><strong title={row.borrowerName}>{row.borrowerName}</strong><span>{row.loanNumber}</span></span>
-          {signal?.tone === 'danger' ? <span className={board.update} aria-label="New update">1</span> : <ArrowRight size={14} />}
-        </span>
-        <span className={board.values}>
-          <strong>{formatCurrency(row.amount)}</strong>
-          <span>{formatDate(row.occurredAt)}</span>
-        </span>
-        <span className={board.owner} title={teamLabel}>{teamLabel}</span>
-        <span className={board.tags}>
-          <span>{row.milestoneLabel}</span>
-          {queueStage && <span className={updateSignalClassName(queueStage.tone)}>{queueStage.label}</span>}
-        </span>
-      </button>
-    );
-  }
   return (
-    <button
-      type="button"
-      onClick={() => onSelect(row)}
-      className="group relative flex h-[154px] w-full flex-col overflow-hidden rounded-2xl border border-slate-200/80 bg-white p-3 text-left shadow-sm transition-all hover:border-blue-300 hover:shadow-md hover:ring-1 hover:ring-blue-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-200"
-    >
-      <div className="absolute -right-6 -top-6 h-20 w-20 rounded-full bg-slate-50 opacity-50 blur-2xl transition-colors group-hover:bg-blue-50" />
-      {signal?.tone === 'danger' && (
-        <span className="absolute right-3 top-3 z-10 flex h-5 min-w-5 items-center justify-center rounded-full bg-rose-600 px-1.5 text-[10px] font-black leading-none text-white shadow-sm ring-2 ring-white" aria-label="New update">
-          1
-        </span>
-      )}
-      <div className="relative flex min-w-0 items-start gap-3">
-        <span
-          className={cx(
-            'mt-0.5 inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg shadow-sm ring-1 ring-black/5 transition-all duration-150 group-hover:scale-[1.03]',
-            surface.headerIcon
-          )}
-          aria-hidden
-        >
-          <FileText className="h-4 w-4" />
-        </span>
-
-        <div className="min-w-0 flex-1">
-          <div className="mb-0.5 flex flex-wrap items-center gap-1.5">
-            <span className="inline-flex items-center text-[11px] font-medium leading-none text-slate-500">
-              <CalendarDays className="mr-1 h-3 w-3 text-slate-400" />
-              {formatDate(row.occurredAt)}
-            </span>
-          </div>
-          <p className="truncate text-sm font-bold leading-snug text-slate-900">
-            {row.borrowerName}
-          </p>
-          <p className="truncate text-xs font-medium text-slate-500">
-            {row.loanNumber}
-          </p>
-        </div>
-      </div>
-
-      <div className="relative mt-3 border-t border-slate-200/80 pt-3">
-        <div className="flex min-w-0 items-center gap-1.5 overflow-hidden">
-          <span className={cx('inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide', MILESTONE_TONES[row.milestone])}>
-            {row.milestoneLabel}
-          </span>
-          {queueStage && (
-            <span className={cx('inline-flex min-w-0 max-w-full items-center rounded-full border px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide', updateSignalClassName(queueStage.tone))}>
-              <span className="truncate">{queueStage.label}</span>
-            </span>
-          )}
-        </div>
-
-        <div className="mt-2 flex min-w-0 items-center gap-1.5 overflow-hidden">
-          <span className="inline-flex shrink-0 items-center rounded-full border border-slate-200 bg-slate-50 px-2 py-0.5 text-[10px] font-bold text-slate-700">
-            {formatCurrency(row.amount)}
-          </span>
-          <span className="inline-flex min-w-0 max-w-full items-center rounded-full border border-slate-200 bg-slate-50 px-2 py-0.5 text-[10px] font-bold text-slate-700">
-            <span className="truncate">{teamLabel}</span>
-          </span>
-        </div>
-      </div>
-
-      <div className="relative mt-auto flex items-center justify-between gap-2 pt-3 text-[11px] font-semibold text-slate-400">
-        <span className="truncate">
-          Click to open borrower details
-        </span>
-        <ArrowRight className="h-3.5 w-3.5 shrink-0 transition group-hover:translate-x-0.5" />
-      </div>
+    <button type="button" className={board.client} onClick={() => onSelect(row)}>
+      <span className={board.identity}>
+        <span className={board.avatar} aria-hidden>{initials(row.borrowerName)}</span>
+        <span><strong title={row.borrowerName}>{row.borrowerName}</strong><span>{row.loanNumber}</span></span>
+        {signal?.tone === 'danger' ? <span className={board.update} aria-label="New update">1</span> : <ArrowRight size={14} />}
+      </span>
+      <span className={board.values}>
+        <strong>{formatCurrency(row.amount)}</strong>
+        <span>{formatDate(row.occurredAt)}</span>
+      </span>
+      <span className={board.owner} title={teamLabel}>{teamLabel}</span>
+      <span className={board.tags}>
+        <span>{row.milestoneLabel}</span>
+        {queueStage && <span className={updateSignalClassName(queueStage.tone)}>{queueStage.label}</span>}
+      </span>
     </button>
   );
 }
@@ -1432,7 +1036,7 @@ function LoanFields({ fields }: { fields: LoanDetailFields }) {
   );
 }
 
-function PilotLoanDialog({ row, signal, onClose, error, children }: {
+function LoanDialog({ row, signal, onClose, error, children }: {
   row: PipelineMilestoneRow;
   signal: PipelineMilestoneRow['updateSignal'];
   onClose: () => void;
@@ -1563,7 +1167,6 @@ function PilotLoanDialog({ row, signal, onClose, error, children }: {
 }
 
 export function ClientDetailsModal({
-  livePilot,
   shortcutError,
   row,
   signal,
@@ -1573,7 +1176,6 @@ export function ClientDetailsModal({
   onSubmissionShortcut,
   onClose,
 }: {
-  livePilot: boolean;
   shortcutError?: string | null;
   row: PipelineMilestoneRow;
   signal: PipelineMilestoneRow['updateSignal'];
@@ -1583,19 +1185,15 @@ export function ClientDetailsModal({
   onSubmissionShortcut: (target: 'DISCLOSURES' | 'QC') => void;
   onClose: () => void;
 }) {
-  const submittedFields = row.fileDetails.task?.submittedFields || [];
-  const taskNotes = row.fileDetails.task?.notes || [];
-  const checklistItems = row.fileDetails.task?.checklistItems || [];
-  const taskQueueStage = row.fileDetails.task?.queueStage || null;
   const reviewLabel = row.fileDetails.payroll ? 'Review Payroll' : 'Review Task';
   const pendingAction = row.milestone === 'pendingStp' && (
     <button
       type="button"
       onClick={onActionPendingStp}
-      className={livePilot ? board.pendingAction : "inline-flex items-center justify-center gap-2 rounded-full border border-slate-200 bg-white px-4 py-2 text-sm font-extrabold text-slate-900 shadow-sm transition hover:border-slate-300 hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-300"}
+      className={board.pendingAction}
     >
       <Edit3 className="h-4 w-4" />
-      {livePilot ? 'STP Action' : 'Action'}
+      STP Action
     </button>
   );
   const reviewActions = (signal || row.fileDetails.task || row.fileDetails.payroll) && (
@@ -1604,24 +1202,24 @@ export function ClientDetailsModal({
         type="button"
         onClick={onReviewUpdate}
         disabled={!row.fileDetails.task && !row.fileDetails.payroll}
-        className={livePilot ? board.reviewAction : "mt-4 inline-flex h-9 w-full items-center justify-center rounded-lg bg-slate-950 px-3 text-sm font-bold text-white transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-60"}
+        className={board.reviewAction}
       >
-        {livePilot && <ArrowUpRight size={17} aria-hidden />}
+        <ArrowUpRight size={17} aria-hidden />
         {reviewLabel}
       </button>
       {(row.availableSubmissions.disclosures ||
         row.availableSubmissions.processing) && (
-        <div className={livePilot ? board.submitActions : 'mt-2 grid gap-2'}>
+        <div className={board.submitActions}>
           {row.availableSubmissions.disclosures && (
             <button
               type="button"
               onClick={() => onSubmissionShortcut('DISCLOSURES')}
               disabled={Boolean(shortcutLoading)}
-              className={livePilot ? board.disclosureAction : "inline-flex h-9 w-full items-center justify-center gap-2 rounded-lg bg-blue-600 px-3 text-sm font-bold text-white transition hover:bg-blue-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-300 disabled:cursor-wait disabled:opacity-60"}
+              className={board.disclosureAction}
             >
               {shortcutLoading === `${row.id}:DISCLOSURES` ? (
                 <Loader2 className="h-4 w-4 animate-spin" />
-              ) : livePilot && <FileText size={16} aria-hidden />}
+              ) : <FileText size={16} aria-hidden />}
               Submit for Disclosures
             </button>
           )}
@@ -1630,11 +1228,11 @@ export function ClientDetailsModal({
               type="button"
               onClick={() => onSubmissionShortcut('QC')}
               disabled={Boolean(shortcutLoading)}
-              className={livePilot ? board.processingAction : "inline-flex h-9 w-full items-center justify-center gap-2 rounded-lg bg-violet-600 px-3 text-sm font-bold text-white transition hover:bg-violet-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-300 disabled:cursor-wait disabled:opacity-60"}
+              className={board.processingAction}
             >
               {shortcutLoading === `${row.id}:QC` ? (
                 <Loader2 className="h-4 w-4 animate-spin" />
-              ) : livePilot && <ClipboardCheck size={16} aria-hidden />}
+              ) : <ClipboardCheck size={16} aria-hidden />}
               Submit for Processing
             </button>
           )}
@@ -1643,235 +1241,11 @@ export function ClientDetailsModal({
     </>
   );
 
-  if (livePilot) {
-    return (
-      <PilotLoanDialog row={row} signal={signal} error={shortcutError} onClose={onClose}>
-        {reviewActions}
-        {pendingAction}
-      </PilotLoanDialog>
-    );
-  }
   return (
-    <div
-      className="fixed inset-0 z-[80] flex items-center justify-center bg-slate-900/45 p-4"
-      onClick={onClose}
-    >
-      <div
-        className="max-h-[90vh] w-full max-w-5xl overflow-y-auto overflow-x-hidden rounded-[24px] border border-slate-200/70 bg-slate-50 p-6 shadow-2xl sm:p-8"
-        style={{ scrollbarGutter: 'stable' }}
-        onClick={(event) => event.stopPropagation()}
-      >
-        <div className="flex items-start justify-between gap-6 border-b border-slate-200/70 pb-6">
-          <div className="flex min-w-0 items-center gap-5">
-            <div className="flex h-16 w-16 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-blue-600 to-indigo-600 text-xl font-bold text-white shadow-lg shadow-blue-600/20 ring-4 ring-white">
-              {initials(row.borrowerName)}
-            </div>
-            <div className="min-w-0">
-              <div className="mb-2 flex flex-wrap items-center gap-2">
-                <h2 className="text-2xl font-extrabold tracking-tight text-slate-950">
-                  {row.borrowerName}
-                </h2>
-                <span className="inline-flex items-center rounded-md bg-white px-2.5 py-1 font-mono text-sm font-bold text-slate-600 shadow-sm ring-1 ring-inset ring-slate-200">
-                  {row.loanNumber}
-                </span>
-              </div>
-              <span className={cx('inline-flex rounded-full border px-2.5 py-1 text-xs font-bold', MILESTONE_TONES[row.milestone])}>
-                {row.milestoneLabel}
-              </span>
-              {signal && (
-                <span className={cx('ml-2 inline-flex rounded-full border px-2.5 py-1 text-xs font-bold', updateSignalClassName(signal.tone))}>
-                  {signal.label}
-                </span>
-              )}
-              <p className="mt-2 text-sm font-medium text-slate-500">
-                {row.sharedLoanOfficerNames.join(' / ') || row.loanOfficerName}
-              </p>
-            </div>
-          </div>
-          <div className="flex shrink-0 items-center gap-3">
-            {pendingAction}
-            <button
-              type="button"
-              onClick={onClose}
-              className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-slate-200 bg-white text-slate-400 transition hover:bg-slate-50 hover:text-slate-600 hover:shadow-sm"
-              aria-label="Close client details"
-            >
-              <X className="h-5 w-5" />
-            </button>
-          </div>
-        </div>
-
-        <div className="mt-6 grid gap-5 lg:grid-cols-[minmax(0,1fr)_320px]">
-          <div className="space-y-5">
-            <section className="rounded-2xl bg-white p-5 shadow-sm ring-1 ring-slate-200/70">
-              <div className="mb-5 flex items-center gap-3 border-b border-slate-100 pb-4">
-                <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-blue-50 text-blue-700 ring-1 ring-blue-100">
-                  <FileText className="h-4 w-4" />
-                </div>
-                <div>
-                  <h3 className="font-bold text-slate-950">File Overview</h3>
-                  <p className="text-sm text-slate-500">Core details currently captured in the portal.</p>
-                </div>
-              </div>
-              <div className="grid gap-4 sm:grid-cols-2">
-                <InfoItem label="ARIVE Loan Number" value={row.loanNumber} />
-                <InfoItem label="Milestone Status" value={formatStatus(row.status)} />
-                <InfoItem label="Loan Amount / Revenue" value={formatCurrency(row.amount)} />
-                <InfoItem label="Milestone Date" value={formatDateTime(row.occurredAt)} />
-                <InfoItem label="Loan Program" value={row.fileDetails.loan.program || 'N/A'} />
-                <InfoItem label="Loan Stage" value={formatStatus(row.fileDetails.loan.stage)} />
-                <InfoItem label="Created In Portal" value={formatDateTime(row.fileDetails.loan.createdAt)} />
-                <InfoItem label="Last Updated" value={formatDateTime(row.fileDetails.loan.updatedAt)} />
-              </div>
-            </section>
-
-            {submittedFields.length > 0 && (
-              <section className="rounded-2xl bg-white p-5 shadow-sm ring-1 ring-slate-200/70">
-                <div className="mb-5 flex items-center gap-3 border-b border-slate-100 pb-4">
-                  <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-violet-50 text-violet-700 ring-1 ring-violet-100">
-                    <ClipboardCheck className="h-4 w-4" />
-                  </div>
-                  <div>
-                    <h3 className="font-bold text-slate-950">
-                      {row.fileDetails.task?.title || 'Submitted File Details'}
-                    </h3>
-                    <p className="text-sm text-slate-500">Fields submitted with this milestone request.</p>
-                  </div>
-                </div>
-                <div className="grid gap-x-8 gap-y-5 sm:grid-cols-2">
-                  {submittedFields.map((field) => (
-                    <InfoItem key={`${field.label}-${field.value}`} label={field.label} value={field.value} />
-                  ))}
-                </div>
-              </section>
-            )}
-
-            {row.fileDetails.payroll && (
-              <section className="rounded-2xl bg-white p-5 shadow-sm ring-1 ring-slate-200/70">
-                <div className="mb-5 flex items-center gap-3 border-b border-slate-100 pb-4">
-                  <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-emerald-50 text-emerald-700 ring-1 ring-emerald-100">
-                    <CircleDollarSign className="h-4 w-4" />
-                  </div>
-                  <div>
-                    <h3 className="font-bold text-slate-950">Funding / Payroll Details</h3>
-                    <p className="text-sm text-slate-500">Compensation request data tied to this funding.</p>
-                  </div>
-                </div>
-                <div className="grid gap-4 sm:grid-cols-2">
-                  <InfoItem label="Lender" value={row.fileDetails.payroll.lender || 'N/A'} />
-                  <InfoItem label="Loan Type" value={row.fileDetails.payroll.loanType || 'N/A'} />
-                  <InfoItem label="Channel" value={formatStatus(row.fileDetails.payroll.loanChannel)} />
-                  <InfoItem label="Processing Type" value={formatStatus(row.fileDetails.payroll.processingType)} />
-                  <InfoItem label="Expected Revenue" value={formatCurrency(row.fileDetails.payroll.expectedRevenue)} />
-                  <InfoItem label="Paid At" value={formatDateTime(row.fileDetails.payroll.paidAt)} />
-                </div>
-              </section>
-            )}
-          </div>
-
-          <aside className="space-y-5">
-            <section className="rounded-2xl bg-white p-5 shadow-sm ring-1 ring-slate-200/70">
-              <h3 className="font-bold text-slate-950">Client Contact</h3>
-              <div className="mt-4 space-y-3">
-                <ContactRow icon={Phone} label="Phone" value={row.fileDetails.loan.borrowerPhone || 'N/A'} />
-                <ContactRow icon={Mail} label="Email" value={row.fileDetails.loan.borrowerEmail || 'N/A'} />
-                <ContactRow icon={Home} label="Property" value={row.fileDetails.loan.propertyAddress || 'N/A'} />
-              </div>
-            </section>
-
-            <section className="rounded-2xl bg-white p-5 shadow-sm ring-1 ring-slate-200/70">
-              <h3 className="font-bold text-slate-950">Assigned Team</h3>
-              <div className="mt-4 space-y-2">
-                {(row.sharedLoanOfficerNames.length > 0
-                  ? row.sharedLoanOfficerNames
-                  : [row.loanOfficerName]
-                ).map((name) => (
-                  <div key={name} className="rounded-xl bg-slate-50 px-3 py-2 text-sm font-semibold text-slate-700 ring-1 ring-slate-100">
-                    {name}
-                  </div>
-                ))}
-              </div>
-            </section>
-
-            {(signal || row.fileDetails.task || row.fileDetails.payroll) && (
-              <section className="rounded-2xl bg-white p-5 shadow-sm ring-1 ring-slate-200/70">
-                <div className="flex items-start justify-between gap-3">
-                  <div>
-                    <h3 className="font-bold text-slate-950">
-                      {row.fileDetails.payroll ? 'Payroll Review' : 'Task Review'}
-                    </h3>
-                    <p className="mt-1 text-sm font-medium text-slate-500">
-                      {row.fileDetails.payroll
-                        ? 'Review manager notes, approval, payment, or revision status.'
-                        : 'Latest notes and missing items from the Tasks queue.'}
-                    </p>
-                  </div>
-                  {signal && (
-                    <span className={cx('inline-flex shrink-0 rounded-full border px-2.5 py-1 text-[11px] font-bold', updateSignalClassName(signal.tone))}>
-                      {signal.label}
-                    </span>
-                  )}
-                </div>
-
-                {taskQueueStage && (
-                  <div className={cx('mt-4 rounded-xl border px-3.5 py-3', updateSignalClassName(taskQueueStage.tone))}>
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <p className="text-sm font-bold">{taskQueueStage.label}</p>
-                      <span className="rounded-full bg-white/70 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide">
-                        Current Queue
-                      </span>
-                    </div>
-                    <p className="mt-1.5 text-sm font-medium leading-relaxed">
-                      {taskQueueStage.description}
-                    </p>
-                  </div>
-                )}
-
-                {checklistItems.length > 0 && (
-                  <div className="mt-4 space-y-2">
-                    <p className="text-[11px] font-bold uppercase tracking-widest text-slate-400">
-                      Missing / Needed
-                    </p>
-                    {checklistItems.map((item) => (
-                      <div key={`${item.label}-${item.status}`} className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2">
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <span className="text-xs font-semibold text-slate-800">{item.label}</span>
-                          <span className={cx('inline-flex rounded-full border px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide', checklistStatusClassName(item.status))}>
-                            {formatStatus(item.status)}
-                          </span>
-                        </div>
-                        {item.note && (
-                          <p className="mt-1.5 text-xs font-medium text-slate-600">{item.note}</p>
-                        )}
-                      </div>
-                    ))}
-                  </div>
-                )}
-
-                {taskNotes.length > 0 ? (
-                  <div className="mt-4 space-y-3">
-                    <p className="text-[11px] font-bold uppercase tracking-widest text-slate-400">
-                      Task Notes
-                    </p>
-                    {taskNotes.slice(0, 4).map((note) => (
-                      <div key={`${note.date}-${note.author}-${note.message}`} className="rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-3">
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <p className="text-xs font-bold text-slate-800">{note.author}</p>
-                          <span className="text-[11px] font-semibold text-slate-400">{formatDateTime(note.date)}</span>
-                        </div>
-                        <p className="mt-2 text-sm font-medium leading-relaxed text-slate-700">{note.message}</p>
-                      </div>
-                    ))}
-                  </div>
-                ) : null}
-
-                {reviewActions}
-              </section>
-            )}
-          </aside>
-        </div>
-      </div>
-    </div>
+    <LoanDialog row={row} signal={signal} error={shortcutError} onClose={onClose}>
+      {reviewActions}
+      {pendingAction}
+    </LoanDialog>
   );
 }
 
@@ -1884,12 +1258,10 @@ const PIPELINE_PENDING_STP_DISPOSITION_OPTIONS = [
 ] as const;
 
 function PipelinePendingStpActionModal({
-  livePilot,
   row,
   onSubmit,
   onClose,
 }: {
-  livePilot: boolean;
   row: PipelineMilestoneRow;
   onSubmit: (input: PendingStpActionInput) => Promise<{ success: boolean; error?: string }>;
   onClose: () => void;
@@ -2012,46 +1384,10 @@ function PipelinePendingStpActionModal({
             className="inline-flex items-center gap-2 rounded-full bg-cyan-600 px-5 py-2 text-sm font-extrabold text-white shadow-lg shadow-cyan-600/20 transition hover:bg-cyan-700 disabled:cursor-not-allowed disabled:opacity-70"
           >
             {isSaving && <Loader2 className="h-4 w-4 animate-spin" />}
-            {livePilot ? 'Apply to live loan' : 'Apply Action'}
+            Apply to live loan
           </button>
         </div>
       </div>
     </div>
   );
 }
-
-function InfoItem({ label, value }: { label: string; value: string }) {
-  return (
-    <div className="flex flex-col">
-      <span className="mb-1.5 text-[11px] font-bold uppercase tracking-widest text-slate-400">
-        {label}
-      </span>
-      <span className="break-words text-[15px] font-semibold text-slate-900">
-        {value || 'N/A'}
-      </span>
-    </div>
-  );
-}
-
-function ContactRow({
-  icon: Icon,
-  label,
-  value,
-}: {
-  icon: React.ComponentType<{ className?: string }>;
-  label: string;
-  value: string;
-}) {
-  return (
-    <div className="flex gap-3 rounded-xl bg-slate-50 p-3 ring-1 ring-slate-100">
-      <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-white text-slate-500 ring-1 ring-slate-200">
-        <Icon className="h-4 w-4" />
-      </div>
-      <div className="min-w-0">
-        <p className="text-[11px] font-bold uppercase tracking-widest text-slate-400">{label}</p>
-        <p className="mt-1 break-words text-sm font-semibold text-slate-800">{value || 'N/A'}</p>
-      </div>
-    </div>
-  );
-}
-

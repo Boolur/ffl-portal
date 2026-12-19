@@ -3,12 +3,10 @@
 import { Activity, useEffect, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
 import { useSession } from 'next-auth/react';
-import Link from 'next/link';
-import { BarChart3, CheckCircle2, Sheet } from 'lucide-react';
+import { BarChart3, Sheet } from 'lucide-react';
 import { PipelineReportProvider } from './PipelineReportVisibility';
 import pilotStyles from './PipelinePilot.module.css';
 import { UserRole } from '@prisma/client';
-import { isAdminIII } from '@/lib/adminTiers';
 import type { PipelineReport } from '@/app/actions/pipelineReportingActions';
 import { getProcessingPipelineWorkspace, type ProcessingPipelineWorkspaceData } from '@/app/actions/pipelineWorkspaceActions';
 import { createPipelineRefresh } from '@/lib/pipelineRefresh';
@@ -90,12 +88,11 @@ function PipelineWorkspaceContent({
     if (view === 'processing' && !workspace && !loaderRef.current?.isBusy()) loaderRef.current?.request();
   }, [view, workspace]);
   const initialProcessing = workspace?.data;
-  // The processing grid also serves non-Pilot staff. Require both the route
-  // and its current dataset to be in Pilot before changing its presentation.
-  const pilotDesign = pilotMode === true && initialProcessing?.pilotMode === true;
+  // Presentation is shared. Pilot data and controls still follow the server scope.
+  const pilotTools = pilotMode === true && initialProcessing?.pilotMode === true;
 
   return (
-    <div className={pilotDesign ? pilotStyles.workspace : 'w-full space-y-6'}>
+    <div className={pilotStyles.workspace}>
       {!isProcessingRole && initialReport && (
         <div className="inline-flex rounded-2xl border border-slate-200 bg-slate-50 p-1.5 shadow-sm" role="tablist" aria-label="Pipeline phase">
           <button
@@ -132,7 +129,7 @@ function PipelineWorkspaceContent({
       {initialReport && (
         <Activity mode={view === 'pre-processing' ? 'visible' : 'hidden'}>
         <PipelinePage
-          pilotDesign={pilotDesign}
+          pilotMode={pilotTools}
           pilotRole={role}
           active={view === 'pre-processing'}
           initialReport={initialReport}
@@ -155,40 +152,8 @@ function PipelineWorkspaceContent({
         </div>
       ) : (
         <div className="space-y-6">
-          {!pilotDesign && (
-          <header className="app-page-header flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
-            <div>
-              <div className="inline-flex items-center gap-2 rounded-full border border-blue-100 bg-blue-50 px-3 py-1 text-xs font-bold uppercase tracking-[0.14em] text-blue-700">
-                <Sheet className="h-3.5 w-3.5" />
-                Processing Operations
-              </div>
-              <h1 className="mt-3 text-3xl font-black tracking-tight text-slate-950">Processing Pipeline</h1>
-              <p className="mt-1 max-w-2xl text-sm font-medium text-slate-500">
-                {pilotMode && role === UserRole.LOAN_OFFICER
-                  ? 'View Arive updates for your assigned loans.'
-                  : role === UserRole.LOAN_OFFICER
-                  ? 'Manage your Self Processed and Contract/3rd Party loans. In-House loans remain read-only.'
-                  : role === UserRole.LOA
-                  ? 'Review company-wide processing milestones, restructures, and fundings in a read-only workspace.'
-                  : initialProcessing.canEdit
-                  ? 'Manage assignments, milestones, restructures, fundings, and audited updates from one workspace.'
-                  : 'Track every milestone after your loans enter Processing. This view is read-only.'}
-              </p>
-            </div>
-            <div className="flex items-center gap-3 rounded-2xl border border-emerald-100 bg-emerald-50 px-4 py-3 text-sm font-bold text-emerald-800">
-              <CheckCircle2 className="h-5 w-5" />
-              {pilotMode ? 'Pilot · Read only' : initialProcessing.canEdit
-                ? role === UserRole.LOAN_OFFICER
-                  ? 'Audited edits on eligible loans'
-                  : 'Audited autosave enabled'
-                : 'Live processing visibility'}
-            </div>
-          {pilotMode && role !== UserRole.LOAN_OFFICER && <Link className="app-btn-secondary" href="/pilot/submission">Act as Loan Officer</Link>}
-          {pilotMode && isAdminIII(role) && <Link className="app-btn-secondary" href="/admin/arive">Arive integration settings</Link>}
-          </header>
-          )}
           <ProcessingPipelineGrid
-            pilotDesign={pilotDesign}
+            pilotMode={pilotTools}
             cacheScope={cacheScope}
             active={view === 'processing'}
             restoredView={restored?.snapshot.view}
