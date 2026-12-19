@@ -77,9 +77,9 @@
   font-variant-numeric: tabular-nums;
 }
 @supports (grid-template-rows: subgrid) {
-  /* Share title, totals, comparison, search note and client rows across stages. */
-  .column { display: grid; grid-row: span 5; grid-template-rows: subgrid; }
-  .bucketHeading { display: grid; grid-row: span 4; grid-template-rows: subgrid; grid-template-columns: minmax(0, 1fr); }
+  /* Share title, totals, search note and client rows across stages. */
+  .column { display: grid; grid-row: span 4; grid-template-rows: subgrid; }
+  .bucketHeading { display: grid; grid-row: span 3; grid-template-rows: subgrid; grid-template-columns: minmax(0, 1fr); }
 }
 .column[data-stage="plusOne"], .loanDialog[data-milestone="plusOne"]     { --stage: #16b478;          --phase: -6s; --accent: #0a7565; --wash: #e5f6f0; }
 .column[data-stage="disclosures"], .loanDialog[data-milestone="disclosures"] { --stage: var(--bisu-blue); --phase: -4s; --accent: #285fb4; --wash: #e9f2ff; }
@@ -94,7 +94,7 @@
   overflow: clip;
   isolation: isolate;
   margin-right: calc(-1 * var(--tip));
-  padding: 11px calc(var(--gutter) + var(--tip)) 0 var(--gutter);
+  padding: 11px calc(var(--gutter) + var(--tip)) 23px var(--gutter);
   background:
     linear-gradient(90deg, var(--edge), var(--stage)) top / 100% 3px no-repeat,
     radial-gradient(ellipse at 90% 0, color-mix(in srgb, var(--stage) 10%, transparent), transparent 75%),
@@ -185,17 +185,7 @@
   letter-spacing: -.035em;
   color: #344c68;
 }
-.unitScale {
-  display: block;
-  height: 4px;
-  padding-block: 9px 10px;
-  box-sizing: content-box;
-  background: #dde6ef;
-  background-clip: content-box;
-  mask: repeating-linear-gradient(90deg, black 0 calc(4% - 2px), transparent calc(4% - 2px) 4%);
-}
-.unitScale span { display: block; height: 100%; background: var(--edge); }
-.bucketHeading p { font-size: 13px; line-height: 18px; margin: -3px 0 10px; color: #375878; }
+.bucketHeading p { font-size: 13px; line-height: 18px; margin: 7px 0 0; color: #375878; }
 .clients {
   background: white;
   flex: 1;
@@ -406,7 +396,7 @@
   .bucketHeading dl div + div { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 7px; }
   .bucketHeading dl div + div dt { font-size: 13px; letter-spacing: normal; }
   .bucketHeading dl div + div dd { position: static; margin: 0; font-size: 16px; line-height: 19px; letter-spacing: -.02em; }
-  .unitScale { padding-block: 8px 9px; }
+  .bucketHeading { padding-bottom: 21px; }
 }
 @container milestones (960px < width <= 1110px) {
   .bucketHeading > div { gap: 5px; }

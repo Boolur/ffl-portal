@@ -940,11 +940,6 @@ function PilotBucketHeading({ stage, report, matches }: {
   const volume = formatCurrency(metrics.volumeTotal);
   const revenue = 'revenueTotal' in metrics ? formatCurrency(metrics.revenueTotal) : null;
   const longAmounts = revenue !== null && volume.length + revenue.length > 20;
-  // The same loan can appear in multiple stages. Compare counts without adding them.
-  const largest = Math.max(...Object.values(report.totals));
-  const comparison = largest
-    ? `${formatNumber(count)} ${count === 1 ? 'unit' : 'units'} in ${label}. The longest bar represents ${formatNumber(largest)} ${largest === 1 ? 'unit' : 'units'}.`
-    : 'All five stages have zero units.';
   return (
     <header className={board.bucketHeading} data-long-amounts={longAmounts || undefined}>
       <div>
@@ -958,9 +953,6 @@ function PilotBucketHeading({ stage, report, matches }: {
         <div><dt>Volume</dt><dd>{volume}</dd></div>
         {revenue !== null && <div><dt>Revenue</dt><dd>{revenue}</dd></div>}
       </dl>
-      <span className={board.unitScale} role="img" aria-label={comparison} title={comparison}>
-        <span style={{ width: `${largest ? (count / largest) * 100 : 0}%` }} />
-      </span>
       {matches !== null
         ? <p>{formatNumber(matches)} {matches === 1 ? 'match' : 'matches'} in {formatNumber(shown)} shown</p>
         : shown < count && <p>Showing the latest {formatNumber(shown)}</p>}

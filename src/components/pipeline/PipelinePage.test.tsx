@@ -108,31 +108,26 @@ describe('Pre-Processing Pilot board', () => {
       expect(count.replace(/<[^>]*>/g, '').trim()).toBe(counts[index]);
     });
     expect(headers[2]).toContain('1 match in 1 shown');
-    expect(headers[2]).toContain('10 units in Pending STP. The longest bar represents 1,234 units.');
+    expect(headers.join('')).not.toContain('role="img"');
     expect(headers.join('')).not.toContain('<dt>Units</dt>');
     expect(headers.map(header => header.includes('<dt>Revenue</dt>'))).toEqual([true, false, false, true, true]);
   });
 
-  it('compares unit totals with the largest stage and preserves the full dollar figures', () => {
+  it('preserves full dollar figures in the Pilot headers', () => {
     const html = renderToStaticMarkup(
       <PipelinePage pilotDesign submissionConfig={null} initialReport={{
         ...fullReport,
-        totals: { plusOne: 3, disclosures: 1, pendingStp: 4, processing: 2, fundings: 0 },
         boardMetrics: {
           ...fullReport.boardMetrics,
           processing: { volumeTotal: 3123456789, revenueTotal: 12568190 },
         },
-        bucketRows: { ...fullReport.bucketRows, fundings: [] },
       }} />,
     );
-    const bars = [...html.matchAll(/role="img"[^>]*longest bar[^>]*><span style="width:([\d.]+)%"/g)];
-    expect(bars.map(bar => Number(bar[1]))).toEqual([75, 25, 100, 50, 0]);
-    expect(html).toContain('1 unit in Disclosures.');
     expect(html).toContain('$3,123,456,789');
     expect(html).toContain('$12,568,190');
   });
 
-  it('keeps every comparison empty when all five stages have zero units', () => {
+  it('shows all five zero counts with no comparison bars on an empty board', () => {
     const empty: PipelineReport = {
       ...report,
       totals: { ...report.totals, plusOne: 0 },
@@ -140,8 +135,8 @@ describe('Pre-Processing Pilot board', () => {
       boardMetrics: { ...report.boardMetrics, plusOne: { volumeTotal: 0, revenueTotal: 0 } },
     };
     const html = renderToStaticMarkup(<PipelinePage pilotDesign submissionConfig={null} initialReport={empty} />);
-    expect(html.match(/aria-label="All five stages have zero units\."/g)).toHaveLength(5);
-    expect(html.match(/style="width:0%"/g)).toHaveLength(5);
+    expect(html.match(/<strong>0<\/strong> Units/g)).toHaveLength(5);
+    expect(html.match(/<\/dl><\/header>/g)).toHaveLength(5);
   });
 
   it.each(['jules', '30003'])('filters borrower cards locally by %s without dropping a stage', term => {
@@ -156,7 +151,6 @@ describe('Pre-Processing Pilot board', () => {
   it('leaves the standard board unchanged when the Pilot prop is absent or false', () => {
     const normal = render();
     expect(normal).not.toContain('data-pipeline-board="pilot"');
-    expect(normal).not.toContain('The longest bar represents');
     expect(normal).not.toContain('All loan officers');
     expect(normal).toBe(renderToStaticMarkup(
       <PipelinePage initialReport={report} submissionConfig={null} pilotDesign={false} />,
