@@ -89,6 +89,28 @@ beforeEach(() => {
   m.db.taskAttachment.findMany.mockResolvedValue([]);
 });
 
+describe('submission lead source', () => {
+  it.each(['DISCLOSURES', 'QC'] as const)('saves Return Client without a vendor on %s and any automatic +1', async submissionType => {
+    m.db.task.create.mockResolvedValue({ id: 'auto', kind: 'SUBMIT_PLUS_ONE' });
+    const input = {
+      ...payload, submissionType, processingDocuments: undefined,
+      submissionData: {
+        ...payload.submissionData, leadSource: 'Return Client', qualificationStatus: 'Yes', loanProgram: 'Purchase',
+        incomeProfile: { hasAnyIncomeItems: true, hasEmploymentIncome: false },
+        yearBuiltProperty: '2001', mannerInWhichTitleWillBeHeld: 'Individual',
+      },
+    };
+    expect(await createSubmissionTask({
+      ...input, submissionData: { ...input.submissionData, leadSource: 'Lead Buy' },
+    })).toMatchObject({ success: false, error: expect.stringContaining('Lead Vendor') });
+    expect(await createSubmissionTask(input)).toMatchObject({ success: true });
+    expect(m.tx.task.create.mock.calls[0][0].data.submissionData.leadSource).toBe('Return Client');
+    if (submissionType === 'DISCLOSURES') {
+      expect(m.db.task.create.mock.calls[0][0].data.submissionData.leadSource).toBe('Return Client');
+    }
+  });
+});
+
 describe('loan amounts on task submission', () => {
   const formatted = {
     ...payload, loanAmount: '$125,000.50', processingDocuments: undefined,
@@ -123,17 +145,19 @@ describe('loan amounts on task submission', () => {
     expect(m.db.task.create.mock.calls[0][0].data.submissionData.loanAmount).toBe('125000.50');
   });
 
-  it('uses the same amount for a direct +1', async () => {
+  it('keeps the amount and Return Client source on a direct +1', async () => {
     m.session.mockResolvedValue({ user: officer });
     m.db.loan.findMany.mockResolvedValue([]);
     m.db.loan.create.mockResolvedValue(loan);
     m.db.task.create.mockResolvedValue({ id: 'standalone', kind: 'SUBMIT_PLUS_ONE' });
     expect(await createPlusOneSubmission({
-      ...formatted, submissionData: { ...formatted.submissionData, lender: 'Test Lender', nextMilestone: 'Test',
+      ...formatted, submissionData: { ...formatted.submissionData, leadSource: 'Return Client', lender: 'Test Lender', nextMilestone: 'Test',
         borrowerFirstName: 'Test', borrowerLastName: 'Applicant', arriveLoanNumber: loan.loanNumber, loanType: 'Heloc' },
     })).toMatchObject({ success: true });
     expect(m.db.loan.create.mock.calls[0][0].data.amount).toBe('125000.50');
-    expect(m.db.task.create.mock.calls[0][0].data.submissionData.loanAmount).toBe('125000.50');
+    expect(m.db.task.create.mock.calls[0][0].data.submissionData).toMatchObject({
+      loanAmount: '125000.50', leadSource: 'Return Client',
+    });
   });
 
   it('blocks malformed amounts before verification or writes on every path', async () => {

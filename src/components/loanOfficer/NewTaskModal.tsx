@@ -85,7 +85,7 @@ const buttonPricingOptions = [
   'Buydown 3',
 ];
 const loanTypeOptions = ['Conventional', 'FHA', 'VA', 'Heloc', 'Heloan', 'Non QM', 'Reverse'];
-const leadSourceOptions = ['Lead Buy', 'Mailer', 'Warm Transfer', 'Self Generated'];
+const leadSourceOptions = ['Lead Buy', 'Mailer', 'Warm Transfer', 'Return Client', 'Self Generated'];
 const leadVendorOptions = ['Lending Tree', 'Freerate Update', 'Lead Point'];
 const SECONDARY_LO_NA_VALUE = '__NA__';
 

@@ -15,6 +15,7 @@ import { summarizePreProcessing, type PreProcessingSummary } from '../../lib/pre
 import { prisma } from '@/lib/prisma';
 import { buildLoanOfficerLoanOrClauses } from '@/lib/loanOfficerVisibility';
 import { derivePipelineSubmissionShortcuts } from '@/lib/pipelineSubmissionShortcuts';
+import { payrollLeadSourceLabel } from '../../components/admin/payroll/payrollFormat';
 import { dashboardPreProcessingFilters } from '../../lib/dashboardPipeline';
 import {
   currentProcessingSubjectSelect, isEligibleSubjectTask, processingSubjectCandidate,
@@ -1260,6 +1261,8 @@ export async function getPipelineReport(filters: PipelineReportFilters = {}): Pr
           borrowerName: true,
           loanNumber: true,
           expectedRevenue: true,
+          leadSource: canViewPreProcessing,
+          leadSourceDetail: canViewPreProcessing,
           lender: true,
           loanType: true,
           loanChannel: true,
@@ -1606,6 +1609,14 @@ export async function getPipelineReport(filters: PipelineReportFilters = {}): Pr
     ];
   });
 
+  function fundingLeadSource(funding: (typeof fundingRows)[number]) {
+    if (!canViewPreProcessing) return null;
+    // Payroll forms repeat the enum in detail. Imported loans can have a more specific vendor label.
+    const detail = funding.leadSourceDetail?.trim();
+    if (detail && detail !== funding.leadSource) return canonicalLeadSourceLabel(detail);
+    return funding.leadSource ? payrollLeadSourceLabel(funding.leadSource) : null;
+  }
+
   const recentFundingRows: PipelineMilestoneRow[] = fundingRows.slice(0, 12).map((funding) => ({
     id: funding.id,
     loanId: funding.loanId,
@@ -1618,8 +1629,8 @@ export async function getPipelineReport(filters: PipelineReportFilters = {}): Pr
       ? sharedLoanOfficerNames(funding.loan)
       : [funding.loanOfficer.name],
     amount: money(funding.expectedRevenue),
-  revenue: money(funding.expectedRevenue),
-  leadSource: null,
+    revenue: money(funding.expectedRevenue),
+    leadSource: fundingLeadSource(funding),
     lender: funding.lender,
     status: funding.status,
     occurredAt: (funding.paidAt || funding.submittedAt).toISOString(),
@@ -1750,7 +1761,7 @@ export async function getPipelineReport(filters: PipelineReportFilters = {}): Pr
     amount: money(funding.expectedRevenue),
     revenue: money(funding.expectedRevenue),
     ...(canViewPreProcessing && { principalAmount: money(funding.loan?.amount) }),
-    leadSource: null,
+    leadSource: fundingLeadSource(funding),
     lender: funding.lender,
     status: funding.status,
     occurredAt: (funding.paidAt || funding.submittedAt).toISOString(),

@@ -174,16 +174,33 @@ describe('Pre-Processing report scope', () => {
     expect(report.bucketRows.fundings[0].fileDetails.loan.propertyAddress).toBe('120 Elm St, Irvine, CA 92614');
   });
 
+  it.each(['RETURN_CLIENT', 'Return Client', null])('groups Return Client submissions and paid loans together with payroll detail %s', async leadSourceDetail => {
+    const submitted = task('returning', 'existing', { leadSource: 'Return Client' });
+    period = [submitted];
+    const { loan } = submitted;
+    mocks.payrollCompRequest.findMany.mockResolvedValue([{
+      id: 'paid', loan, loanId: loan.id, loanNumber: loan.loanNumber, borrowerName: loan.borrowerName,
+      loanOfficer: loan.loanOfficer, loanType: 'VA', status: 'PAID', submittedAt: new Date('2026-11-03T12:00:00Z'),
+      leadSource: 'RETURN_CLIENT', leadSourceDetail,
+    }]);
+    const report = await getPipelineReport(filters);
+    expect(mocks.payrollCompRequest.findMany.mock.calls[0][0].select).toMatchObject({ leadSource: true, leadSourceDetail: true });
+    expect(report.bucketRows.fundings[0].leadSource).toBe('Return Client');
+    expect(report.recentRows.find(row => row.id === 'paid')?.leadSource).toBe('Return Client');
+    expect(report.leadSourceRows).toMatchObject([{ label: 'Return Client', plusOne: 1, fundings: 1 }]);
+  });
+
   it('uses principal for Pre-Processing volume while keeping funding revenue on the board', async () => {
     const { loan } = task('loan-1');
     mocks.payrollCompRequest.count.mockResolvedValue(1);
     mocks.payrollCompRequest.findMany.mockResolvedValue([{
       id: 'funding-1', loan, loanId: loan.id, loanNumber: loan.loanNumber, borrowerName: loan.borrowerName,
       loanOfficer: loan.loanOfficer, loanType: 'VA', status: 'PAID', expectedRevenue: 2300,
+      leadSource: 'LEAD_BUY', leadSourceDetail: 'Lead Buy - FRU',
       submittedAt: new Date('2026-11-03T12:00:00Z'),
     }]);
     const report = await getPipelineReport(filters);
-    expect(report.bucketRows.fundings[0]).toMatchObject({ amount: 2300, principalAmount: 100_000 });
+    expect(report.bucketRows.fundings[0]).toMatchObject({ amount: 2300, principalAmount: 100_000, leadSource: 'Lead Buy - FreeRateUpdate' });
     expect(report.preProcessing?.summary).toMatchObject({
       count: 1, totalVolume: 100_000, types: [{ label: 'VA', count: 1 }],
     });
@@ -193,6 +210,8 @@ describe('Pre-Processing report scope', () => {
       const processingOnly = await getPipelineReport(filters);
       expect(processingOnly).not.toHaveProperty('preProcessing');
       expect(processingOnly.bucketRows.fundings[0]).not.toHaveProperty('principalAmount');
+      expect(processingOnly.bucketRows.fundings[0].leadSource).toBeNull();
+      expect(processingOnly.recentRows[0].leadSource).toBeNull();
     }
   });
 

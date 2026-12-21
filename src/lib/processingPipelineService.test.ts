@@ -408,6 +408,7 @@ describe('upsertProcessingPipelineForCompletedTask', () => {
             loanProgram: 'Cash out',
             propertyState: 'CA',
             investor: 'UWM',
+            leadSource: 'Return Client',
             projectedRevenue: '$4,500',
           },
           loan: { id: 'loan-1', program: null },
@@ -470,6 +471,7 @@ describe('upsertProcessingPipelineForCompletedTask', () => {
         appraisalNotes: 'Existing appraisal remains valid.',
         propertyState: 'CA',
         lender: 'UWM',
+        leadSource: 'Return Client',
         projectedRevenue: 4500,
         finalRevenue: 4500,
       }),
@@ -477,6 +479,7 @@ describe('upsertProcessingPipelineForCompletedTask', () => {
     const updateInput = update.mock.calls[0]?.[0] as {
       data: Record<string, unknown>;
     };
+    expect(updateInput.data.leadSource).toBe('Return Client');
     expect(updateInput.data).not.toHaveProperty('finalRevenue');
     expect(tx.loan.update).toHaveBeenCalledWith({
       where: { id: 'loan-1' },
