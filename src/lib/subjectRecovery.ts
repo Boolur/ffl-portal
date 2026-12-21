@@ -62,7 +62,26 @@ async function finish(db: DB, job: Job, result: string, delay = 0) {
     WHERE loan_id=${job.loan_id} AND lease=${job.lease}`;
 }
 
-async function recover(job: Job) {
+// Keep provider reads concurrent, but never race two serializable writes in
+// one worker. Repeat all local checks after a conflict, without another API call.
+export function subjectWriter() {
+  let tail = Promise.resolve();
+  return (work: () => Promise<void>) => {
+    const next = tail.then(async () => {
+      for (let attempt = 0; ; attempt++) {
+        try { return await work(); }
+        catch (error) {
+          const failure = error as { code?: string; meta?: { code?: string } };
+          if (attempt >= 2 || !(failure?.code === 'P2034' || failure?.meta?.code === '40001')) throw error;
+        }
+      }
+    });
+    tail = next.catch(() => undefined);
+    return next;
+  };
+}
+
+async function recover(job: Job, write: ReturnType<typeof subjectWriter>) {
   const before = await inspect(prisma,job);
   if (typeof before === 'string') return finish(prisma,job,before);
   if (!before.address) {
@@ -81,7 +100,7 @@ async function recover(job: Job) {
     }
     return finish(prisma,job,'unverified',job.attempts<2 ? [600,86400][job.attempts] : 0);
   }
-  await prisma.$transaction(async tx => {
+  await write(() => prisma.$transaction(async tx => {
     await tx.$queryRaw`SELECT id FROM "Loan" WHERE id=${job.loan_id} FOR UPDATE`;
     const held = await tx.$queryRaw<unknown[]>`SELECT loan_id FROM bisu_subject.jobs WHERE loan_id=${job.loan_id} AND lease=${job.lease} FOR UPDATE`;
     if (!held.length) return;
@@ -93,11 +112,12 @@ async function recover(job: Job) {
       data: { propertyAddress: address },
     });
     await finish(tx,job,written.count ? 'saved_'+before.source : 'changed',written.count ? 0 : 120);
-  }, { isolationLevel: 'Serializable', timeout: 10000 });
+  }, { isolationLevel: 'Serializable', timeout: 10000 }));
 }
 
 export async function runSubjectRecovery() {
   const deadline = Date.now()+51000;
+  const write=subjectWriter();
   let count=0, stop=false;
   async function drain() {
     while (!stop && Date.now()<deadline && count<40) {
@@ -107,7 +127,7 @@ export async function runSubjectRecovery() {
           ORDER BY cohort DESC,due,loan_id FOR UPDATE SKIP LOCKED LIMIT 1)
         RETURNING loan_id,source_task,attempts,lease`;
       if (!job) { stop=true; break; }
-      try { if (await recover(job)==='stop') stop=true; }
+      try { if (await recover(job,write)==='stop') stop=true; }
       catch { await finish(prisma,job,'error',job.attempts<3 ? 300 : 0); stop=true; }
     }
   }

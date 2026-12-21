@@ -1,5 +1,5 @@
 import { expect, it, vi } from 'vitest';
-import { runSubjectRecovery, submittedStreet } from './subjectRecovery';
+import { runSubjectRecovery, submittedStreet, subjectWriter } from './subjectRecovery';
 vi.mock('server-only',()=>({}));
 const mock=vi.hoisted(()=>({
   read:vi.fn(),write:vi.fn(),raw:vi.fn(),finish:vi.fn(),transaction:vi.fn(),lookup:vi.fn(),
@@ -51,4 +51,19 @@ it('rejects stale or conflicting inputs',async()=>{
   }
   await scenario(sample,sample,false);
   expect(mock.write).not.toHaveBeenCalled();
+});
+
+it('serializes commits and retries only transaction conflicts',async()=>{
+  const write=subjectWriter();
+  const order:number[]=[];
+  const first=vi.fn().mockRejectedValueOnce({code:'P2034'}).mockRejectedValueOnce({meta:{code:'40001'}})
+    .mockImplementation(async()=>{order.push(1);});
+  await Promise.all([write(first),write(async()=>{order.push(2);})]);
+  expect(first).toHaveBeenCalledTimes(3);
+  expect(order).toEqual([1,2]);
+  const unexpected=vi.fn().mockRejectedValue(new Error('unrelated'));
+  await expect(write(unexpected)).rejects.toThrow('unrelated');
+  expect(unexpected).toHaveBeenCalledOnce();
+  await write(async()=>{order.push(3);});
+  expect(order).toEqual([1,2,3]);
 });
