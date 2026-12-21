@@ -18,6 +18,7 @@ import { AriveSavedLoanPanel } from './AriveSavedLoanPanel';
 
 import { AriveFinancialInfo } from './FinancialInfoPanel';
 import { BorrowerInfoView, LoanCenterView, LoanPropertyView } from './ProcessingWorkspaceViews';
+import { needsProcessingStreet, useCurrentSubjectAddress } from './CurrentSubjectAddress';
 import { ariveFieldLabel, ariveFieldMissing, formatAriveCalendarDate, mergeAriveConflictDraft } from '@/lib/ariveSyncPresentation';
 import { createPortal } from 'react-dom';
 import { DetailCard, DetailField, DetailGrid, DetailSection, WorkspacePanel } from './BorrowerWorkspaceLayout';
@@ -44,6 +45,7 @@ import {
 } from 'lucide-react';
 import {
   getProcessingBorrowerDetails,
+  getProcessingSubjectAddress,
   queueLeadershipPilotRefresh,
   updateProcessingBorrowerDetails,
   type ProcessingBorrowerDetailsInput,
@@ -308,6 +310,14 @@ export function ProcessingBorrowerWorkspace({
   const contentRef = useRef<HTMLElement>(null);
   const closeButtonRef = useRef<HTMLButtonElement>(null);
   const restoreFocusRef = useRef<HTMLElement | null>(null);
+  const subject = useCurrentSubjectAddress(
+    getProcessingSubjectAddress,
+    details?.id === pipelineLoanId && needsProcessingStreet(details) ? pipelineLoanId : null,
+    [details?.loan.id, details?.loan.loanNumber, details?.borrower.name,
+      details?.ownership.primaryLoanOfficer?.id, details?.ownership.secondaryLoanOfficer?.id,
+      details?.property.state, details?.ariveSync?.enrollmentStatus],
+    activeTab === 'loan-property' && !error && !editing && !saving,
+  );
 
   const openTab = (tab: WorkspaceTab) => {
     setActiveTab(tab);
@@ -970,7 +980,7 @@ export function ProcessingBorrowerWorkspace({
 
   const renderWorkspace = () => {
     if (!details) return null;
-    if (activeTab === 'loan-property') return editing ? <div className="space-y-4">{renderSection('loan')}{renderSection('property')}</div> : <LoanPropertyView details={details} />;
+    if (activeTab === 'loan-property') return editing ? <div className="space-y-4">{renderSection('loan')}{renderSection('property')}</div> : <LoanPropertyView details={details} subject={subject} />;
     if (activeTab === 'borrower-info') return editing ? renderSection('borrower') : <BorrowerInfoView details={details} />;
     if (activeTab === 'financial-info') return details.ariveSync ? <AriveFinancialInfo application={details.ariveApplication} /> : <DetailCard title="Financial information" icon={Landmark}><DetailField label="Loan amount" value={formatMoney(details.loan.amount)} /></DetailCard>;
     return <div className="space-y-4">

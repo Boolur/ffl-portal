@@ -3,13 +3,15 @@ import { TaskKind, UserRole } from '@prisma/client';
 
 const mocks = vi.hoisted(() => ({
   session: vi.fn(),
-  task: { findMany: vi.fn(), count: vi.fn() },
+  task: { findMany: vi.fn(), count: vi.fn(), findFirst: vi.fn() },
+  lookup: vi.fn(),
   payrollCompRequest: { findMany: vi.fn(), count: vi.fn() },
   user: { findMany: vi.fn(), findUnique: vi.fn() },
   pendingStpDisposition: { findMany: vi.fn() },
   raw: vi.fn(),
 }));
 vi.mock('next/cache', () => ({ unstable_noStore: vi.fn() }));
+vi.mock('../../lib/currentLoanSubject', () => ({ lookupCurrentLoanSubject: mocks.lookup }));
 vi.mock('next-auth', () => ({ getServerSession: mocks.session }));
 vi.mock('@/lib/auth', () => ({ authOptions: {} }));
 vi.mock('@/lib/prisma', () => ({ prisma: { ...mocks, $queryRaw: mocks.raw } }));
@@ -19,7 +21,7 @@ vi.mock('@/lib/loanOfficerVisibility', () => ({ buildLoanOfficerLoanOrClauses: (
   { loanOfficerId: id }, { secondaryLoanOfficerId: id }, { visibilitySubmitterUserId: id },
 ] }));
 vi.mock('@/lib/pipelineSubmissionShortcuts', () => ({ derivePipelineSubmissionShortcuts: () => ({ disclosures: false, processing: false }) }));
-import { getPipelineReport } from './pipelineReportingActions';
+import { getPipelineReport, getPreProcessingSubjectAddress } from './pipelineReportingActions';
 
 function task(id: string, loanId = id, submissionData: Record<string, unknown> = {}) {
   return {
@@ -197,6 +199,107 @@ describe('Pre-Processing report scope', () => {
   it('marks a report with missing detail rows as partial', async () => {
     mocks.task.count.mockResolvedValueOnce(5001);
     expect((await getPipelineReport(filters)).preProcessing?.partial).toBe(true);
+  });
+});
+
+describe('current Pre-Processing subject address', () => {
+  const loan = {
+    id: 'open', borrowerName: 'Sam Example', borrowerFirstName: 'Sam', borrowerLastName: 'Example',
+    loanNumber: '90999121', propertyAddress: null, stage: 'INTAKE', payrollCompRequests: [],
+    loanOfficer: { id: 'officer', email: 'officer@example.com' }, secondaryLoanOfficer: null, processingPipeline: null,
+  };
+  const row = { title: 'Submit +1', submissionData: { arriveLoanNumber: loan.loanNumber, propertyState: 'ca' }, loan };
+  const actor = { active: true, role: UserRole.LOAN_OFFICER, roles: [] };
+  const read = () => getPreProcessingSubjectAddress('open-task');
+  beforeEach(() => {
+    mocks.user.findUnique.mockResolvedValue(actor);
+    mocks.task.findFirst.mockReset().mockResolvedValue(row);
+    mocks.lookup.mockReset().mockResolvedValue('24 Example Ct, Irvine, CA 92618');
+  });
+
+  it('scopes the task and current loan before and after the read and returns only an address', async () => {
+    expect(await read()).toBe('24 Example Ct, Irvine, CA 92618');
+    expect(mocks.task.findFirst).toHaveBeenCalledTimes(2);
+    expect(mocks.lookup).toHaveBeenCalledWith(expect.objectContaining({
+      id: loan.id, loanNumber: loan.loanNumber, loanOfficer: loan.loanOfficer,
+      borrowerFirstName: loan.borrowerFirstName, borrowerLastName: loan.borrowerLastName,
+    }), { propertyState: 'CA' });
+    for (const [{ where }] of mocks.task.findFirst.mock.calls) {
+      expect(where.id).toBe('open-task');
+      expect(where.kind.in).toEqual(['SUBMIT_PLUS_ONE','SUBMIT_DISCLOSURES','SUBMIT_PROCESSING','SUBMIT_QC']);
+      expect(where.AND[0].loan.OR).toEqual([
+        { loanOfficerId: 'officer' }, { secondaryLoanOfficerId: 'officer' }, { visibilitySubmitterUserId: 'officer' },
+      ]);
+      const clauses = where.AND[1].loan.OR;
+      expect(clauses).toHaveLength(4);
+      for (const clause of clauses.slice(0, 3)) {
+        expect(clause).toMatchObject({
+          stage: { not: 'CLOSED' }, processingPipeline: null, payrollCompRequests: { none: { status: 'PAID' } },
+          pendingStpDispositions: { none: { reopenedAt: null } },
+        });
+      }
+      expect(clauses[3]).toEqual({ processingPipeline: { isNot: null } });
+    }
+  });
+
+  it('honors an existing Processing link and stops if its operator pauses it during the read', async () => {
+    const linked = (operatorPaused: boolean) => ({ ...row, loan: { ...loan, processingPipeline: {
+      sheet: 'PIPELINE', propertyState: 'CA', loan,
+      sourceTask: { ...row, loanId: loan.id, id: 'source', kind: 'SUBMIT_PROCESSING' },
+      ariveSync: {
+        operatorPaused, ariveLoanId: loan.loanNumber, ariveGuid: 'verified-guid',
+        enrollmentStatus: 'VERIFIED', verifiedOriginatorEmail: loan.loanOfficer.email,
+      },
+    } } });
+    mocks.task.findFirst.mockResolvedValueOnce(linked(false)).mockResolvedValueOnce(linked(true));
+    expect(await read()).toBeNull();
+    expect(mocks.lookup).toHaveBeenCalledWith(expect.objectContaining({ id: loan.id }), {
+      propertyState: 'CA', ariveGuid: 'verified-guid', verifiedOriginatorEmail: loan.loanOfficer.email,
+    });
+  });
+
+  it.each([UserRole.MANAGER, UserRole.LOA, UserRole.ADMIN_III])('honors a current %s role', async role => {
+    mocks.session.mockResolvedValue({ user: { id: 'manager', activeRole: role } });
+    mocks.user.findUnique.mockResolvedValue({ ...actor, roles: [role] });
+    expect(await read()).toBe('24 Example Ct, Irvine, CA 92618');
+    expect(mocks.task.findFirst.mock.calls[0][0].where.AND[0]).toEqual({});
+  });
+
+  it('rejects missing or revoked access, invalid inputs and Processing-only roles before contacting Arive', async () => {
+    expect(await getPreProcessingSubjectAddress(' ')).toBeNull();
+    mocks.user.findUnique.mockResolvedValueOnce({ ...actor, active: false });
+    expect(await read()).toBeNull();
+    mocks.user.findUnique.mockResolvedValueOnce({ ...actor, role: UserRole.LOA });
+    expect(await read()).toBeNull();
+    mocks.session.mockResolvedValueOnce(null).mockResolvedValueOnce({ user: { id: 'officer', role: UserRole.PROCESSOR_JR } });
+    expect(await read()).toBeNull();
+    expect(await read()).toBeNull();
+    expect(mocks.task.findFirst).not.toHaveBeenCalled();
+    expect(mocks.lookup).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    null, { ...row, loan: { ...loan, propertyAddress: 'Already saved' } },
+    { ...row, submissionData: { subjectPropertyAddress: 'On this card' } },
+    { ...row, submissionData: { ariveLoanNumber: '90999122' } },
+    { ...row, submissionData: { leadershipPilotTest: true } },
+    { ...row, loan: { ...loan, stage: 'CLOSED' } },
+    { ...row, loan: { ...loan, payrollCompRequests: [{ id: 'paid' }] } },
+    { ...row, loan: { ...loan, processingPipeline: { archivedAt: new Date() } } },
+  ])('skips covered, out-of-scope, or disputed file %#', async value => {
+    mocks.task.findFirst.mockResolvedValueOnce(value);
+    expect(await read()).toBeNull();
+    expect(mocks.lookup).not.toHaveBeenCalled();
+  });
+
+  it('discards results after reassignment, a scope change, or a newly saved address', async () => {
+    for (const changed of [null, { ...row, loan: { ...loan, propertyAddress: 'Now saved' } },
+      { ...row, loan: { ...loan, loanOfficer: { ...loan.loanOfficer, id: 'replacement' } } }]) {
+      mocks.task.findFirst.mockResolvedValueOnce(row).mockResolvedValueOnce(changed);
+      expect(await read()).toBeNull();
+    }
+    mocks.lookup.mockRejectedValueOnce(new Error('private provider detail'));
+    expect(await read()).toBeNull();
   });
 });
 

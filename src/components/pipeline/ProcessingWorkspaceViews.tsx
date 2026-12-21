@@ -8,6 +8,7 @@ import { formatAriveCalendarDate, ariveFieldMissing } from '@/lib/ariveSyncPrese
 import { DetailCard, DetailField, DetailGrid, DetailSection } from './BorrowerWorkspaceLayout';
 import { AriveServiceStatusCards } from './AriveServiceStatusCards';
 import { AriveLoanTermsCard } from './FinancialInfoPanel';
+import { CurrentSubjectAddress, type SubjectLookup } from './CurrentSubjectAddress';
 
 export type ProcessingWorkspaceDetails = Extract<Awaited<ReturnType<typeof getProcessingBorrowerDetails>>, { success: true }>['details'];
 
@@ -19,7 +20,7 @@ export function WorkspaceMetric({ label, value, detail, icon: Icon, tone = 'blue
   return <article className="min-w-0 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm"><div className="flex items-center gap-2"><span className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${accents[tone]}`}><Icon size={17} aria-hidden="true" /></span><h3 className="text-xs font-semibold text-slate-500">{label}</h3></div><div className="mt-3 break-words text-xl font-bold tracking-tight text-slate-900">{value}</div>{detail && <p className="mt-1 text-xs text-slate-500">{detail}</p>}</article>;
 }
 
-export function LoanPropertyView({ details }: { details: ProcessingWorkspaceDetails }) {
+export function LoanPropertyView({ details, subject }: { details: ProcessingWorkspaceDetails; subject?: SubjectLookup | null }) {
   const application = details.ariveApplication;
   const sourceAmount = application?.loan.totalLoanAmount ?? application?.loan.baseLoanAmount;
   const property = application?.property;
@@ -43,8 +44,11 @@ export function LoanPropertyView({ details }: { details: ProcessingWorkspaceDeta
     </div>
     <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1.5fr)_minmax(290px,1fr)]">
       <div className="space-y-4">
-        <DetailCard title="Subject property" description={property ? 'Property details from the latest Arive application sync.' : 'Address and occupancy from the BISU submission.'} icon={MapPin}>
-          <div className="mb-4 rounded-xl border border-blue-100 bg-blue-50/60 px-4 py-3"><p className="text-[10px] font-bold uppercase tracking-wider text-blue-600">Property securing the loan</p><p className="mt-1 text-base font-bold text-slate-900">{address || 'Address not supplied'}</p></div>
+        <DetailCard title="Subject property" description={property ? 'Property details from the latest Arive application sync.' : 'Property details from the BISU submission.'} icon={MapPin}>
+          <div className="mb-4 rounded-xl border border-blue-100 bg-blue-50/60 px-4 py-3">
+            <p className="text-[10px] font-bold uppercase tracking-wider text-blue-600">Property securing the loan</p>
+            <p className="mt-1 text-base font-bold text-slate-900"><CurrentSubjectAddress lookup={subject} fallback={address || 'Address not supplied'} /></p>
+          </div>
           <DetailGrid columns={2}>
             <DetailField label="Occupancy" value={words(occupancy)} /><DetailField label="Unit / apartment" value={(property ? property.unit : details.property.unit) || '—'} />
             <DetailField label="State" value={property ? property.state : details.property.state} />

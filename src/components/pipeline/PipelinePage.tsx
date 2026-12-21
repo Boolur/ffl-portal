@@ -29,6 +29,7 @@ import {
 } from '@/app/actions/leaderboardActions';
 import {
   getPipelineReport,
+  getPreProcessingSubjectAddress,
   type PipelineMilestoneKey,
   type PipelineMilestoneRow,
   type PipelineReport,
@@ -42,6 +43,7 @@ import { publishPortalUpdates, subscribePortalUpdates } from '@/lib/portalLiveUp
 import { pipelineWorkspaceCacheRevision } from '@/lib/pipelineWorkspaceCache';
 import type { UserRole } from '@prisma/client';
 import { PreProcessingPilotHeader } from './PipelinePilotHeader';
+import { CurrentSubjectAddress, useCurrentSubjectAddress } from './CurrentSubjectAddress';
 import board from './PipelineBoardPilot.module.css';
 
 type Props = {
@@ -1081,6 +1083,11 @@ function LoanFileBody({ row, signal }: {
   signal: PipelineMilestoneRow['updateSignal'];
 }) {
   const { loan, task, payroll } = row.fileDetails;
+  const subject = useCurrentSubjectAddress(
+    getPreProcessingSubjectAddress,
+    task && row.loanId && row.milestone !== 'fundings' && loan.stage !== 'CLOSED' && !loan.propertyAddress?.trim() ? row.id : null,
+    [row.loanId, row.loanNumber, row.borrowerName, row.loanOfficerName],
+  );
   const queue = task?.queueStage;
   // Select the fields by name. Even an older cached report must never render a raw submission.
   const fields = new Map(task?.submittedFields.map(({ label, value }) => [label, value.trim()]));
@@ -1127,7 +1134,7 @@ function LoanFileBody({ row, signal }: {
           <h3><Home aria-hidden />Subject Property</h3>
           <div className={board.propertyLine}>
             <MapPin size={18} aria-hidden />
-            {loan.propertyAddress || 'Property address not provided'}
+            <CurrentSubjectAddress lookup={subject} fallback={loan.propertyAddress?.trim() || 'Property address not provided'} />
           </div>
           <LoanFields fields={[
             ['Estimated Value', submittedMoney(value('Home Value'))],

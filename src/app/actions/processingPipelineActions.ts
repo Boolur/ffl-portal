@@ -28,6 +28,7 @@ import { standardSharedTestData } from '../../lib/pilotLeadership';
 import type { AriveSyncView } from '@/lib/ariveSyncTypes';
 import { prisma } from '@/lib/prisma';
 import { dashboardPipelineTotals, dashboardPreProcessingFilters } from '../../lib/dashboardPipeline';
+import { currentProcessingSubjectSelect, processingSubjectCandidate } from '../../lib/currentProcessingSubject';
 import { canAccessPipelinePortal } from '../../lib/pipelinePilot';
 import { PIPELINE_ROW_BATCH_SIZE, orderPipelineRows } from '../../lib/processingPipelinePagination';
 import {
@@ -2978,6 +2979,35 @@ export async function getProcessingAriveSnapshot(id: string) {
     application:readAriveApplicationView(projection.snapshot,projection.collectedAt),
     trackers:savedAriveTrackers(projection.snapshot),notes:savedAriveNotes(projection.notes),notesSyncedAt:projection.collectedAt?.toISOString() ?? null,
     noteEvidence:projection.collectedAt ? readPilotNoteEvidence(projection.snapshot, projection.collectedAt).map(({noteId,parentNoteId})=>({noteId,parentNoteId})) : []};
+}
+
+async function scopedProcessingSubject(id: string) {
+  const actor = await getActor();
+  if (!actor || !getProcessingPipelineAccess(actor.role).canView) return null;
+  const row = await prisma.processingPipelineLoan.findFirst({
+    where: { AND: [{ id }, scopeWhere(actor)] },
+    select: currentProcessingSubjectSelect,
+  });
+  const candidate = processingSubjectCandidate(row);
+  return candidate && { actorId: actor.id, role: actor.role, ...candidate };
+}
+
+/** Resolve a missing street for the open file only, without modifying the underlying submission. */
+export async function getProcessingSubjectAddress(id: string): Promise<string | null> {
+  noStore();
+  if (typeof id !== 'string' || !id.trim() || id.length > 100) return null;
+  try {
+    const before = await scopedProcessingSubject(id);
+    if (!before) return null;
+    const { lookupCurrentLoanSubject } = await import('../../lib/currentLoanSubject');
+    const address = await lookupCurrentLoanSubject(before.loan, before.saved);
+    if (!address) return null;
+    // An assignment, link, role or submitted address may have changed during the provider read.
+    const afterRead = await scopedProcessingSubject(id);
+    return afterRead && JSON.stringify(before) === JSON.stringify(afterRead) ? address : null;
+  } catch {
+    return null;
+  }
 }
 
 export async function getProcessingBorrowerDetails(id: string) {

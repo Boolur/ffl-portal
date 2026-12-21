@@ -17,7 +17,7 @@ vi.mock('next/link', () => ({ default: 'a' }));
 vi.mock('@/lib/adminTiers', async () => import('../../lib/adminTiers'));
 vi.mock('@/lib/pipelinePilotSummary', async () => import('../../lib/pipelinePilotSummary'));
 vi.mock('@/app/actions/leaderboardActions', () => ({ actionPendingStpLoan: vi.fn() }));
-vi.mock('@/app/actions/pipelineReportingActions', () => ({ getPipelineReport: vi.fn() }));
+vi.mock('@/app/actions/pipelineReportingActions', () => ({ getPipelineReport: vi.fn(), getPreProcessingSubjectAddress: vi.fn() }));
 vi.mock('@/app/actions/taskActions', () => ({ getSubmissionPrefillContext: vi.fn() }));
 vi.mock('@/components/loanOfficer/NewTaskModal', () => ({ NewTaskModal: () => null }));
 vi.mock('@/components/layout/PortalLoadingState', async () => import('../layout/PortalLoadingState'));
@@ -261,14 +261,19 @@ describe('Pipeline loan details', () => {
     expect(html).not.toMatch(/Auto Created|Loan Officer Id|private-reference|internal-id/);
     expect(html.indexOf('10 Property Lane')).toBeLessThan(html.indexOf('Employment'));
     expect(html.indexOf('Employment')).toBeLessThan(html.indexOf('120 Work Avenue'));
-    expect(details(taskRow)).toContain('Property address not provided');
+    expect(details(taskRow)).toContain('Checking Arive');
+    expect(html).not.toContain('Checking Arive');
     expect(details(taskRow)).not.toContain('Employer Address');
   });
 
   it('keeps the separate Pending STP action and only the permitted shortcut', () => {
     const html = details({
       ...taskRow, milestone: 'pendingStp', availableSubmissions: { disclosures: false, processing: true },
+      fileDetails: {
+        ...taskRow.fileDetails, loan: { ...taskRow.fileDetails.loan, propertyAddress: '15 Example Way' },
+      },
     }, { shortcutError: 'Cannot open this loan' });
+    expect(html).toContain('15 Example Way');
     expect(html).toContain('STP Action');
     expect(html).toContain('Pending STP actions update this loan');
     expect(html).toContain('Submit for Processing');

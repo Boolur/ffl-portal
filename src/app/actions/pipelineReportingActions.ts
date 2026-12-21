@@ -15,6 +15,10 @@ import { summarizePreProcessing, type PreProcessingSummary } from '../../lib/pre
 import { prisma } from '@/lib/prisma';
 import { buildLoanOfficerLoanOrClauses } from '@/lib/loanOfficerVisibility';
 import { derivePipelineSubmissionShortcuts } from '@/lib/pipelineSubmissionShortcuts';
+import { dashboardPreProcessingFilters } from '../../lib/dashboardPipeline';
+import {
+  currentProcessingSubjectSelect, isEligibleSubjectTask, processingSubjectCandidate,
+} from '../../lib/currentProcessingSubject';
 
 export type PipelineRangePreset = 'daily' | 'weekly' | 'monthly' | 'previousMonth' | 'ytd' | 'allTime' | 'custom';
 export type PipelineMilestoneKey = 'plusOne' | 'disclosures' | 'pendingStp' | 'processing' | 'fundings';
@@ -1085,6 +1089,68 @@ async function reportLoanNumberData(taskIds: string[]) {
     for (const row of rows) data.set(row.id, row.submissionData);
   }
   return data;
+}
+
+// Resolve an open card from the authenticated user's board. Never accept a
+// borrower, loan number or originator supplied by the browser for a provider read.
+async function scopedPreProcessingSubject(taskId: string) {
+  const actor = await assertPipelineActor();
+  const active = dashboardPreProcessingFilters({ id: actor.userId, role: actor.role });
+  if (!active) return null;
+  const user = await prisma.user.findUnique({
+    where: { id: actor.userId }, select: { active: true, role: true, roles: true },
+  });
+  if (!user?.active || ![user.role, ...user.roles].includes(actor.role)) return null;
+
+  const scope = taskScopeWhere(actor.role === UserRole.LOAN_OFFICER ? actor.userId : 'all');
+  const task = await prisma.task.findFirst({
+    where: {
+      id: taskId,
+      kind: { in: [TaskKind.SUBMIT_PLUS_ONE, TaskKind.SUBMIT_DISCLOSURES, ...PROCESSING_KINDS] },
+      AND: [scope, { loan: { OR: [
+        active.plusOne, active.disclosures, active.processing,
+        // A loan may still have a Pre-Processing card after assignment.
+        // Validate the active Processing row and its original task below.
+        { processingPipeline: { isNot: null } },
+      ] } }],
+    },
+    select: {
+      title: true, submissionData: true,
+      loan: { select: {
+        ...currentProcessingSubjectSelect.loan.select,
+        processingPipeline: { select: currentProcessingSubjectSelect },
+      } },
+    },
+  });
+  if (!task || propertyAddressFromSubmission(task.submissionData)) return null;
+  const { processingPipeline, propertyAddress, stage, payrollCompRequests, ...loan } = task.loan;
+  if (propertyAddress?.trim() || stage === 'CLOSED' || payrollCompRequests.length ||
+      !isEligibleSubjectTask(loan, task)) return null;
+  const linked = processingSubjectCandidate(processingPipeline);
+  if (processingPipeline && (!linked || linked.loan.id !== loan.id)) return null;
+  const state = firstStringFromSubmission(task.submissionData, ['propertyState'])?.toUpperCase();
+  if (state && linked?.saved.propertyState && linked.saved.propertyState !== state) return null;
+  return {
+    actorId: actor.userId, role: actor.role, loan, sourceTaskId: linked?.sourceTaskId,
+    saved: { ...linked?.saved, propertyState: state || linked?.saved.propertyState || null },
+  };
+}
+
+export async function getPreProcessingSubjectAddress(taskId: string): Promise<string | null> {
+  noStore();
+  if (typeof taskId !== 'string' || !taskId.trim() || taskId.length > 100) return null;
+  try {
+    const before = await scopedPreProcessingSubject(taskId);
+    if (!before) return null;
+    const { lookupCurrentLoanSubject } = await import('../../lib/currentLoanSubject');
+    const address = await lookupCurrentLoanSubject(before.loan, before.saved);
+    if (!address) return null;
+    // Re-read scope and identity after the network request in case of reassignment.
+    const current = await scopedPreProcessingSubject(taskId);
+    return current && JSON.stringify(current) === JSON.stringify(before) ? address : null;
+  } catch {
+    return null;
+  }
 }
 
 export async function getPipelineReport(filters: PipelineReportFilters = {}): Promise<PipelineReport> {
