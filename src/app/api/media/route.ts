@@ -72,6 +72,7 @@ function postFields(input: MediaInput, viewer: Viewer, recipientIds: string[]) {
     preset: input.preset || '', eventType: event && input.eventType || 'event',
     audience: event && input.audience || {}, recipientIds,
     inviteOnPublish: invitesOnPublish(input),
+    reminderHours: event ? input.reminderHours : 0,
     imageUrl: '', ...imageFields(input.image),
   };
 }
@@ -128,7 +129,7 @@ async function checkAudience(input: MediaInput, tx?: Prisma.TransactionClient) {
   return { recipients, notify };
 }
 
-async function applyCommand(command: MediaCommand, viewer: Viewer) {
+async function applyCommand(command: MediaCommand, viewer: Viewer, reminder = false) {
   if (!command || typeof command !== 'object') return failure(400, 'Invalid request.');
   const { id } = command;
   if (command.action === 'rsvp') {
@@ -149,6 +150,12 @@ async function applyCommand(command: MediaCommand, viewer: Viewer) {
         FOR UPDATE
       `;
       if (!event) return failure(409, 'This event is no longer accepting responses.');
+      if (reminder) {
+        // Recheck after the event lock in case a different tab has replied,
+        // the event was rescheduled, or Media has switched reminders off.
+        const { claimMediaReminder } = await import('@/lib/mediaReminders');
+        if (!await claimMediaReminder(viewer.id, id, tx)) return conflict();
+      }
       const key = { postId: id, userId: viewer.id };
       if (reply === null) {
         await tx.mediaRsvp.deleteMany({ where: key });
@@ -267,6 +274,20 @@ export async function POST(req: NextRequest) {
     }
     if (Number(req.headers.get('content-length')) > 700000) return failure(413, 'Upload a smaller image.');
     const command = await req.json().catch(() => null);
+    const reminder = req.nextUrl.searchParams.get('reminder');
+    if (reminder !== null) {
+      if (viewer.invitationId || command?.viewerId !== viewer.id) return missing();
+      if (reminder === 'check') {
+        if (command.openId !== undefined && !validId(command.openId)) return missing();
+        const { claimMediaReminder } = await import('@/lib/mediaReminders');
+        return NextResponse.json({ event: await claimMediaReminder(viewer.id, command.openId) }, { headers });
+      }
+      if (reminder !== 'reply' || command.action !== 'rsvp' || !command.reply) return missing();
+      // Even an editor answers as an individual. An active claim, current
+      // audience membership and an unanswered event are required.
+      const error = await applyCommand(command, { id: viewer.id, editor: false }, true);
+      return error ?? NextResponse.json({ saved: true }, { headers });
+    }
     const error = await applyCommand(command, viewer);
     if (error) return error;
     return await feed(viewer);

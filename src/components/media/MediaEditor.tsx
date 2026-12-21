@@ -6,7 +6,7 @@ import { MediaPresetPicker } from './MediaPresets';
 import { MediaAudiencePicker } from './MediaAudiencePicker';
 import { MediaFileEditor } from './MediaFiles';
 import { useDiscardUnsavedFiles } from './mediaUploads';
-import { eventTypes, type MediaAudience, type MediaEventType, type MediaFile, safeMediaImage, validateMediaInput, type MediaInput, type MediaItem, type MediaKind } from '@/lib/media';
+import { reminderIntervals, eventTypes, type MediaAudience, type MediaEventType, type MediaFile, safeMediaImage, validateMediaInput, type MediaInput, type MediaItem, type MediaKind } from '@/lib/media';
 import { fromPacificInput, toPacificInput } from './dates';
 import { Highlights } from './Highlights';
 import { TeamsConnection, useTeamsStatus } from './TeamsConnection';
@@ -40,6 +40,7 @@ export function MediaEditor({ item, kind, meeting, welcome, onSave, onCancel }: 
   const processing = coverBusy || albumBusy;
   const saved = useDiscardUnsavedFiles([...(item?.files ?? []), ...(item?.coverFile ? [item.coverFile] : [])], [...files, ...covers]);
   const [eventType, setEventType] = useState<MediaEventType>(isMeeting ? 'meeting' : item?.eventType || 'event');
+  const [reminderHours, setReminderHours] = useState(item?.reminderHours ?? 0);
   const [notify, setNotify] = useState(!!item?.inviteOnPublish);
   const invite = isMeeting || notify;
   const [audience, setAudience] = useState<MediaAudience>(item?.audience ?? { roles: [], teams: [], branches: [], people: [] });
@@ -79,7 +80,7 @@ export function MediaEditor({ item, kind, meeting, welcome, onSave, onCancel }: 
     const value = (field: string) => String(data.get(field) ?? '').trim();
     const input: MediaInput = {
       kind, published, image: image.trim(), phone: value('phone'), preset, files, coverFile: covers[0] ?? null,
-      ...(isEvent && { eventType, audience, recipientIds: recipients.ids, emailIds: recipients.emailIds, inviteOnPublish: invite }),
+      ...(isEvent && { eventType, reminderHours, audience, recipientIds: recipients.ids, emailIds: recipients.emailIds, inviteOnPublish: invite }),
       // Existing meetings can have custom values from the original event editor.
       featured: isMeeting ? !!item?.featured : !preview && data.has('featured'),
       category: isMeeting ? item?.category ?? 'Meeting' : value('category'),
@@ -255,6 +256,16 @@ export function MediaEditor({ item, kind, meeting, welcome, onSave, onCancel }: 
         {preview && relatedLink}
         {isEvent && <>
           <MediaAudiencePicker meeting={isMeeting} value={audience} onChange={setAudience} onRecipients={onRecipients} onBusy={setBranchBusy} />
+          <div>
+            <label>RSVP Pop-up Reminders
+              <select value={reminderHours} onChange={e => setReminderHours(Number(e.target.value))}>
+                {reminderIntervals.map(hours => <option key={hours} value={hours}>
+                  {hours === 0 ? 'None' : hours === 1 ? 'Every hour' : 'Every ' + hours + ' hours'}
+                </option>)}
+              </select>
+            </label>
+            <p className="me-hint">Only people in this audience who haven’t responded in the portal will see a pop-up. Reminders stop at the start time.</p>
+          </div>
           {!isMeeting && <div>
             <label className="me-feature">
               <input type="checkbox" checked={invite} onChange={e => setNotify(e.target.checked)} />

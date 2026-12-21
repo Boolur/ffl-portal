@@ -57,7 +57,7 @@ export function ProcessingStatusBar({ statuses, stages, filters, onChange }: Pro
           {stages.map(({ value, label, count }) => {
             const active = filters.ariveStages?.includes(value) || false;
             return (
-              <button type="button" key={value} aria-pressed={active} disabled={!active && stageCount >= 30}
+              <button type="button" key={value} data-status={value} aria-pressed={active} disabled={!active && stageCount >= 30}
                 onClick={() => onChange({ ariveStages: toggleChoice(filters.ariveStages, value) })}>
                 {active && <Check size={14} strokeWidth={3} aria-hidden />}
                 {label}{count > 0 && ' (' + count + ')'}

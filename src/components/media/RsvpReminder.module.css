@@ -1,0 +1,36 @@
+.card {
+  position: fixed; inset: 0; margin: auto; width: min(440px, calc(100vw - 32px));
+  max-height: 90dvh; overflow: auto; overscroll-behavior: contain; padding: 0;
+  color: #122f4b; background: white; border: 0; border-radius: 20px;
+  box-shadow: 0 26px 80px #051d3f40; text-align: left; overflow-wrap: anywhere;
+}
+.card::backdrop { background: rgb(9 30 56 / 42%); backdrop-filter: blur(3px); }
+.card button { font: inherit; cursor: pointer; border: none; }
+.card button:focus-visible { outline: 3px solid #54a5f1; outline-offset: 2px; }
+.card button:disabled { opacity: .65; cursor: wait; }
+.header, .header span, .body p, .toast { display: flex; align-items: center; gap: 9px; }
+.header {
+  padding: 12px 17px 12px 25px; justify-content: space-between; background: #edf5ff;
+  color: #15568e; font-size: 14px; font-weight: 650;
+}
+.header button { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 50%; }
+.header button:hover { background: #d9eafb; }
+.body { padding: 22px 25px 15px; }
+.body h2 { margin: 0 0 16px; font-size: 24px; line-height: 1.2; font-weight: 700; letter-spacing: -.025em; }
+.body p { margin: 7px 0; color: #335775; font-size: 14px; }
+.body svg { color: #23649c; flex-shrink: 0; }
+.description { margin-top: 16px; white-space: pre-line; max-height: 18dvh; overflow: auto; font-size: 14px; line-height: 1.55; color: #405974; }
+.body h3 { margin: 21px 0 12px; padding-top: 17px; border-top: 1px solid #e1eaf3; font-weight: 650; }
+.actions { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 8px; }
+.actions button { min-height: 43px; background: #eff5fb; color: #164e7f; font-size: 14px; font-weight: 650; border-radius: 10px; }
+.actions button:hover { background: #ddebf8; }
+.actions button:first-child { background: #16558d; color: white; }
+.actions button:first-child:hover { background: #103d67; }
+.card button.later { width: 100%; color: #445e77; font-size: 13px; padding: 12px 0 4px; margin-top: 4px; }
+.later:hover { text-decoration: underline; }
+.error { font-size: 13px; color: #9b2532; margin: 12px 0 0; }
+.toast {
+  position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%); z-index: 1000;
+  max-width: 90vw; padding: 14px 20px; color: white; background: #123a5e; font-size: 14px;
+  border-radius: 12px; box-shadow: 0 10px 24px #051d3f30; pointer-events: none;
+}

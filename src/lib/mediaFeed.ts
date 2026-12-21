@@ -50,7 +50,7 @@ export async function loadMediaFeed(viewer: Viewer): Promise<MediaFeed> {
       url: true, location: true, email: true, start: true, end: true, featured: true,
       published: true, updatedAt: true, imageType: true, imageUrl: true,
       phone: true, preset: true, eventType: true, audience: viewer.editor, recipientIds: viewer.editor,
-      inviteOnPublish: viewer.editor,
+      inviteOnPublish: viewer.editor, reminderHours: viewer.editor,
       assets: {
         orderBy: { position: 'asc' },
         select: { id: true, name: true, mime: true, size: true, cover: true },

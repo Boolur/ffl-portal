@@ -359,6 +359,7 @@ model MediaPost {
   audience        Json         @default("{}")
   recipientIds    String[]     @default([])
   inviteOnPublish Boolean      @default(false)
+  reminderHours   Int          @default(0)
   assets          MediaAsset[]
 
   @@index([published, kind, end])

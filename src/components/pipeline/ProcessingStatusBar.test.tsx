@@ -1,4 +1,6 @@
 import React from 'react';
+import { readFileSync } from 'node:fs';
+import { ProcessingPipelineStatus } from '@prisma/client';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import { ProcessingStatusBar, toggleChoice } from './ProcessingStatusBar';
@@ -24,6 +26,7 @@ describe('Processing status filters', () => {
     const html = renderToStaticMarkup(<ProcessingStatusBar statuses={statuses} stages={stages}
       filters={{ pipelineStatuses: statuses.map(option => option.value) }} onChange={vi.fn()} />);
     expect(html).toContain('Quick pipeline status filters');
+    expect(html).toContain('data-status="SUBBED_TO_UW"');
     expect(html).toContain('Subbed to UW');
     expect(html).toContain('Approved with conditions');
     expect(html.match(/aria-pressed="true"/g)).toHaveLength(2);
@@ -33,5 +36,26 @@ describe('Processing status filters', () => {
 
   it('does not add incompatible status filters to Fundings', () => {
     expect(renderToStaticMarkup(<ProcessingStatusBar statuses={[]} stages={[]} filters={{}} onChange={vi.fn()} />)).toBe('');
+  });
+});
+
+describe('Processing row colors', () => {
+  const css = readFileSync(new URL('./PipelinePilot.module.css', import.meta.url), 'utf8');
+  const tint = (status: string) => css.match(
+    new RegExp('\\[data-status="' + status + '"\\][^{]*\\{[^}]*--stageTint:\\s*(#[0-9a-f]{6})', 'i'),
+  )?.[1];
+
+  it('gives every portal status its own opaque tint', () => {
+    const statuses = Object.values(ProcessingPipelineStatus);
+    const tints = statuses.map(tint);
+    expect(tints).not.toContain(undefined);
+    expect(new Set(tints).size).toBe(statuses.length);
+  });
+
+  it('matches Arive aliases to portal colors and distinguishes late stages', () => {
+    expect(tint('RE_SUBMITTAL')).toBe(tint('RE_SUB'));
+    expect(tint('CLEAR_TO_CLOSE')).toBe(tint('CTC'));
+    expect(tint('DOCS_SIGNED')).toBeDefined();
+    expect(tint('DOCS_SIGNED')).not.toBe(tint('DOCS_OUT'));
   });
 });

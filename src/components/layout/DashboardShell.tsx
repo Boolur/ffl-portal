@@ -8,6 +8,7 @@ import { UserRole } from '@prisma/client';
 import { usePathname, useRouter } from 'next/navigation';
 import { useSession } from 'next-auth/react';
 import dynamic from 'next/dynamic';
+import { RsvpReminder } from '../media/RsvpReminder';
 import { PortalLiveProvider } from './PortalLiveProvider';
 import { PortalLoadingState } from './PortalLoadingState';
 import { DashboardShellContext, useDashboardShellMode } from './DashboardShellContext';
@@ -235,6 +236,8 @@ export function PersistentDashboardShell({ children, initialRevisions, pilotRole
   const workspace = (
     <DashboardContent key={identity} uiPilot={dashboard || pilotRole === activeRole} user={{ name: session?.user?.name || 'User', role: activeRole }}>
       {children}
+      {userId && canViewTeamDirectory(activeRole) && !pathname?.startsWith('/media-event/') &&
+        <RsvpReminder key={identity} viewerId={userId} />}
     </DashboardContent>
   );
   return (

@@ -57,10 +57,12 @@ function Workspace({ editor = false, initialFeed }: Props) {
     if (!initial?.loadedAt || Date.now() - initial.loadedAt > 5000) void refresh();
     const clock = window.setInterval(refresh, 90000);
     document.addEventListener('visibilitychange', refresh);
+    window.addEventListener('bisu:rsvp-saved', refresh);
     return () => {
       state.version++;
       window.clearInterval(clock);
       document.removeEventListener('visibilitychange', refresh);
+      window.removeEventListener('bisu:rsvp-saved', refresh);
     };
   }, [refresh, initial]);
   async function commit(command: MediaCommand) {

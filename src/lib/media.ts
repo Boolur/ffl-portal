@@ -9,6 +9,7 @@ export type Reply = 'going' | 'maybe' | 'declined';
 export type MediaFile = { id: string; name: string; mime: string; size: number; cover: boolean };
 export type MediaAudience = { roles: string[]; teams: string[]; branches: string[]; people: string[] };
 export const eventTypes = ['event', 'meeting', 'holiday', 'training', 'social'] as const;
+export const reminderIntervals = [0, 1, 2, 4, 8, 12, 24] as const;
 export type MediaEventType = typeof eventTypes[number];
 export const mediaPresets = [
   'teams', 'microsoft', 'meeting', 'christmas', 'halloween', 'holiday', 'federal',
@@ -35,6 +36,7 @@ export type MediaInput = {
   recipientIds?: string[];
   emailIds?: string[];
   inviteOnPublish?: boolean;
+  reminderHours?: number;
   files?: MediaFile[];
   coverFile?: MediaFile | null;
 };
@@ -115,6 +117,8 @@ export function validateMediaInput(input: MediaInput, teamsRequestId?: string): 
   if (typeof phone !== 'string' || (phone && (phone.length > 40 || !/^\+?[\d(][\d(). -]{5,29}(?: (?:ext\.?|x) ?\d{1,6})?$/i.test(phone) ||
     phone.replace(/\D/g, '').length < 7))) return 'Enter a valid phone number.';
   if (!eventTypes.includes(eventType) || typeof inviteOnPublish !== 'boolean') return 'Choose an event type.';
+  if (input.reminderHours !== undefined && (kind !== 'event' || !reminderIntervals.some(h => h === input.reminderHours)))
+    return 'Choose a valid RSVP reminder frequency.';
   if (audience !== undefined && !validMediaAudience(audience)) return 'Check your audience selection.';
   for (const ids of [input.recipientIds, input.emailIds]) {
     if (ids !== undefined && (!Array.isArray(ids) || ids.length > 5000 || new Set(ids).size !== ids.length ||

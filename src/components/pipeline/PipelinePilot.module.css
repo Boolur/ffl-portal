@@ -232,7 +232,7 @@
   color:#fff; background:#1b69a8; border-color:#1b69a8;
 }
 .quickFilters button[data-status] {
-  background:color-mix(in srgb,var(--accent) 13%,white); color:var(--stageText);
+  background:var(--stageTint); color:var(--stageText);
   border-color:color-mix(in srgb,var(--accent) 35%,white);
 }
 .quickFilters button[data-status] i { width:8px; height:8px; background:var(--accent); border-radius:50%; margin-inline:3px; }
@@ -259,35 +259,74 @@
 .grid thead th > div > div { text-wrap:balance; line-height:1.22; overflow-wrap:anywhere; white-space:normal; }
 .grid th[data-field=actions] { text-align:center; padding-inline:6px; }
 .grid th:is([data-field=daysInStatus],[data-field=appraisalNeeded]) { text-align:center; }
+/* Use the same accents as Loans by Status. Solid fills keep frozen cells
+   opaque, even when a browser cannot resolve color-mix() in a custom property. */
 .scope [data-status] {
-  /* Match the portal's current status palette, including Arive's mapped status.
-     Mix with solid white so scrolling cells never show through the pinned columns. */
-  --accent:#578de5; --stageText:#154e90;
+  --accent:#677891; --stageText:#273f58; --stageTint:#e8eef6;
   --stageFill:color-mix(in srgb,var(--accent) 28%,white);
 }
-.grid tbody tr[data-status] {
-  background:white;
-  --row:color-mix(in srgb,var(--accent) 8%,white);
+.scope :is([data-status="SUBBED_TO_UW"],[data-status="UNDERWRITING_SUBMITTED"]) {
+  --accent:#a46ae5; --stageText:#512581; --stageTint:#efe2ff;
 }
-.scope [data-status="APPROVED_WITH_CONDITIONS"] { --accent:#84b548; --stageText:#395d1b; }
-.scope [data-status="RE_SUB"] { --accent:#41ab76; --stageText:#145d3d; }
-.scope [data-status="CTC"] { --accent:#0a9c89; --stageText:#045c54; }
-.scope [data-status="DOCS_OUT"] { --accent:#187349; --stageText:#0e5032; }
-.scope :is([data-status="SUSPENDED"],[data-status="PENDING_APPROVAL"],[data-status="FUNDED"]) { --accent:#ed9629; --stageText:#804909; }
-.scope :is([data-status="SUSPENDED_RESTRUCTURE"],[data-status="ADVERSE_PENDING"]) { --accent:#dc565f; --stageText:#8c223a; }
-.scope [data-status="FUNDED"] { --accent:#d3a22b; }
-.scope [data-status="ADVERSE_PENDING"] { --accent:#ae344d; }
-.grid tbody tr[data-status]:is(:hover,:focus-within) { --row:color-mix(in srgb,var(--accent) 13%,white); }
+.scope :is([data-status="APPROVED_WITH_CONDITIONS"],[data-status="APPROVED_WITH_CONDITION"]) {
+  --accent:#009eaa; --stageText:#004e59; --stageTint:#d0f1f5;
+}
+.scope :is([data-status="RE_SUB"],[data-status="RE_SUBMITTAL"]) {
+  --accent:#ec9c32; --stageText:#763b00; --stageTint:#ffebc3;
+}
+.scope :is([data-status="CTC"],[data-status="CLEAR_TO_CLOSE"]) {
+  --accent:#23a478; --stageText:#054f35; --stageTint:#cef2df;
+}
+.scope [data-status="DOCS_OUT"] {
+  --accent:#23517d; --stageText:#103755; --stageTint:#d6e5fa;
+}
+.scope [data-status="SUSPENDED"] {
+  --accent:#e46373; --stageText:#811b30; --stageTint:#ffdfdf;
+}
+.scope [data-status="PENDING_APPROVAL"] {
+  --accent:#cc6746; --stageText:#7a2c13; --stageTint:#ffdfcf;
+}
+.scope [data-status="SUSPENDED_RESTRUCTURE"] {
+  --accent:#a86d39; --stageText:#60330f; --stageTint:#f1e1ce;
+}
+.scope [data-status="ADVERSE_PENDING"] {
+  --accent:#af4464; --stageText:#741734; --stageTint:#f5d8e6;
+}
+.scope :is([data-status="FUNDED"],[data-status="LOAN_FUNDED"],[data-status="BROKER_CHECK_RECEIVED"],[data-status="COMMISSION_PAID"]) {
+  --accent:#c8a018; --stageText:#684000; --stageTint:#fff5b9;
+}
+.scope [data-status="APPLICATION_INTAKE"] {
+  --accent:#2855a6; --stageText:#142e76; --stageTint:#dbe1fc;
+}
+.scope [data-status="QUALIFICATION"] {
+  --accent:#267f94; --stageText:#0b4453; --stageTint:#d8eced;
+}
+.scope [data-status="PREAPPROVED"] {
+  --accent:#5085ad; --stageText:#193e61; --stageTint:#e1e9f4;
+}
+.scope [data-status="LOAN_SETUP"] {
+  --accent:#56acda; --stageText:#124362; --stageTint:#d2eeff;
+}
+.scope [data-status="DISCLOSURE_SENT"] {
+  --accent:#539af5; --stageText:#124070; --stageTint:#ddebff;
+}
+.scope [data-status="DOCS_SIGNED"] {
+  --accent:#108494; --stageText:#084451; --stageTint:#c7e8f1;
+}
+.grid tbody tr[data-status] { --row:var(--stageTint); background-color:var(--row); }
+@supports (color:color-mix(in srgb,red,white)) {
+  .grid tbody tr[data-status]:is(:hover,:focus-within) { --row:color-mix(in srgb,var(--accent) 9%,var(--stageTint)); }
+}
 /* Deadline cells keep their warning colors, including on hover. */
 .grid tbody tr[data-status] > td[data-field]:where(:not([class~="bg-red-100"])) {
-  height:56px; vertical-align:middle; background-color:white; background-color:var(--row); color:#263e59;
+  height:56px; vertical-align:middle; background-color:var(--row); color:#263e59;
   border-right-color:#eaf0f7; border-bottom-color:#dfe8f2;
   padding:6px 11px; font-size:13px; line-height:1.4; font-weight:485;
 }
 .grid tbody tr[data-status] > td[data-field]:first-child { box-shadow:inset 3px 0 var(--accent); padding-left:14px; }
-.grid tbody tr[data-status] > td[data-field=dateAssigned]:not([class~="bg-red-100"]) { color:#4a627c; }
+.grid tbody tr[data-status] > td[data-field=dateAssigned]:not([class~="bg-red-100"]) { color:#405670; }
 .grid tbody tr[data-status] > td[data-field=loanNumber]:not([class~="bg-red-100"]) { font-family:var(--font-geist-sans),Arial,sans-serif; font-weight:625; letter-spacing:.01em; color:#294c70; }
-.grid [aria-label^="Open borrower workspace"] { color:#1266a4; text-decoration:none; font-size:13.5px; font-weight:660; vertical-align:middle; }
+.grid [aria-label^="Open borrower workspace"] { color:#0d5288; text-decoration:none; font-size:13.5px; font-weight:660; vertical-align:middle; }
 .grid [aria-label^="Open borrower workspace"]:is(:hover,:focus-visible) { color:#0e507f; text-decoration:underline; text-underline-offset:3px; }
 .grid tbody tr[data-status] > td[data-field=borrowerLastName],
 .grid thead th[data-field=borrowerLastName] { box-shadow:1px 0 #c3d7ea, 6px 0 8px -6px #254d7924; }

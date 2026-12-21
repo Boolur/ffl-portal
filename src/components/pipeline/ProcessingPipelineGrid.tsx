@@ -3365,7 +3365,8 @@ export function ProcessingPipelineGrid({
                   data-pilot-render-version={row.ariveSync?.projectionVersion}
                   ref={rowVirtualizer.measureElement}
                   data-index={virtualRow.index}
-                  data-status={row.pipelineStatus}
+                  data-status={row.ariveSync?.enabled && row.ariveSync.stage && row.ariveSync.stageLabel
+                    ? row.ariveSync.stage : row.pipelineStatus}
                   aria-rowindex={virtualRow.index + 2}
                   className="group"
                 >

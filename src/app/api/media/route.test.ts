@@ -31,6 +31,8 @@ vi.mock('@/lib/mediaStorage', () => ({
 }));
 vi.mock('@/lib/mediaInvites', () => ({ queueMediaInvites: db.queue, inviteSenderReady: db.sender }));
 vi.mock('@/lib/mediaTeams', () => ({ createTeamsLink: db.teamsLink, MediaTeamsError: db.TeamsError }));
+const claim = vi.hoisted(() => vi.fn());
+vi.mock('@/lib/mediaReminders', () => ({ claimMediaReminder: claim }));
 import { GET, POST } from './route';
 import { decodePortalSession } from '../../../lib/sessionGeneration';
 import { WELCOME_PANEL_ID } from '../../../lib/media';
@@ -431,5 +433,38 @@ describe('media API', () => {
     expect(result.files).toEqual([photo]);
     expect(result).not.toHaveProperty('recipientIds');
     expect(result).not.toHaveProperty('audience');
+  });
+
+  const reminder = (action: string, body: object) => POST(new NextRequest(endpoint + '?reminder=' + action, {
+    method: 'POST', headers: { origin, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ viewerId: 'viewer', ...body }),
+  }));
+  it('allows Media to configure event reminders and rejects unsupported intervals', async () => {
+    login('MEDIA', ['MEDIA']);
+    for (const reminderHours of [0, 1, 2, 4, 8, 12, 24]) {
+      expect((await post({ action:'save', input:{ ...input, published:false, reminderHours } })).status).toBe(200);
+      expect(db.mediaPost.create.mock.calls.at(-1)?.[0].data.reminderHours).toBe(reminderHours);
+    }
+    for (const reminderHours of [-1, 0.1, 3, 100, null, '1']) {
+      expect((await post({action:'save',input:{...input,reminderHours}})).status).toBe(400);
+    }
+  });
+  it('scopes claims to the signed-in person and does not send a calendar invite on display',async()=>{
+    expect((await reminder('check',{viewerId:'other'})).status).toBe(404);
+    expect(claim).not.toHaveBeenCalled();
+    claim.mockResolvedValue({id});
+    expect(await (await reminder('check',{})).json()).toEqual({event:{id}});
+    expect(claim).toHaveBeenCalledWith('viewer',undefined);
+    expect(db.queue).not.toHaveBeenCalled();
+  });
+  it('rejects stale popups and accepts a personal reply only after a recheck',async()=>{
+    const cmd={action:'rsvp',id,reply:'maybe'};
+    claim.mockResolvedValueOnce(null).mockResolvedValueOnce({id});
+    expect((await reminder('reply',cmd)).status).toBe(409);
+    expect(db.mediaRsvp.upsert).not.toHaveBeenCalled();
+    login('MEDIA',['MEDIA']);
+    expect((await reminder('reply',cmd)).status).toBe(200);
+    expect(db.mediaRsvp.upsert.mock.calls[0][0].create).toEqual({postId:id,userId:'viewer',reply:'maybe'});
+    expect((await reminder('reply',{...cmd,reply:null})).status).toBe(404);
   });
 });
