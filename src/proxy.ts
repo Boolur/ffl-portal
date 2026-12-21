@@ -219,6 +219,6 @@ export const config = {
     '/login',
     '/auth/:path*',
     '/admin/users/onboarding/:caseId',
-    '/((?!api/auth|api/internal/arive/sync(?:/|$)|api/internal/arive/leadership-pilot/?$|api/internal/loan-officers|api/internal/notifications|api/internal/media/invites/?$|api/internal/onboarding|api/internal/leads|api/webhooks/arive-pilot/?$|api/webhooks/shape|api/webhooks/esign|api/webhooks/lead-mailbox|api/webhooks/leads|login|auth|_next|favicon.ico|.*\\..*).*)',
+    '/((?!api/auth|api/internal/arive/sync(?:/|$)|api/internal/arive/leadership-pilot/?$|api/internal/arive/subjects/?$|api/internal/loan-officers|api/internal/notifications|api/internal/media/invites/?$|api/internal/onboarding|api/internal/leads|api/webhooks/arive-pilot/?$|api/webhooks/shape|api/webhooks/esign|api/webhooks/lead-mailbox|api/webhooks/leads|login|auth|_next|favicon.ico|.*\\..*).*)',
   ],
 };
