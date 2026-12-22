@@ -19,6 +19,27 @@ export async function runCheck(_last: string, form: FormData) {
     const userId = user.id;
     const admin = await prisma.user.findUnique({ where: { id: userId }, select: { active: true, role: true, roles: true } });
     if (!admin?.active || ![admin.role, ...admin.roles].includes(role)) return 'Admin III required.';
+    if (form.get('action') === 'health') {
+      // Read existing request metadata only. This includes the diagnostic itself.
+      // A normal GET can reuse a token, so keep fresh authentication separate.
+      const connection = await prisma.ariveConnectionRuntime.findUnique({
+        where: { id: 'company' }, select: { quotaKeyFingerprint: true, cooldownUntil: true },
+      });
+      if (!connection?.quotaKeyFingerprint) return 'No current request history.';
+      const since = new Date(Date.now() - 90 * 60_000);
+      const recent = await prisma.ariveTransportRequest.groupBy({
+        by: ['kind', 'statusCode'],
+        where: {
+          connectionId: 'company', keyFingerprint: connection.quotaKeyFingerprint,
+          startedAt: { gte: since }, finishedAt: { not: null },
+          kind: { in: ['AUTH', 'PILOT_AUTH', 'GET', 'GET_RETRY', 'PILOT_GET', 'PILOT_FAST_GET'] },
+        },
+        _count: { _all: true }, _max: { finishedAt: true },
+      });
+      return JSON.stringify({ since, cooldownUntil: connection.cooldownUntil, statuses: recent.map(row => ({
+        kind: row.kind, status: row.statusCode, count: row._count._all, latest: row._max.finishedAt,
+      })) }, null, 2);
+    }
     const before = await checkNetwork();
     if (form.get('action') !== 'check') return JSON.stringify({ before }, null, 2);
     if (!before.approved || before.sample !== form.get('expected')) {
