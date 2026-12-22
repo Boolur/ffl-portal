@@ -1,41 +1,9 @@
 {
-  "buildCommand": "npm run release:vercel",
-  "crons": [
-    {
-      "path": "/api/internal/media/invites",
-      "schedule": "* * * * *"
-    },
-    {
-      "path": "/api/internal/arive/leadership-pilot",
-      "schedule": "* * * * *"
-    },
-    {
-      "path": "/api/internal/arive/sync/enroll",
-      "schedule": "* * * * *"
-    },
-    {
-      "path": "/api/internal/arive/sync",
-      "schedule": "* * * * *"
-    },
-    {
-      "path": "/api/internal/notifications/drain?batchSize=2",
-      "schedule": "* * * * *"
-    },
-    {
-      "path": "/api/internal/services/dispatch-due?batchSize=25",
-      "schedule": "* * * * *"
-    },
-    {
-      "path": "/api/internal/leads/bonzo-heal?batchSize=50",
-      "schedule": "*/5 * * * *"
-    },
-    {
-      "path": "/api/internal/onboarding/reminders",
-      "schedule": "0 15 * * *"
-    },
-    {
-      "path": "/api/internal/arive/subjects",
-      "schedule": "* * * * *"
-    }
-  ]
+  "regions": [
+    "sfo1"
+  ],
+  "buildCommand": "npm run build",
+  "env": {
+    "ARIVE_SHARED_TRANSPORT_ENABLED": "true"
+  }
 }

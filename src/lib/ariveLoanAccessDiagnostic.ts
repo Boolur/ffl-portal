@@ -109,6 +109,10 @@ export async function runAriveLoanAccessComparison(loan: AriveRolloutLoanIdentit
 
 /** Server-only adapter. Credentials remain inside this invocation and the existing transport. */
 export async function compareSavedAriveLoanAccess(loan: AriveRolloutLoanIdentity) {
+  return withSavedDiagnostic(open => runAriveLoanAccessComparison(loan, open));
+}
+
+async function withSavedDiagnostic<T extends object>(run: (open: OpenSession) => Promise<T>, single = false) {
   const secret = process.env.NEXTAUTH_SECRET ?? '';
   const config = await prisma.ariveIntegrationConfig.findUnique({ where: { id: 'company' }, select: { encryptedCredentials: true } });
   if (!config) throw new AriveTransportError('NO_CREDENTIALS', 'Connect the saved Arive credentials first.');
@@ -123,9 +127,18 @@ export async function compareSavedAriveLoanAccess(loan: AriveRolloutLoanIdentity
     return { ...credentials };
   };
   const bounded = createAriveDiagnosticFetch(fetch, Date.now() + 150_000);
-  const result = await runAriveLoanAccessComparison(loan, async phase => {
+  const result = await run(async phase => {
     let metadata: Metadata = { ...emptyMetadata };
-    const observed: typeof fetch = async (input, init) => { const response = await bounded.fetch(input, init); metadata = responseMetadata(response, init?.method === 'POST' ? 'AUTH' : 'GET'); return response; };
+    const observed: typeof fetch = async (input, init) => {
+      const counts = bounded.counts();
+      if (single && (init?.method === 'POST' ? counts.authenticationRequests : counts.getRequests)) {
+        if (metadata.httpStatus === 401) throw new DiagnosticError(metadata, 'HTTP_ERROR');
+        throw new AriveTransportError('DIAGNOSTIC_LIMIT', 'Do not retry a regional test.');
+      }
+      const response = await bounded.fetch(input, init);
+      metadata = responseMetadata(response, init?.method === 'POST' ? 'AUTH' : 'GET');
+      return response;
+    };
     const wrap = (error: unknown) => new DiagnosticError(safeMetadata(error instanceof DiagnosticError ? error.metadata : error instanceof AriveTransportError && !(error.code === 'COOLDOWN' && metadata.httpStatus === 429) ? emptyMetadata : metadata), error instanceof DiagnosticError || error instanceof AriveTransportError ? error.code : 'UNAVAILABLE');
     let api: Awaited<ReturnType<typeof createAriveTransportSession>>;
     try {
@@ -139,4 +152,36 @@ export async function compareSavedAriveLoanAccess(loan: AriveRolloutLoanIdentity
     return { metadata: safeMetadata(metadata), get: async path => { metadata = { ...emptyMetadata }; try { const data: unknown = await api(path); return { data, metadata: safeMetadata(metadata) }; } catch (error) { throw wrap(error); } } };
   });
   return { ...result, ...bounded.counts() };
+}
+
+// Preview only. A fresh token stays inside the read-only transport. No shared
+// token replacement, retries, loan enumeration or sync/enrollment operations.
+export async function checkSyntheticFileFromWest(loan: AriveRolloutLoanIdentity, guid: string | null) {
+  if (process.env.VERCEL_ENV !== 'preview' || process.env.VERCEL_REGION !== 'sfo1' ||
+      loan.id !== ARIVE_SYNC_PILOT.loanId || loan.loanNumber !== ARIVE_SYNC_PILOT.loanNumber ||
+      (guid !== null && !/^[a-zA-Z0-9-]{1,100}$/.test(guid))) throw new Error('Invalid test.');
+  return withSavedDiagnostic(async open => {
+    let auth: Metadata | null = null;
+    let read: Metadata | null = null;
+    try {
+      const session = await open('FRESH');
+      auth = session.metadata;
+      const reply = await session.get(guid
+        ? '/loans/' + encodeURIComponent(guid)
+        : '/loans?searchField=DISPLAY_ID&searchValue=' + encodeURIComponent(loan.loanNumber) + '&limit=1&offset=0');
+      read = reply.metadata;
+      const data = jsonRecord(reply.data);
+      const row = guid ? data : data.count === 1 && Array.isArray(data.rows) && data.rows.length === 1
+        ? jsonRecord(data.rows[0]) : null;
+      if (!row || String(row.ariveLoanId) !== loan.loanNumber) return { auth, read, result: 'No exact test loan match' };
+      try { verifyAriveRolloutIdentity(row, loan, { ariveGuid: guid }); }
+      catch { return { auth, read, result: 'Test file identity mismatch' }; }
+      return { auth, read, result: 'Verified synthetic loan' };
+    } catch (error) {
+      const safe = safeError(error);
+      if (safe.metadata.responseOperation === 'AUTH') auth = safe.metadata;
+      if (safe.metadata.responseOperation === 'GET') read = safe.metadata;
+      return { auth, read, result: safe.message };
+    }
+  }, true);
 }
