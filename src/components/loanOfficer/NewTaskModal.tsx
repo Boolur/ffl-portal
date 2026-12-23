@@ -40,10 +40,6 @@ type NewTaskModalProps = {
     id: string;
     name: string;
   }>;
-  lenderOptions?: Array<{
-    id: string;
-    name: string;
-  }>;
   initialType?: SubmissionType;
   disclosureEnabled?: boolean;
   qcEnabled?: boolean;

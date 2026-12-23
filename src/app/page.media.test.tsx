@@ -5,14 +5,14 @@ import { hasUiPilot } from '../lib/mediaPilot';
 import Home from './page';
 
 const db = vi.hoisted(() => ({
-  session: vi.fn(), account: vi.fn(), feed: vi.fn(), summary: vi.fn(), recent: vi.fn(), options: vi.fn(),
+  session: vi.fn(), account: vi.fn(), feed: vi.fn(), summary: vi.fn(), recent: vi.fn(), officers: vi.fn(), lenders: vi.fn(),
 }));
 vi.mock('next-auth', () => ({ getServerSession: db.session }));
 vi.mock('next/navigation', () => ({ redirect: (url: string) => { throw new Error(url); } }));
 vi.mock('@/lib/auth', () => ({ authOptions: {} }));
 vi.mock('@/lib/perf', () => ({ startPerfTimer: () => vi.fn() }));
 vi.mock('@/lib/prisma', () => ({ prisma: {
-  user: { findUnique: db.account, findMany: db.options }, lender: { findMany: db.options },
+  user: { findUnique: db.account, findMany: db.officers }, lender: { findMany: db.lenders },
 } }));
 vi.mock('@/lib/mediaPilot', async () => import('../lib/mediaPilot'));
 vi.mock('@/lib/ariveSyncState', async () => import('../lib/ariveSyncState'));
@@ -40,9 +40,24 @@ describe('Overview media access', () => {
     db.feed.mockResolvedValue({ items: [] });
     db.summary.mockResolvedValue({ requests: { total: 0 } });
     db.recent.mockResolvedValue({ items: [], nextCursor: null });
-    db.options.mockResolvedValue([]);
+    db.officers.mockResolvedValue([]);
   });
   afterEach(() => vi.unstubAllEnvs());
+
+  it.each([UserRole.LOAN_OFFICER, UserRole.LOA])('loads only the officer directory for %s submissions', async role => {
+    login(role);
+    const officers = [{ id: 'officer', name: 'Test Officer' }];
+    db.officers.mockResolvedValue(officers);
+    for (const mediaEnabled of [true, false]) {
+      vi.stubEnv('BISU_MEDIA_ENABLED', String(mediaEnabled));
+      const { props } = await Home();
+      expect(props.loanOfficerOptions).toEqual(officers);
+      expect(props).not.toHaveProperty('lenderOptions');
+      expect(db.recent).toHaveBeenCalledTimes(mediaEnabled ? 0 : 1);
+    }
+    expect(db.lenders).not.toHaveBeenCalled();
+    expect(db.officers).toHaveBeenCalledTimes(2);
+  });
 
   it.each(directoryRoles.filter(role => role !== UserRole.MEDIA))(
     'preloads published media for %s with no change to Pilot or submission permissions', async role => {

@@ -18,10 +18,6 @@ type LoanOfficerDashboardProps = {
     id: string;
     name: string;
   }>;
-  lenderOptions?: Array<{
-    id: string;
-    name: string;
-  }>;
   disclosureEnabled?: boolean;
   qcEnabled?: boolean;
 };
@@ -86,7 +82,6 @@ export function LoanOfficerDashboard({
   scopeKey,
   isLoanOfficerAssistant = false,
   loanOfficerOptions = [],
-  lenderOptions = [],
   disclosureEnabled = true,
   qcEnabled = false,
 }: LoanOfficerDashboardProps) {
@@ -275,7 +270,6 @@ export function LoanOfficerDashboard({
         onClose={() => setShowNewTask(false)}
         isLoanOfficerAssistant={isLoanOfficerAssistant}
         loanOfficerOptions={loanOfficerOptions}
-        lenderOptions={lenderOptions}
         initialType={initialTaskType}
         disclosureEnabled={disclosureEnabled}
         qcEnabled={qcEnabled}

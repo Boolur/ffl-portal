@@ -4,11 +4,13 @@ import { DomUtils, parseDocument } from 'htmlparser2';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 
-const scope = vi.hoisted(() => ({ role: 'LOAN_OFFICER' }));
+const scope = vi.hoisted(() => ({
+  role: 'LOAN_OFFICER', refresh: vi.fn().mockReturnValue({}), snapshot: vi.fn(),
+}));
 vi.mock('@/lib/impersonation', () => ({ useImpersonation: () => ({ activeRole: scope.role }) }));
 vi.mock('@/lib/adminTiers', async () => import('../../lib/adminTiers'));
-vi.mock('@/lib/usePortalRefresh', () => ({ usePortalRefresh: () => ({}) }));
-vi.mock('@/app/actions/dashboardActions', () => ({ loadDashboardSnapshot: vi.fn() }));
+vi.mock('@/lib/usePortalRefresh', () => ({ usePortalRefresh: scope.refresh }));
+vi.mock('@/app/actions/dashboardActions', () => ({ loadDashboardSnapshot: scope.snapshot }));
 vi.mock('@/app/actions/processingPipelineActions', () => ({ getDashboardPipelineCounts: vi.fn() }));
 vi.mock('@/components/layout/DashboardShell', () => ({ DashboardShell: ({children}: {children: React.ReactNode}) => children }));
 vi.mock('@/components/layout/PortalLoadingState', () => ({ PortalLoadingState: () => null }));
@@ -50,6 +52,20 @@ function render(
   />);
 }
 describe('dashboard rollout', () => {
+  it.each([UserRole.LOAN_OFFICER, UserRole.LOA, UserRole.ADMIN])(
+    'requests recent tasks on live refresh only when the %s dashboard displays them', async role => {
+      for (const enabled of [true, false]) {
+        scope.refresh.mockClear();
+        scope.snapshot.mockClear();
+        const html = render(role, enabled);
+        for (const [topic, load, , active] of scope.refresh.mock.calls) {
+          if (topic === 'overview' && active !== false) await load();
+        }
+        expect(scope.snapshot).toHaveBeenCalledExactlyOnceWith(html.includes('Recent Task Requests'));
+      }
+    },
+  );
+
   it.each(Object.values(UserRole))('matches dashboard charts to Pipeline access for %s', role => {
     const html = render(role, true);
     const eligible = canAccessPipelinePortal({ role });

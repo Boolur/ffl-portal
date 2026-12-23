@@ -19,7 +19,7 @@ export async function loadRecentDashboardRequests(cursor: DashboardRequestCursor
   }
 }
 
-export async function loadDashboardSnapshot() {
+export async function loadDashboardSnapshot(includeRecentRequests = true) {
   const session = await getServerSession(authOptions);
   if (!session?.user?.id) throw new Error('Please sign in again.');
   const role = (session.user.activeRole || session.user.role) as UserRole;
@@ -27,7 +27,7 @@ export async function loadDashboardSnapshot() {
   const actor = { id: session.user.id, role, name: session.user.name || 'User' };
   const [summary, recentRequests] = await Promise.all([
     getDashboardSummary(actor),
-    getRecentDashboardRequests(actor),
+    includeRecentRequests ? getRecentDashboardRequests(actor) : { items: [], nextCursor: null },
   ]);
   return { summary, recentRequests, userId: actor.id, role };
 }

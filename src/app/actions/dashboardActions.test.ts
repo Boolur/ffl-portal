@@ -51,13 +51,28 @@ describe('dashboard request pagination authorization', () => {
     const result = await loadDashboardSnapshot();
     expect(result).toMatchObject({ userId: 'current-user', role: UserRole.LOAN_OFFICER, summary: { requests: { total: 3 } } });
     expect(mocks.summary).toHaveBeenCalledExactlyOnceWith({ id: 'current-user', role: UserRole.LOAN_OFFICER, name: 'Current LO' });
+    expect(mocks.requests).toHaveBeenCalledExactlyOnceWith({ id: 'current-user', role: UserRole.LOAN_OFFICER, name: 'Current LO' });
   });
 
-  it('does not load summary data for onboarding or signed-out sessions', async () => {
+  it.each([UserRole.LOAN_OFFICER, UserRole.LOA])('refreshes %s counts without hidden recent loan details', async role => {
+    const actor = { id: 'current-user', role, name: 'Staff' };
+    mocks.session.mockResolvedValue({ user: { ...actor, role: UserRole.ADMIN, activeRole: role } });
+    const summary = { requests: { total: 3 } };
+    mocks.summary.mockResolvedValue(summary);
+    expect(await loadDashboardSnapshot(false)).toEqual({
+      userId: actor.id, role, summary, recentRequests: { items: [], nextCursor: null },
+    });
+    expect(mocks.summary).toHaveBeenCalledExactlyOnceWith(actor);
+    expect(mocks.requests).not.toHaveBeenCalled();
+  });
+
+  it.each([true, false])('checks authentication and role before loading dashboard data (recent %s)', async includeRecent => {
     mocks.session.mockResolvedValue({ user: { id: 'onboarding-user', role: UserRole.ONBOARDING } });
-    await expect(loadDashboardSnapshot()).rejects.toThrow('Not authorized.');
+    await expect(loadDashboardSnapshot(includeRecent)).rejects.toThrow('Not authorized.');
+    mocks.session.mockResolvedValue({ user: { id: 'media-user', role: UserRole.MEDIA } });
+    await expect(loadDashboardSnapshot(includeRecent)).rejects.toThrow('Not authorized.');
     mocks.session.mockResolvedValue(null);
-    await expect(loadDashboardSnapshot()).rejects.toThrow('Please sign in again.');
+    await expect(loadDashboardSnapshot(includeRecent)).rejects.toThrow('Please sign in again.');
     expect(mocks.summary).not.toHaveBeenCalled();
     expect(mocks.requests).not.toHaveBeenCalled();
   });

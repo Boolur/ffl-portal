@@ -31,10 +31,6 @@ type DashboardWrapperProps = {
     id: string;
     name: string;
   }>;
-  lenderOptions?: Array<{
-    id: string;
-    name: string;
-  }>;
   user: {
     id?: string;
     name: string;
@@ -54,7 +50,6 @@ function DashboardContent({
   recentRequests: initialRecentRequests,
   user,
   loanOfficerOptions = [],
-  lenderOptions = [],
 }: DashboardWrapperProps) {
   const { activeRole } = useImpersonation();
   const [snapshot, setSnapshot] = React.useState({ summary: initialSummary, recentRequests: initialRecentRequests });
@@ -62,10 +57,13 @@ function DashboardContent({
     setSnapshot({ summary: initialSummary, recentRequests: initialRecentRequests });
   }, [initialSummary, initialRecentRequests]);
   const { summary, recentRequests } = snapshot;
-  const { error, refresh } = usePortalRefresh('overview', loadDashboardSnapshot, result => {
+  const isLoanDashboard = activeRole === UserRole.LOAN_OFFICER || activeRole === UserRole.LOA;
+  const showRecentRequests = isLoanDashboard && !mediaEnabled;
+  const loadSnapshot = React.useCallback(() => loadDashboardSnapshot(showRecentRequests), [showRecentRequests]);
+  const { error, refresh } = usePortalRefresh('overview', loadSnapshot, result => {
     if (result.userId === user.id && result.role === user.role) setSnapshot(result);
   }, activeRole === user.role && activeRole !== UserRole.PROCESSOR_SR && activeRole !== UserRole.PROCESSING_MANAGER,
-  JSON.stringify([initialSummary, initialRecentRequests]));
+  JSON.stringify([initialSummary, initialRecentRequests, showRecentRequests]));
   const roleContent: Record<string, { title: string; subtitle: string }> = {
     [UserRole.LOAN_OFFICER]: {
       title: 'Dashboard',
@@ -138,8 +136,6 @@ function DashboardContent({
     subtitle: 'Manage your assigned work and activity.',
   };
   if (activeRole !== user.role) return <PortalLoadingState label="Opening your workspace" />;
-  const isLoanDashboard = activeRole === UserRole.LOAN_OFFICER || activeRole === UserRole.LOA;
-  const compactRequests = isLoanDashboard && mediaEnabled;
   const admin = isAdmin(activeRole);
   const manager = activeRole === UserRole.MANAGER;
   const junior = activeRole === UserRole.PROCESSOR_JR;
@@ -166,7 +162,7 @@ function DashboardContent({
 
       {isLoanDashboard && (
         <LoanOfficerDashboard
-          compactRequests={compactRequests}
+          compactRequests={!showRecentRequests}
           key={JSON.stringify([user.id, activeRole, Boolean(user.officerSubmissionPilot)])}
           pilotOfficer={user.officerSubmissionPilot && user.id && activeRole === UserRole.LOAN_OFFICER ? { id: user.id, name: user.name } : undefined}
           recentRequests={recentRequests}
@@ -174,7 +170,6 @@ function DashboardContent({
           scopeKey={`${user.id}:${activeRole}`}
           isLoanOfficerAssistant={activeRole === UserRole.LOA}
           loanOfficerOptions={loanOfficerOptions}
-          lenderOptions={lenderOptions}
           disclosureEnabled={user.loDisclosureSubmissionEnabled ?? true}
           qcEnabled={user.loQcSubmissionEnabled ?? true}
         />

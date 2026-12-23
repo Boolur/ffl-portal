@@ -26,6 +26,7 @@ try {
   await db.exec(await migration('20261217010000_pilot_fast_read'));
   await db.exec(await migration('20261217020000_pilot_capacity'));
   await db.exec(await migration('20261217020100_pilot_capacity_http'));
+  await db.exec(await migration('20261223210100_arive_pressure_index'));
   for (const role of ['anon', 'authenticated', 'service_role']) {
     assert.equal((await one(`SELECT has_table_privilege('${role}','bisu_pilot_private.read_health','SELECT') AS access`)).access,false);
     assert.deepEqual(await one(`SELECT has_schema_privilege('${role}','bisu_pilot_private','USAGE') AS access,

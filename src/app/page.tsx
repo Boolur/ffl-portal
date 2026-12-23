@@ -59,19 +59,9 @@ export default async function Home() {
     loQcSubmissionEnabled: userFlags?.loQcSubmissionEnabled ?? true,
   };
   const actor = { id: user.id, role: user.role, name: user.name };
-  const [summary, recentRequests, lenderOptions, loanOfficerOptions] = await Promise.all([
+  const [summary, recentRequests, loanOfficerOptions] = await Promise.all([
     getDashboardSummary(actor),
     mediaEnabled ? { items: [], nextCursor: null } : getRecentDashboardRequests(actor),
-    user.role === UserRole.LOA || user.role === UserRole.LOAN_OFFICER
-      ? prisma.lender.findMany({
-          where: { active: true },
-          select: {
-            id: true,
-            name: true,
-          },
-          orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }],
-        })
-      : Promise.resolve([]),
     user.role === UserRole.LOA || user.role === UserRole.LOAN_OFFICER
       ? prisma.user.findMany({
           where: {
@@ -98,7 +88,6 @@ export default async function Home() {
       recentRequests={recentRequests}
       user={user}
       loanOfficerOptions={loanOfficerOptions}
-      lenderOptions={lenderOptions}
     />
   );
   endPerf({

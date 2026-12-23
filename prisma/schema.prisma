@@ -217,6 +217,8 @@ model AriveTransportRequest {
   @@index([connectionId, keyFingerprint, startedAt])
   @@index([connectionId, startedAt])
   @@index([connectionId, finishedAt, leaseUntil])
+  // The partial index for slow or failed completions lives in the
+  // 20261223210100_arive_pressure_index migration (SQL-only predicate).
 }
 
 // Source IDs deliberately have no cascading relation to live business records.
@@ -2278,6 +2280,7 @@ model Lead {
   @@unique([vendorId, vendorLeadId])
   @@index([status])
   @@index([assignedUserId, status])
+  @@index([assignedAt])
   @@index([campaignId])
   @@index([vendorId, receivedAt])
   @@index([propertyState])

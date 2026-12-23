@@ -5,13 +5,9 @@ import { DashboardShell } from '@/components/layout/DashboardShell';
 import { LeadsCRM } from '@/components/admin/leads/LeadsCRM';
 import { getServerSession } from 'next-auth';
 import { authOptions } from '@/lib/auth';
+import { loadInitialLeadCrm } from '@/lib/leadCrmInitialData';
 import {
-  getLeads,
-  getLeadVendors,
-  getLeadCampaignOptions,
   getLeadEligibleUsers,
-  getDistinctLeadSources,
-  getLeadCrmStats,
   getIntegrationServices,
   getSavedCsvMappings,
 } from '@/app/actions/leadActions';
@@ -19,22 +15,9 @@ import {
 export default async function AllLeadsPage() {
   const session = await getServerSession(authOptions);
 
-  const [
-    { leads, total },
-    vendors,
-    campaigns,
-    eligibleUsers,
-    sources,
-    crmStats,
-    services,
-    csvMappings,
-  ] = await Promise.all([
-    getLeads({ take: 200, skip: 0 }),
-    getLeadVendors(true),
-    getLeadCampaignOptions(),
+  const [initialData, eligibleUsers, services, csvMappings] = await Promise.all([
+    loadInitialLeadCrm(),
     getLeadEligibleUsers(),
-    getDistinctLeadSources(),
-    getLeadCrmStats(),
     getIntegrationServices({ activeOnly: true, manualOnly: true }),
     getSavedCsvMappings(),
   ]);
@@ -66,16 +49,8 @@ export default async function AllLeadsPage() {
         </div>
       </div>
       <LeadsCRM
-        initialLeads={leads.map((l) => ({
-          ...l,
-          receivedAt: l.receivedAt.toISOString(),
-        }))}
-        initialTotal={total}
-        vendors={vendors.map((v) => ({ id: v.id, name: v.name }))}
-        campaigns={campaigns.map((c) => ({ id: c.id, name: c.name }))}
+        {...initialData}
         users={eligibleUsers.map((u) => ({ id: u.id, name: u.name }))}
-        sources={sources}
-        stats={crmStats}
         services={services.map((s) => ({
           id: s.id,
           slug: s.slug,

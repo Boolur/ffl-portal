@@ -4,12 +4,8 @@ import { DashboardShell } from '@/components/layout/DashboardShell';
 import { LeadsCRM } from '@/components/admin/leads/LeadsCRM';
 import { getServerSession } from 'next-auth';
 import { authOptions } from '@/lib/auth';
+import { loadInitialLeadCrm } from '@/lib/leadCrmInitialData';
 import {
-  getLeads,
-  getLeadVendors,
-  getLeadCampaignOptions,
-  getDistinctLeadSources,
-  getLeadCrmStats,
   getAllowedIntegrationServicesForUser,
   getLeadAccessScopeForUser,
 } from '@/app/actions/leadActions';
@@ -35,24 +31,8 @@ export default async function MyLeadsPage() {
   if (!canAccess) redirect('/');
   if (!userId) redirect('/login');
 
-  const [
-    { leads, total },
-    vendors,
-    campaigns,
-    sources,
-    crmStats,
-    services,
-    accessScope,
-  ] = await Promise.all([
-    getLeads({ take: 200, skip: 0 }),
-    // Vendor/campaign pickers are just labels used to populate the
-    // filter dropdowns; showing every active vendor/campaign is fine
-    // because the results list is still server-filtered to the LO's
-    // own leads via `assignedUserId`.
-    getLeadVendors(true),
-    getLeadCampaignOptions(),
-    getDistinctLeadSources(),
-    getLeadCrmStats(),
+  const [initialData, services, accessScope] = await Promise.all([
+    loadInitialLeadCrm(),
     getAllowedIntegrationServicesForUser(userId),
     getLeadAccessScopeForUser(userId),
   ]);
@@ -83,16 +63,8 @@ export default async function MyLeadsPage() {
       </div>
       <LeadsCRM
         mode="lo"
-        initialLeads={leads.map((l) => ({
-          ...l,
-          receivedAt: l.receivedAt.toISOString(),
-        }))}
-        initialTotal={total}
-        vendors={vendors.map((v) => ({ id: v.id, name: v.name }))}
-        campaigns={campaigns.map((c) => ({ id: c.id, name: c.name }))}
+        {...initialData}
         users={accessScope.users.map((u) => ({ id: u.id, name: u.name }))}
-        sources={sources}
-        stats={crmStats}
         services={services.map((s) => ({
           id: s.id,
           slug: s.slug,

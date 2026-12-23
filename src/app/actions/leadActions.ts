@@ -2402,10 +2402,10 @@ export async function getDistinctLeadSources(opts: { assignedUserId?: string } =
         ? requestedUserId
         : { in: accessScope!.assignedUserIds };
   }
-  const results = await prisma.lead.findMany({
+  // Group in PostgreSQL so only one row per source crosses the connection.
+  const results = await prisma.lead.groupBy({
+    by: ['source'],
     where,
-    select: { source: true },
-    distinct: ['source'],
     orderBy: { source: 'asc' },
   });
   return results.map((r) => r.source).filter(Boolean) as string[];
